@@ -55,9 +55,39 @@ async function mount(page: Page, surface: Surface) {
     }),
   );
   await page.goto("/native-month-fixture");
-  await expect(page.locator('input[type="month"]').first()).toBeVisible();
+  if (surface === "finance")
+    await expect(page.getByRole("heading", { name: "耗材与收支" })).toBeVisible();
+  else await expect(page.locator('input[type="month"]').first()).toBeVisible();
   expect(errors).toEqual([]);
 }
+
+test("finance displays only the current Shanghai reporting month", async ({
+  page,
+}, info) => {
+  await page.clock.install({ time: new Date("2026-11-30T15:56:00Z") });
+  await mount(page, "finance");
+  const month = page.locator(".finance-month time");
+  await expect(page.locator('input[type="month"]')).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "更换月份", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "累计", exact: true })).toHaveCount(0);
+  await expect(month).toHaveText("2026-11");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectContained(page);
+    const action = page.getByRole("button", { name: "记录支出", exact: true });
+    expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    if (width === 390 || width === 1440)
+      await page.locator(".finance-toolbar").screenshot({
+        path: info.outputPath(`finance-current-month-${width}.png`),
+      });
+  }
+
+  await page.clock.setSystemTime(new Date("2026-11-30T16:00:00Z"));
+  await page.clock.runFor(60_000);
+  await expect(month).toHaveText("2026-12");
+  await expect(page.getByRole("heading", { name: "2026-12 收支" })).toBeVisible();
+});
+
 async function expectContained(page: Page) {
   const metrics = await page.evaluate(() => {
     const root = document.documentElement;
@@ -105,7 +135,6 @@ async function expectContained(page: Page) {
   }
 }
 for (const surface of [
-  "finance",
   "personal-payroll",
   "admin-payroll",
 ] as Surface[]) {
@@ -142,13 +171,6 @@ for (const surface of [
           path: info.outputPath(`${surface}-${width}.png`),
           fullPage: true,
         });
-    }
-    if (surface === "finance") {
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.getByRole("button", { name: "累计", exact: true }).click();
-      await expect(page.locator('input[type="month"]')).toHaveCount(0);
-      await page.getByRole("button", { name: "月份", exact: true }).click();
-      await expectContained(page);
     }
     if (surface === "admin-payroll") {
       await page.setViewportSize({ width: 320, height: 844 });

@@ -126,6 +126,7 @@ export type Order = {
   nickname: string;
   phone: string;
   locationId: string;
+  locationName?: string;
   locationSnapshot?: {
     id: string;
     name: string;
@@ -152,6 +153,7 @@ export type Order = {
     status: string;
     version: number;
     addressReview?: boolean;
+    locationChangedAt?: string | null;
   } | null;
   locationExceptionApproval?: {
     id: string;

@@ -448,6 +448,50 @@ async function boot(page: Page, state: CourierState) {
   await expect(page.getByText("知行苑 1 栋")).toBeVisible();
 }
 
+test("a published order moves to the updated building and shows the change", async ({
+  page,
+}, info) => {
+  const state = initialState("PUBLISHED");
+  state.orders = [courierOrder("ORD-1", "asg-1", "READY_FOR_DELIVERY")];
+  await boot(page, state);
+  const previous = state.orders[0].assignment as Record<string, unknown>;
+  const location = { locationId: "B2", name: "知行苑新楼栋" };
+  state.orders[0] = courierOrder("ORD-1", "asg-1", "READY_FOR_DELIVERY", {
+    locationId: location.locationId,
+    locationName: location.name,
+    locationSnapshot: location,
+    assignment: {
+      ...previous,
+      status: "PLANNED",
+      locationSnapshot: location,
+      locationChangedAt: "2026-10-30T10:30:00Z",
+    },
+  });
+  state.batchVersion++;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const group = page.locator(".courier-building-group").filter({ hasText: location.name });
+  await expect(group.getByText("楼栋已更新")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /知行苑 1 栋/ })).toHaveCount(0);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(group.getByText("楼栋已更新")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    if (width === 390 || width === 1440)
+      await group.screenshot({ path: info.outputPath(`building-update-batch-${width}.png`) });
+  }
+
+  await group.getByRole("link", { name: /A1001/ }).click();
+  const destination = page.locator(".courier-destination");
+  await expect(destination.getByRole("heading", { name: location.name })).toBeVisible();
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(destination.getByText("楼栋已更新")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    if (width === 390 || width === 1440)
+      await destination.screenshot({ path: info.outputPath(`building-update-detail-${width}.png`) });
+  }
+});
+
 test("starts a published batch once and opens batch proof after the server confirms", async ({
   page,
 }) => {

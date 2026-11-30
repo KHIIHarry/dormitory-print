@@ -1,6 +1,7 @@
 import { GuestOrderBoundary } from "../customer/guest-order-access";
 import { formatDisplayTime } from "../lib/display-format";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -299,9 +300,11 @@ function TaskFeedback({
 export function AfterSalesPanel({
   orderId,
   order,
+  priorityTarget,
 }: {
   orderId: string;
   order?: Order;
+  priorityTarget?: HTMLElement | null;
 }) {
   const { data } = useStore();
   const { customer, orderAccess } = useIdentity();
@@ -318,6 +321,7 @@ export function AfterSalesPanel({
   const [reason, setReason] = useState("");
   const [affected, setAffected] = useState<Record<string, number>>({});
   const [choiceFailed, setChoiceFailed] = useState<Record<string, string>>({});
+  const choiceId = useId();
   const action = useV1Action();
   const sequence = useRef(0);
 
@@ -351,14 +355,19 @@ export function AfterSalesPanel({
     setAffected({});
     setChoiceFailed({});
     action.clear();
+  }, [orderId]);
+
+  useEffect(() => {
     if (DEMO) {
       setLoading(false);
       setLoadError("");
       return;
     }
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orderId]);
+    return () => {
+      sequence.current += 1;
+    };
+  }, [load, currentOrder?.version]);
 
   const access = currentOrder
     ? effectiveOrderAccess(currentOrder, customer, orderAccess)
@@ -436,6 +445,7 @@ export function AfterSalesPanel({
   };
 
   const chooseAction = (item: AfterSaleCase) => {
+    if (!canRequest) return false;
     const actions = caseAllowedActions(item);
     if (actions)
       return actions.some((name) =>
@@ -452,6 +462,13 @@ export function AfterSalesPanel({
     );
   };
 
+  const firstChoice = cases.find(
+    (item) =>
+      !item.data?.customerChoiceAt &&
+      item.orderId === orderId &&
+      (item.source === "ADMIN" || caseAllowedActions(item)) &&
+      chooseAction(item),
+  );
   return (
     <Panel
       title="售后与退款"
@@ -466,6 +483,24 @@ export function AfterSalesPanel({
         ) : undefined
       }
     >
+      {priorityTarget && firstChoice && !loading && !loadError &&
+        createPortal(
+          <div className="order-after-sales-priority">
+            <p>该订单有售后申请待选择。</p>
+            <Button
+              variant="secondary"
+              disabled={!!action.pending}
+              onClick={() => {
+                const choice = document.getElementById(choiceId);
+                choice?.focus({ preventScroll: true });
+                choice?.scrollIntoView({ block: "center" });
+              }}
+            >
+              选择售后处理方式
+            </Button>
+          </div>,
+          priorityTarget,
+        )}
       {DEMO ? (
         <Notice type="warning">
           当前为演示模式。售后申请、审核与退款登记必须连接真实
@@ -478,11 +513,13 @@ export function AfterSalesPanel({
           </Notice>
           {currentOrder && !canRequest && (
             <Notice>
-              {!currentOrder.settlement
-                ? "未结算订单请直接在订单费用中撤销，无需申请售后；如已实际转款但后台未确认，请联系管理员核对收款。"
-                : access
-                  ? "专属链接仅供查看。请使用拥有该订单的账号操作，或联系管理员核验。"
-                  : "当前订单状态或服务端 allowedActions 未开放售后申请；如已完成履约或已开印，请直接联系管理员核实商家责任。"}
+              {currentOrder.status === "CANCELLED"
+                ? "订单已关闭。如有退款或售后疑问，请联系管理员核实。"
+                : !currentOrder.settlement
+                  ? "未结算订单请直接在订单费用中撤销，无需申请售后；如已实际转款但后台未确认，请联系管理员核对收款。"
+                  : access
+                    ? "专属链接仅供查看。请使用拥有该订单的账号操作，或联系管理员核验。"
+                    : "当前订单状态或服务端 allowedActions 未开放售后申请；如已完成履约或已开印，请直接联系管理员核实商家责任。"}
             </Notice>
           )}
           {actualStarted && (
@@ -717,6 +754,7 @@ export function AfterSalesPanel({
                         <p>管理员已核实商家责任，请选择处理方式：</p>
                         <div className="v1-actions">
                           <Button
+                            id={item.id === firstChoice?.id ? choiceId : undefined}
                             busy={action.pending === `choice:${item.id}`}
                             busyLabel="正在提交…"
                             disabled={!!action.pending}

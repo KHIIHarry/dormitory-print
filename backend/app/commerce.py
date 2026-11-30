@@ -13,7 +13,7 @@ from .core import (Actor, AdminOrderPickup, DTO, DomainError, Envelope, actor_de
 from .db import get_db
 from .campuses import campus_is_open
 from .delivery_scope import ensure_slot_campus, location_campus_snapshot, order_campus_id
-from .models import (AccessGrant, Account, Artifact, Asset, AuditLog, BindingTask, BusinessException, DeliveryAssignment,
+from .models import (AccessGrant, Account, Artifact, Asset, AuditLog, BindingTask, BusinessException, DeliveryAssignment, DeliveryBatch,
     DeliveryProof, DeliverySlot, Location, Order, OrderFile, OrderRevision, PackingTask, Payment, Preparation,
     Principal, PrintAttempt, PrintTask, Quote, Receipt, ReceiptAdjustment, utcnow)
 from .growth_schemas import QuoteDTO
@@ -22,6 +22,8 @@ from .supplementary_schemas import SupplementarySummaryDTO
 router=APIRouter()
 STATUS=Literal['PENDING_CONFIRMATION','PENDING_PRINT','READY_FOR_DELIVERY','DELIVERING','DELIVERED','CANCELLED','DELIVERY_EXCEPTION']
 PAYMENT_TIMEOUT_REASON = '超过待确认期限自动关闭'
+LOCATION_CHANGE_ORDER_STATUSES = ('PENDING_CONFIRMATION', 'PENDING_PRINT', 'READY_FOR_DELIVERY')
+LOCATION_CHANGE_BATCH_STATUSES = ('PLANNED', 'PUBLISHED', 'POSTPONED')
 
 
 class Contact(DTO):
@@ -433,7 +435,23 @@ def _is_timed_out_order(db, order):
         ).limit(1)))
 
 
-def _scope_actions(db,order,actor):
+def _active_delivery_assignment(db, order, *, for_update=False):
+    query = select(DeliveryAssignment).where(
+        DeliveryAssignment.order_id == order.id, DeliveryAssignment.active.is_(True))
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return db.scalar(query)
+
+
+def _location_change_allowed(order, assignment, batch):
+    return order.status in LOCATION_CHANGE_ORDER_STATUSES and (
+        assignment is None or (
+            assignment.status == 'PLANNED' and not (assignment.data or {}).get('startedAt')
+            and batch is not None and batch.deleted_at is None
+            and batch.status in LOCATION_CHANGE_BATCH_STATUSES))
+
+
+def _scope_actions(db,order,actor,assignment):
     owner=owns_order(db,actor,order)
     scopes=grant_scopes(db,actor,order.id)
     if owner or actor.staff_role=='ADMIN':
@@ -443,7 +461,9 @@ def _scope_actions(db,order,actor):
     allowed.update(scopes & {'FINAL_PDF_PREVIEW','DELIVERY_PROOF_VIEW','ORDER_AFTER_SALES','ORDER_AGREE_SLOT'})
     if order.status=='PENDING_CONFIRMATION':
         allowed.update(scopes & {'ORDER_REVISE_PENDING','ORDER_CANCEL_PENDING'})
-    if order.status in ('PENDING_CONFIRMATION','PENDING_PRINT','READY_FOR_DELIVERY','DELIVERY_EXCEPTION'):
+    batch = db.get(DeliveryBatch, assignment.batch_id) if assignment else None
+    if (_location_change_allowed(order, assignment, batch)
+            and not (order.address_review or (assignment and assignment.address_review))):
         allowed.update(scopes & {'ORDER_CHANGE_LOCATION_PRE_DELIVERY'})
     if not order.settlement_kind:
         allowed.discard('ORDER_AFTER_SALES')
@@ -458,7 +478,8 @@ def _scope_actions(db,order,actor):
 
 def order_view(db,order,actor):
     authorize_order(db,actor,order)
-    actions=_scope_actions(db,order,actor)
+    assignment=_active_delivery_assignment(db,order)
+    actions=_scope_actions(db,order,actor,assignment)
     owner=owns_order(db,actor,order)
     access_kind='OWNER' if owner and order.owner_account_id else 'GUEST_OWNER' if owner else 'ORDER_GRANT'
     files=[]
@@ -496,7 +517,6 @@ def order_view(db,order,actor):
             'sha256':artifacts[0]['sha256'] if artifacts else None,'pdfUrl':artifacts[0]['url'] if artifacts else None}
         files.append(result)
     quote=db.get(Quote,order.quote_id)
-    assignment=db.scalar(select(DeliveryAssignment).where(DeliveryAssignment.order_id==order.id,DeliveryAssignment.active.is_(True)))
     proof=db.scalar(select(DeliveryProof).where(DeliveryProof.order_id==order.id,DeliveryProof.active.is_(True)).order_by(DeliveryProof.created_at.desc()).limit(1))
     proof_view=None
     if proof and ('DELIVERY_PROOF_VIEW' in actions or actor.staff_role=='ADMIN'):
@@ -571,7 +591,8 @@ def order_view(db,order,actor):
         'accountOwned':bool(order.owner_account_id), 'customerSummary':customer_summary,
         'adminPickup':admin_order_pickup(order, actor) if actor.staff_role == 'ADMIN' else None,
         'accessKind':access_kind,'files':files,'packingStatus':order.packing_status,'packingVersion':packing.version if packing else None,
-        'packingChecklistVersion':order.content_revision,'addressReview':order.address_review,
+        'packingChecklistVersion':order.content_revision,
+        'addressReview':bool(order.address_review or (assignment and assignment.address_review)),
         'actualStartedAt':order.actual_started_at.isoformat() if order.actual_started_at else None,'refundLocked':order.refund_locked,
         'note':order.note if actor.staff_role=='ADMIN' else '', 'customerNote':order.customer_note,
         'priority':bool(data.get('priority',False)),'batchId':assignment.batch_id if assignment else None,
@@ -987,8 +1008,8 @@ def reopen_order(order_id: str, body: ReopenOrderInput, db=Depends(get_db), acto
 @router.patch('/orders/{order_id}/location',response_model=Envelope[OrderView])
 def change_location(order_id:str,body:LocationInput,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     order=lock(db,Order,order_id,body.expected_version);authorize_order(db,actor,order,'ORDER_CHANGE_LOCATION_PRE_DELIVERY')
-    if order.status not in ('PENDING_CONFIRMATION','PENDING_PRINT','READY_FOR_DELIVERY','DELIVERY_EXCEPTION'):
-        raise DomainError('INVALID_TRANSITION','实际配送开始后不能自行修改楼栋',409)
+    if order.status not in LOCATION_CHANGE_ORDER_STATUSES:
+        raise DomainError('INVALID_TRANSITION','当前无法自行修改楼栋，请联系管理员协调',409)
     location=db.get(Location,body.location_id)
     if not location or not location.enabled:raise DomainError('LOCATION_UNAVAILABLE','楼栋不可用',409)
     if not campus_is_open(db,location):raise DomainError('CAMPUS_UNAVAILABLE','所选校区暂未开放选点',409)
@@ -1002,8 +1023,22 @@ def change_location(order_id:str,body:LocationInput,db=Depends(get_db),actor:Act
     # An existing legacy execution can keep changing buildings within its
     # campus without reopening its unresolved slot to new reservations.
     ensure_slot_campus(db,effective_slot,location.campus_id,allow_legacy=True)
-    assignment=db.scalar(select(DeliveryAssignment).where(DeliveryAssignment.order_id==order.id,DeliveryAssignment.active.is_(True)).with_for_update())
-    if assignment and assignment.status=='STARTED':raise DomainError('INVALID_TRANSITION','已开始配送',409)
+    # Match batch start's order -> slot -> assignment -> batch lock order.
+    assignment = _active_delivery_assignment(db, order, for_update=True)
+    batch = lock(db, DeliveryBatch, assignment.batch_id) if assignment else None
+    if not _location_change_allowed(order, assignment, batch):
+        raise DomainError('INVALID_TRANSITION','当前无法自行修改楼栋，请联系管理员协调',409)
+    if order.address_review or (assignment and assignment.address_review):
+        raise DomainError('ADDRESS_REVIEW_REQUIRED', '当前地址仍需管理员核对，请联系管理员协调', 409)
+    if batch:
+        from .delivery import _campus_mismatch_blocker, _slot_mismatch_blocker
+        mismatch = (_campus_mismatch_blocker(db, batch, order, existing=True)
+                    or _slot_mismatch_blocker(batch, order))
+        if mismatch:
+            raise DomainError(mismatch['code'], mismatch['message'], 409)
+    if order.location_id == location.id:
+        return ok(order_view(db, order, actor))
+
     order.location_id=location.id
     order.data={**order.data,'locationSnapshot':location_campus_snapshot(db,location)}
     proposal=(order.data or {}).get('slotProposal')
@@ -1013,8 +1048,16 @@ def change_location(order_id:str,body:LocationInput,db=Depends(get_db),actor:Act
             data=dict(order.data)
             data.pop('slotProposal',None)
             order.data=data
-    if assignment:assignment.address_review=True;order.address_review=True;touch(assignment)
-    add_history(order,'配送楼栋已修改','已分配的配送安排须管理员复核');touch(order)
+    if assignment is not None:
+        from .delivery import _location_snapshot
+        assignment.data = {**(assignment.data or {}), 'locationSnapshot': _location_snapshot(db, order)}
+        if batch.status == 'PUBLISHED':
+            assignment.data['locationChangedAt'] = utcnow().isoformat()
+        touch(assignment)
+        # A start request from a courier who saw the old route must refresh.
+        touch(batch)
+    add_history(order, '配送楼栋已修改', '已同步最新配送地址。')
+    touch(order)
     from .growth import notify_delivery_updated
     notify_delivery_updated(db,order)
     return ok(order_view(db,order,actor))

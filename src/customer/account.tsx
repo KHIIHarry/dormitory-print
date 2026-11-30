@@ -1,5 +1,5 @@
 import { GuestOrderUnavailable } from "./guest-order-access";
-import { ownsAccountOrder } from "./guest-order-policy";
+import { guestOrderLink, ownsAccountOrder } from "./guest-order-policy";
 import { inviteRegistrationUrl, inviteShareText } from "../lib/invite-share";
 import { ResourceSkeleton, RefreshStatus } from "../components/feedback";
 import { getIdentityGeneration } from "../growth/client";
@@ -159,7 +159,9 @@ function Feedback({ action }: { action: ReturnType<typeof useAction> }) {
     <>
       {action.error && (
         <div role="alert">
-          <Notice type="error" reveal>{action.error}</Notice>
+          <Notice type="error" reveal>
+            {action.error}
+          </Notice>
         </div>
       )}
       {action.success && (
@@ -1600,6 +1602,12 @@ export function OrderLinkPage() {
       if (!isCurrent()) return;
       if (result.order.id !== orderId || result.access.orderId !== orderId)
         throw new Error("订单授权与链接不符，请重新获取链接。");
+      store.setSavedAccessLinks((links) => ({
+        ...links,
+        [orderId]: {
+          url: guestOrderLink(window.location.origin, orderId, token),
+        },
+      }));
       setToken("");
       identity.setOrderAccess(result.access);
       store.setData((current) => ({

@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { DEMO, useStore } from "../lib/store";
 import { isUncertainSubmission, mutation, now, request } from "../lib/api";
-import type { Batch, Order, Position, Proof } from "../lib/types";
+import type { Batch, Building, Order, Position, Proof } from "../lib/types";
 import {
   courierBatchFilters, courierBatchStatuses, courierDatePresets, hasCourierTasks,
 } from "../lib/courier-batch-filters";
@@ -278,6 +278,12 @@ export function CourierHome() {
     </>
   );
 }
+function courierBuildingName(order: Order, buildings: Building[]) {
+  return order.locationSnapshot?.name ||
+    buildings.find((building) => building.id === order.locationId)?.name ||
+    order.locationName || order.locationId;
+}
+
 export function CourierBatch() {
   const { id } = useParams();
   const { data, role, refresh, toast } = useStore();
@@ -297,8 +303,6 @@ export function CourierBatch() {
   const mayDeliver = role !== "ADMIN" || adminCapable;
   const orders = data.orders.filter((o) => batch.orderIds.includes(o.id));
   const buildings = Array.from(new Set(orders.map((o) => o.locationId)));
-  const buildingName = (buildingId: string) =>
-    data.buildings.find((b) => b.id === buildingId)?.name || buildingId;
   const start = async () => {
     if (starting) return;
     setStarting(true);
@@ -374,11 +378,12 @@ export function CourierBatch() {
         const buildingOrders = orders.filter(
           (o) => o.locationId === buildingId,
         );
+        const buildingName = courierBuildingName(buildingOrders[0], data.buildings);
         return (
           <section className="courier-building-group" key={buildingId}>
             <h2>
               <MapPin size={19} />
-              {buildingName(buildingId)}
+              {buildingName}
               <span>{buildingOrders.length} 单</span>
               {batch.status === "DELIVERING" && !DEMO && mayDeliver ? (
                 <Button
@@ -417,6 +422,9 @@ export function CourierBatch() {
                   <span>
                     {o.packingStatus === "PACKED" ? "资料已装袋" : "尚未装袋"}
                   </span>
+                  {o.assignment?.locationChangedAt && (
+                    <Badge status="BUILDING_UPDATED" />
+                  )}
                   <ChevronRight size={18} />
                 </div>
               </Link>
@@ -426,7 +434,7 @@ export function CourierBatch() {
                 key={`${batch.id}:${buildingId}:${batch.publicationWithdrawnAt || ""}`}
                 batchId={batch.id}
                 buildingId={buildingId}
-                buildingName={buildingName(buildingId)}
+                buildingName={buildingName}
                 role={role || "COURIER"}
                 limits={locationLimits(data.config)}
                 onClose={() => setProofBuilding(null)}
@@ -478,10 +486,11 @@ export function CourierOrder() {
         <div className="courier-destination">
           <MapPin size={25} />
           <div>
-            <span>目标楼栋</span>
-            <h2>
-              {data.buildings.find((b) => b.id === order.locationId)?.name}
-            </h2>
+            <span className="courier-destination-label">目标楼栋</span>
+            <h2>{courierBuildingName(order, data.buildings)}</h2>
+            {order.assignment?.locationChangedAt && (
+              <Badge status="BUILDING_UPDATED" />
+            )}
           </div>
         </div>
         <div className="courier-recipient">
@@ -824,7 +833,7 @@ function DeliveryProofForm() {
       </Link>
       <PageHeading
         title="完成这次交付"
-        description={`${order.pickupCode} · ${data.buildings.find((b) => b.id === order.locationId)?.name}`}
+        description={`${order.pickupCode} · ${courierBuildingName(order, data.buildings)}`}
       />
       {!available && (
         <Notice type="error">

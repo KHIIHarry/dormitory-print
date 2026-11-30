@@ -77,7 +77,7 @@ npm test
 npm run build
 ```
 
-`playwright.mobile-ui.config.ts` 同时运行 Chromium 与 WebKit。`tests/e2e/native-month.spec.ts` 挂载真实页面组件，覆盖收支页、个人工资、工资管理及人工条目弹窗；受控数据只替代接口，不替代原生控件或实际 CSS。
+`playwright.mobile-ui.config.ts` 同时运行 Chromium 与 WebKit。`tests/e2e/native-month.spec.ts` 挂载真实页面组件，验证收支页的当月文本、上海时区跨月切换，以及个人工资、工资管理及人工条目弹窗的原生月份控件。受控数据只替代接口，不替代原生控件或实际 CSS。
 
 宽度至少检查 320、375、390、430、768、1440px，并测试中文月份、切换月份/累计、空记录、极窄容器。涉及收支流程时还应运行隔离数据库的 `backend/tests/test_finance_browser.py`，它使用真实 API，并分别运行 Chromium/WebKit。
 

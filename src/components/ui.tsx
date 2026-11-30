@@ -167,6 +167,7 @@ export function Badge({ status }: { status: OrderStatus | string }) {
     PLANNED: ["规划中", "gray"],
     PUBLISHED: ["已发布", "purple"],
     POSTPONED: ["已延期", "amber"],
+    BUILDING_UPDATED: ["楼栋已更新", "amber"],
     OPEN: ["待处理", "red"],
     IN_PROGRESS: ["处理中", "amber"],
     RESOLVED: ["已解决", "green"],
@@ -627,11 +628,15 @@ export function PriceRows({
   print,
   binding = 0,
   quote,
+  showTotal = true,
+  totalLabel = "合计应付",
 }: {
   quote?: Quote;
   total: number;
   print?: number;
   binding?: number;
+  showTotal?: boolean;
+  totalLabel?: string;
 }) {
   if (quote) {
     try {
@@ -684,10 +689,12 @@ export function PriceRows({
             {quote.deliveryFeeCents === 0 ? "免费" : money(quote.deliveryFeeCents)}
           </b>
         </div>
-        <div className="price-total">
-          <span>合计应付</span>
-          <strong>{money(quote.totalCents)}</strong>
-        </div>
+        {showTotal && (
+          <div className="price-total">
+            <span>{totalLabel}</span>
+            <strong>{money(quote.totalCents)}</strong>
+          </div>
+        )}
       </div>
     );
   return (
@@ -704,10 +711,12 @@ export function PriceRows({
         <span>校园配送</span>
         <b className="red-text">免费</b>
       </div>
-      <div className="price-total">
-        <span>合计应付</span>
-        <strong>{money(total)}</strong>
-      </div>
+      {showTotal && (
+        <div className="price-total">
+          <span>{totalLabel}</span>
+          <strong>{money(total)}</strong>
+        </div>
+      )}
     </div>
   );
 }

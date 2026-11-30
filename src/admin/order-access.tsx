@@ -2,7 +2,7 @@ import {
   SearchSuggestions,
   useSearchTerm,
 } from "../components/search-suggestions";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { Button, Field, Modal, Notice, Panel } from "../components/ui";
 import { useIdentity } from "../growth/identity";
@@ -34,6 +34,42 @@ function remaining(view: GuestAccessView, elapsed: number) {
   const hours = Math.floor(milliseconds / 3_600_000);
   if (hours === 0) return "不足 1 小时";
   return `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
+}
+
+const staleGuestLinkMessage =
+  "订单页面或登录状态已变化。请返回后台重新选择订单，再打开游客链接。";
+const guestLinkTimeoutMessage =
+  "读取游客链接超时。请检查网络，然后返回后台重新打开。";
+
+function showGuestLinkTab(tab: Window, title: string, message: string) {
+  try {
+    if (tab.closed || tab.location.href !== "about:blank") return;
+    const document = tab.document;
+    document.title = title;
+    document.documentElement.lang = "zh-CN";
+    if (!document.querySelector('meta[name="viewport"]')) {
+      const viewport = document.createElement("meta");
+      viewport.name = "viewport";
+      viewport.content = "width=device-width, initial-scale=1";
+      document.head.append(viewport);
+    }
+    document.body.style.cssText =
+      "margin:0;min-height:100vh;display:grid;place-items:center;background:#f9f2ed;color:#313131;font:16px/1.6 system-ui,sans-serif";
+    const status = document.createElement("main");
+    status.setAttribute("role", "status");
+    status.style.cssText =
+      "box-sizing:border-box;max-width:min(100%,26rem);padding:24px;text-align:center;overflow-wrap:anywhere";
+    const heading = document.createElement("h1");
+    heading.style.cssText = "font-size:20px;margin:0 0 8px";
+    heading.textContent = title;
+    const description = document.createElement("p");
+    description.style.margin = "0";
+    description.textContent = message;
+    status.append(heading, description);
+    document.body.replaceChildren(status);
+  } catch {
+    // A closed or repurposed tab may no longer be writable by the opener.
+  }
 }
 
 export function AdminOrderAccess({ order }: { order: Order }) {
@@ -85,11 +121,15 @@ export function AdminOrderAccess({ order }: { order: Order }) {
   const [busy, setBusy] = useState(false);
   const [resetRequired, setResetRequired] = useState(false);
   const running = useRef(false);
+  const pendingGuestLink = useRef<{
+    tab: Window;
+    controller: AbortController;
+  } | null>(null);
   const epoch = useRef(0);
   const uncertainVersion = useRef<number | null>(null);
   const context = useRef({ orderId: order.id, generation });
   context.current = { orderId: order.id, generation };
-  useEffect(() => {
+  useLayoutEffect(() => {
     epoch.current++;
     setAction(null);
     setError("");
@@ -97,9 +137,19 @@ export function AdminOrderAccess({ order }: { order: Order }) {
     setBusy(false);
     running.current = false;
     uncertainVersion.current = null;
+    const cancelOpening = () => {
+      const pending = pendingGuestLink.current;
+      if (!pending) return;
+      pendingGuestLink.current = null;
+      showGuestLinkTab(pending.tab, "游客链接没有打开", staleGuestLinkMessage);
+      pending.controller.abort();
+    };
+    window.addEventListener("pagehide", cancelOpening);
     return () => {
       epoch.current++;
       running.current = false;
+      window.removeEventListener("pagehide", cancelOpening);
+      cancelOpening();
     };
   }, [order.id, generation]);
   useEffect(() => {
@@ -151,13 +201,30 @@ export function AdminOrderAccess({ order }: { order: Order }) {
       setError((issue as Error).message);
       return;
     }
-    const tab = opening ? window.open("", "_blank") : null;
-    if (opening && !tab) {
-      setError("浏览器阻止了新标签页，请允许弹出窗口后重试。");
-      return;
+    let tab: Window | null = null;
+    if (opening) {
+      try {
+        tab = window.open("", "_blank");
+        if (tab) tab.opener = null;
+      } catch {
+        if (tab)
+          showGuestLinkTab(
+            tab,
+            "游客链接没有打开",
+            "浏览器限制了新标签页。请返回后台重试。",
+          );
+        tab = null;
+      }
+      if (!tab) {
+        setError("浏览器阻止了新标签页，请允许弹出窗口后重试。");
+        return;
+      }
+      showGuestLinkTab(
+        tab,
+        "正在打开游客链接…",
+        "正在读取订单访问链接，请稍候。",
+      );
     }
-    if (tab) tab.opener = null;
-    let navigated = false;
     const origin = { ...context.current, epoch: epoch.current };
     const active = () =>
       origin.orderId === context.current.orderId &&
@@ -166,13 +233,42 @@ export function AdminOrderAccess({ order }: { order: Order }) {
     running.current = true;
     setBusy(true);
     setError("");
+    const popupRequest = tab
+      ? { tab, controller: new AbortController() }
+      : null;
+    const deadline = popupRequest
+      ? window.setTimeout(() => {
+          showGuestLinkTab(
+            popupRequest.tab,
+            "游客链接没有打开",
+            guestLinkTimeoutMessage,
+          );
+          if (active()) setError(guestLinkTimeoutMessage);
+          popupRequest.controller.abort();
+        }, 15_000)
+      : undefined;
+    if (popupRequest) pendingGuestLink.current = popupRequest;
     try {
-      if (tab) {
+      if (popupRequest) {
+        const { tab, controller } = popupRequest;
         const result = await growthRequest<{
           orderId: string;
           accessToken: string;
-        }>(`/admin/orders/${order.id}/guest-access/open`);
-        if (!active() || tab.closed) return;
+        }>(`/admin/orders/${order.id}/guest-access/open`, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || tab.closed) return;
+        if (!active()) {
+          showGuestLinkTab(tab, "游客链接没有打开", staleGuestLinkMessage);
+          return;
+        }
+        if (tab.location.href !== "about:blank") return;
+        if (result.orderId !== origin.orderId) {
+          const message = "链接与当前订单不匹配，请返回后台重新打开。";
+          showGuestLinkTab(tab, "游客链接没有打开", message);
+          setError(message);
+          return;
+        }
         tab.location.replace(
           orderAccessUrl(
             window.location.origin,
@@ -180,7 +276,6 @@ export function AdminOrderAccess({ order }: { order: Order }) {
             result.accessToken,
           ),
         );
-        navigated = true;
       } else {
         // Reconcile the version before retrying an operation with an unknown result.
         const latest = await growthRequest<GuestAccessView>(
@@ -221,6 +316,15 @@ export function AdminOrderAccess({ order }: { order: Order }) {
         await reload();
       }
     } catch (issue) {
+      if (popupRequest?.controller.signal.aborted) return;
+      if (tab) {
+        const message = !active()
+          ? staleGuestLinkMessage
+          : issue instanceof ApiError && issue.status > 0
+            ? "请返回后台核对链接状态后重试。"
+            : "请检查网络，然后返回后台重新点击「打开游客订单页」。";
+        showGuestLinkTab(tab, "游客链接没有打开", message);
+      }
       if (!active()) return;
       if (
         issue instanceof ApiError &&
@@ -239,7 +343,9 @@ export function AdminOrderAccess({ order }: { order: Order }) {
         await reload();
       }
     } finally {
-      if (!navigated) tab?.close();
+      window.clearTimeout(deadline);
+      if (pendingGuestLink.current === popupRequest)
+        pendingGuestLink.current = null;
       if (active()) {
         running.current = false;
         setBusy(false);

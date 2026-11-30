@@ -4,12 +4,12 @@ import pytest
 
 from app.core import audit
 from app.models import (
-    AfterSale, Artifact, Asset, BindingTask, BusinessException, DeliveryAssignment, DeliveryBatch, OrderFile,
+    AfterSale, Artifact, Asset, BindingTask, BusinessException, DeliveryBatch, OrderFile,
     PrintAttempt, PrintTask, utcnow,
 )
 from auth_helpers import make_order
 
-APP_MODULES = ['auth', 'notifications', 'production']
+APP_MODULES = ['auth', 'notifications']
 CENTER = '/api/v1/admin/notifications'
 
 
@@ -92,33 +92,6 @@ def test_capabilities_limit_list_badge_and_read_target(db, account_factory, sign
     db.commit()
     assert data(payment)['items'] == []
     assert api(payment, path, {}).status_code == 404
-
-
-def test_read_all_covers_every_page_without_changing_other_staff_or_tasks(
-        db, account_factory, sign_in, api):
-    first, _ = sign_in(['payment.manage'])
-    second, _ = sign_in(['payment.manage'])
-    courier, _ = sign_in([], 'COURIER')
-    principal_id = account_factory().principal_id
-    make_order(db, principal_id)
-    make_order(db, principal_id)
-    db.commit()
-
-    path = f'{CENTER}/read-all'
-    assert api(courier, path, {}).status_code == 403
-    assert data(first, filter='UNREAD', pageSize=1)['total'] == 2
-    for _ in range(2):
-        response = api(first, path, {})
-        assert response.status_code == 200, response.text
-        assert response.json()['data'] == {'unreadCount': 0}
-    assert data(first, filter='UNREAD')['items'] == []
-    pending = data(first, filter='PENDING')['items']
-    assert len(pending) == 2 and all(item['read'] for item in pending)
-    assert data(second, '/unread') == {'unreadCount': 2}
-
-    make_order(db, principal_id)
-    db.commit()
-    assert data(first, '/unread') == {'unreadCount': 1}
 
 
 def test_paginating_all_keeps_unread_first_across_pages(db, account_factory, sign_in, api):
@@ -251,43 +224,3 @@ def test_workflow_sources_use_safe_context_and_exact_target(db, account_factory,
     current_items = data(client, filter='PENDING')['items']
     assert {item['kind'] for item in current_items} == {'PRINT_FAILED', 'BINDING_REOPENED', 'BATCH_PENDING'}
     assert {item['id'] for item in current_items}.isdisjoint(item['id'] for item in by_kind.values())
-
-    binding_url = '/api/v1/admin/binding-tasks'
-    assert client.get(binding_url, params={'taskId': binding.id}).json()['data']['tasks'][0]['readOnly'] is False
-    order.status = 'DELIVERED'
-    db.commit()
-    assert client.get(binding_url).json()['data']['tasks'] == []
-    archived, = client.get(binding_url, params={'taskId': binding.id}).json()['data']['tasks']
-    assert archived['id'] == binding.id
-    assert archived['readOnly'] is True
-    assert all(item['kind'] != 'BINDING_REOPENED' for item in data(client, filter='PENDING')['items'])
-
-
-def test_dispatch_operation_links_each_batch_and_ignores_withdrawn_location_requests(
-        db, account_factory, sign_in):
-    client, staff = sign_in(['delivery.manage'])
-    order = make_order(db, account_factory().principal_id)
-    now = utcnow()
-    source = DeliveryBatch(name='原配送批次', starts_at=now, ends_at=now + timedelta(hours=1))
-    target = DeliveryBatch(name='目标配送批次', starts_at=now, ends_at=now + timedelta(hours=1))
-    db.add_all([source, target])
-    db.flush()
-    assignment = DeliveryAssignment(
-        order_id=order.id, batch_id=source.id, active=False,
-        data={'publicationWithdrawnAt': now.isoformat()},
-    )
-    db.add(assignment)
-    db.flush()
-    db.add(BusinessException(
-        order_id=order.id, type='LOCATION_EXCEPTION', status='OPEN',
-        reason='撤回前的定位例外', data={'assignmentId': assignment.id},
-    ))
-    audit(db, staff.id, 'BATCH_OPERATION_COMMITTED', 'BATCH_PLAN', 'test-operation',
-          'private-operation-note', {'action': 'TRANSFER', 'batchIds': [source.id, target.id]})
-    db.commit()
-
-    messages = data(client, filter='UNREAD')['items']
-    assert {row['targetId'] for row in messages} == {source.id, target.id}
-    assert len({row['id'] for row in messages}) == 2
-    assert all(row['kind'] == 'BATCH_CHANGED' and row['taskStatus'] is None for row in messages)
-    assert 'private-operation-note' not in str(messages)

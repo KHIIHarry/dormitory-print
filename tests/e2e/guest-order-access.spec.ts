@@ -64,7 +64,7 @@ async function mount(
  const registered=${options.registered ?? false};const copyOrder=${options.copyOrder ?? false};const data=createDemo();data.config.wechat=${JSON.stringify(options.wechat ?? "dormprint")};data.config.orderWebsiteUrl='https://print.invalid/u/';
  const order={...data.orders[0],id:'o1',pickupCode:'ABC12',ownerAccountId:${JSON.stringify(options.owned ? "account" : null)},accessKind:${JSON.stringify(options.owned ? "OWNER" : "GUEST_OWNER")},...(copyOrder?{nickname:'验收同学',totalCents:0,status:'PENDING_CONFIRMATION',settlement:null,files:[],allowedActions:[],history:[]}:null)};data.orders=[order];
  const f=window.guestFixture={calls:[],delayedToken:${JSON.stringify(options.delayedToken || "")},status:${JSON.stringify(options.status || "ACTIVE")},guestAccessVersion:1,expiresAt:new Date(Date.now()+${options.seconds ?? 120000}*1000).toISOString(),original:${options.original ?? true},order};
- function App(){const [state,setData]=React.useState(data);const [customer,setCustomer]=React.useState({authKind:registered?'REGISTERED':'ANONYMOUS',capabilities:[],account:registered?{id:'account',verified:true}:undefined});const [access,setOrderAccess]=React.useState(${options.access ? "{orderId:'o1',sourceGrantId:'root',scopes:['ORDER_VIEW'],allowedActions:['ORDER_VIEW'],expiresAt:f.expiresAt}" : "null"});const [saved,setSaved]=React.useState({o1:'https://print.invalid/u/order-link?orderId=o1#token='+ 's'.repeat(64),o2:'other-order-credential'});
+ function App(){const [state,setData]=React.useState(data);const [customer,setCustomer]=React.useState({authKind:registered?'REGISTERED':'ANONYMOUS',capabilities:[],account:registered?{id:'account',verified:true}:undefined});const [access,setOrderAccess]=React.useState(${options.access ? "{orderId:'o1',sourceGrantId:'root',scopes:['ORDER_VIEW'],allowedActions:['ORDER_VIEW'],expiresAt:f.expiresAt}" : "null"});const [saved,setSaved]=React.useState({o1:{url:'https://print.invalid/u/order-link?orderId=o1#token='+ 's'.repeat(64),version:1},o2:{url:'other-order-credential'}});
  f.store={data:state,setData,resources:{config:{hasData:true}},pendingActions:{},savedAccessLinks:saved,setSavedAccessLinks:setSaved,refresh:async()=>{},toast:()=>{},setDraft:()=>{},setEditingOrderId:()=>{},setCheckoutMemory:()=>{}};
  f.identity={generation:0,customer,staff:null,orderAccess:access,setOrderAccess,invalidate:()=>{},refreshCustomer:async()=>{if(f.verified){const verified={authKind:'REGISTERED',capabilities:[],account:{id:'account',verified:true}};setCustomer(verified);return verified;}return customer;},loginCustomer:async()=>{setCustomer({authKind:'REGISTERED',capabilities:[],account:{id:'account',verified:true}});return false;}};
  React.useEffect(()=>{const end=e=>{f.ended=e.detail;setData(current=>({...current,orders:current.orders.filter(o=>o.id!==e.detail.orderId)}));};window.addEventListener('dormprint:order-access-ended',end);return()=>window.removeEventListener('dormprint:order-access-ended',end);},[]);
@@ -82,27 +82,52 @@ async function mount(
   await page.goto("/guest-order-fixture" + incoming);
 }
 
-test("guest contact copy includes only the current link and switches after account binding", async ({ page }) => {
+test("guest contact copy includes only the current link and switches after account binding", async ({
+  page,
+}) => {
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
-      writeText: async (text: string) => { (window as any).orderCopiedText = text; },
-      write: async ([item]: ClipboardItem[]) => {
-        (window as any).orderCopiedText = await (await item.getType("text/plain")).text();
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          (window as any).orderCopiedText = text;
+        },
+        write: async ([item]: ClipboardItem[]) => {
+          (window as any).orderCopiedText = await (
+            await item.getType("text/plain")
+          ).text();
+        },
       },
-    } });
+    });
   });
   await page.route("**/api/v1/orders/o1/after-sales", (route) =>
-    route.fulfill({ json: { data: { items: [] }, requestId: "contact-copy-test" } }),
+    route.fulfill({
+      json: { data: { items: [] }, requestId: "contact-copy-test" },
+    }),
   );
-  await mount(page, { copyOrder: true, registered: true, path: "/u/orders/o1/contact" });
+  await mount(page, {
+    copyOrder: true,
+    registered: true,
+    path: "/u/orders/o1/contact",
+  });
   const copy = page.getByRole("button", { name: "复制联系文案", exact: true });
   const copied = () => page.evaluate(() => (window as any).orderCopiedText);
   await copy.click();
-  const valid = "https://print.invalid/u/order-link?orderId=o1#token=" + "s".repeat(64);
-  await expect.poll(copied).toBe([
-    "订单提取码：ABC12", "本次应付：¥0.00", "微信昵称：验收同学",
-    "请联系管理员确认零元结算，无需转账", "", "游客订单", `订单访问链接：${valid}`,
-  ].join("\n"));
+  const valid =
+    "https://print.invalid/u/order-link?orderId=o1#token=" + "s".repeat(64);
+  await expect
+    .poll(copied)
+    .toBe(
+      [
+        "订单提取码：ABC12",
+        "本次应付：¥0.00",
+        "微信昵称：验收同学",
+        "请联系管理员确认零元结算，无需转账",
+        "",
+        "游客订单",
+        `订单访问链接：${valid}`,
+      ].join("\n"),
+    );
 
   await page.getByRole("link", { name: "查看订单详情", exact: true }).click();
   await copy.click();
@@ -112,16 +137,57 @@ test("guest contact copy includes only the current link and switches after accou
     (window as any).guestFixture.guestAccessVersion = 2;
   });
   await copy.click();
-  await expect.poll(copied).toMatch(/\n\n游客订单\n请联系管理员获取订单访问链接$/);
+  await expect.poll(copied).toMatch(/\n\n游客订单$/);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await expect(page.getByRole("button", { name: "复制专属链接" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "复制专属链接" })).toHaveCount(
+    0,
+  );
 
   await page.getByRole("button", { name: "确认关联到我的订单" }).click();
-  await expect(page.getByRole("heading", { name: "账号订单", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "账号订单", exact: true }),
+  ).toBeVisible();
   await copy.click();
-  expect((await copied()).split("\n\n")[1]).toBe([
-    "用户账号订单", "请登录账号查看订单详情", "网站访问链接：https://print.invalid/u/",
-  ].join("\n"));
+  expect((await copied()).split("\n\n")[1]).toBe(
+    [
+      "用户账号订单",
+      "请登录账号查看订单详情",
+      "网站访问链接：https://print.invalid/u/",
+    ].join("\n"),
+  );
+});
+
+test("the startup page offers recovery if the entry module fails", async ({
+  page,
+}, info) => {
+  const entry = "**/src/main.tsx*";
+  await page.route(entry, (route) => route.abort("failed"));
+  await page.goto("/u/order-link");
+  const fallback = page.locator("#boot-fallback");
+  await expect(fallback).toContainText("页面没有加载成功");
+  const retry = fallback.getByRole("button", { name: "刷新页面" });
+  await expect(retry).toBeVisible();
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width + 1);
+    const { x, width: buttonWidth, height } = (await retry.boundingBox())!;
+    expect(height).toBeGreaterThanOrEqual(44);
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(x + buttonWidth).toBeLessThanOrEqual(width);
+    if (width === 390 || width === 1440)
+      await page.screenshot({
+        path: info.outputPath(`startup-${width}.png`),
+        scale: "css",
+      });
+  }
+  await page.unroute(entry);
+  await retry.click();
+  await expect(
+    page.getByRole("heading", { name: "打开专属订单" }),
+  ).toBeVisible();
+  await expect(fallback).toHaveCount(0);
 });
 
 test("server deadline ends an offline open page and closes its private preview", async ({
@@ -170,13 +236,19 @@ test("active guest notice follows navigation with an inline account link at all 
       .locator(".guest-access-banner")
       .boundingBox())!;
     expect(navBounds.y + navBounds.height).toBeLessThanOrEqual(bannerBounds.y);
-    const spacing = await page.locator(".guest-access-banner").evaluate((banner) => {
-      const css = getComputedStyle(banner);
-      return { top: parseFloat(css.paddingTop), bottom: parseFloat(css.paddingBottom),
-        height: banner.getBoundingClientRect().height };
-    });
+    const spacing = await page
+      .locator(".guest-access-banner")
+      .evaluate((banner) => {
+        const css = getComputedStyle(banner);
+        return {
+          top: parseFloat(css.paddingTop),
+          bottom: parseFloat(css.paddingBottom),
+          height: banner.getBoundingClientRect().height,
+        };
+      });
     expect(Math.abs(spacing.top - spacing.bottom)).toBeLessThanOrEqual(0.5);
-    if (width >= 375) expect(spacing.height).toBeLessThanOrEqual(width >= 768 ? 110 : 150);
+    if (width >= 375)
+      expect(spacing.height).toBeLessThanOrEqual(width >= 768 ? 110 : 150);
 
     const inline = await accountLink.evaluate((link) => {
       const style = getComputedStyle(link),
@@ -327,7 +399,7 @@ test("login returns to a safe order path and requires an explicit claim on the o
     await page.evaluate(
       () => (window as any).guestFixture.store.savedAccessLinks,
     ),
-  ).toEqual({ o2: "other-order-credential" });
+  ).toEqual({ o2: { url: "other-order-credential" } });
   expect(
     await page.evaluate(
       () => (window as any).guestFixture.identity.orderAccess,
@@ -489,7 +561,7 @@ test("the verified owner opens an old revoked link through account ownership", a
     await page.evaluate(
       () => (window as any).guestFixture.store.savedAccessLinks,
     ),
-  ).toEqual({ o2: "other-order-credential" });
+  ).toEqual({ o2: { url: "other-order-credential" } });
   expect(
     await page.evaluate(
       () => (window as any).guestFixture.identity.orderAccess,

@@ -2,6 +2,7 @@ import { chromium, webkit, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 const base = process.env.DORMPRINT_BROWSER_ORIGIN;
 const today = process.env.DORMPRINT_FINANCE_TODAY;
+const month = today.slice(0, 7);
 const engine = process.env.DORMPRINT_BROWSER_ENGINE || "chromium";
 const out = `output/finance-qa/${engine}`;
 mkdirSync(out, { recursive: true });
@@ -42,9 +43,13 @@ try {
   await expect(
     page.getByRole("heading", { name: "耗材与收支", exact: true }),
   ).toBeVisible();
+  await expect(page.locator(".finance-month time")).toHaveText(month);
+  await expect(page.locator('input[type="month"]')).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "累计", exact: true })).toHaveCount(0);
   await expect(page.locator(".finance-list > li")).toHaveCount(20);
   await page.getByRole("button", { name: "下一页", exact: true }).click();
   await expect(page.locator(".finance-list > li")).toHaveCount(3);
+  await expect(page.getByText("上一月测试记录")).toHaveCount(0);
   await page.getByLabel("类别筛选").selectOption("INK");
   await expect(page.getByText("暂无支出记录", { exact: true })).toBeVisible();
   await expect(page.locator(".finance-pagination")).toContainText("第 1 页");
@@ -65,7 +70,7 @@ try {
   await expect(page.getByText("支出已记录", { exact: true })).toBeVisible();
   await expect(page.locator(".finance-entry")).toHaveCount(0);
   let response = await page.request.get(
-    base + "/api/v1/admin/finance/expenses?pageSize=50",
+    base + `/api/v1/admin/finance/expenses?pageSize=50&month=${month}`,
   );
   let data = (await response.json()).data;
   expect(data.total).toBe(24);
@@ -79,13 +84,12 @@ try {
   await row.getByLabel("作废原因").fill("验收后作废");
   await row.getByRole("button", { name: "确认作废", exact: true }).click();
   await expect(row.getByText("已作废", { exact: true })).toBeVisible();
-  response = await page.request.get(base + "/api/v1/admin/finance/summary");
+  response = await page.request.get(base + `/api/v1/admin/finance/summary?month=${month}`);
   data = (await response.json()).data;
   expect(data.paperPurchaseCents).toBe(2147483647 + 2200);
   expect(data.paperSheets).toBe(11500);
-  await page.getByRole("button", { name: "累计", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "累计收支", exact: true }),
+    page.getByRole("heading", { name: `${month} 收支`, exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "记录支出", exact: true }).click();
   await form.getByLabel("金额（元）", { exact: true }).fill("15.50");
@@ -145,7 +149,7 @@ try {
   deliberateOffline = true;
   await context.setOffline(true);
   await form.getByRole("button", { name: "保存支出", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("离线");
+  await expect(page.locator(".notice.error")).toContainText("离线");
   await expect(form.getByLabel("金额（元）", { exact: true })).toHaveValue(
     "15.50",
   );
@@ -153,15 +157,7 @@ try {
   await page.waitForLoadState("networkidle");
   deliberateOffline = false;
   await form.getByRole("button", { name: "取消", exact: true }).click();
-  await page.getByRole("button", { name: "月份", exact: true }).click();
-  const previous = new Date(`${today.slice(0, 7)}-01T00:00:00Z`);
-  previous.setUTCMonth(previous.getUTCMonth() - 1);
-  await page
-    .getByLabel("统计月份", { exact: true })
-    .fill(previous.toISOString().slice(0, 7));
-  await expect(
-    page.getByRole("heading", { name: "暂无支出记录", exact: true }),
-  ).toBeVisible();
+  await expect(page.locator(".finance-month time")).toHaveText(month);
   await expect(page.locator(".finance-pagination")).toContainText("第 1 页");
   const mobileContext = await browser.newContext({
     storageState: await context.storageState(),

@@ -19,6 +19,7 @@ import {
 import { useIdentity } from "../growth/identity";
 import { AccessState, useAdminAccess } from "./growth/common";
 import { isUncertainSubmission } from "../lib/api";
+import { useShanghaiToday } from "../lib/use-shanghai-today";
 import {
   expensePayload,
   shanghaiToday,
@@ -51,10 +52,12 @@ const initialForm = (): ExpenseForm => ({
 export function AdminFinance() {
   const access = useAdminAccess("finance.manage");
   const { generation } = useIdentity();
-  const [month, setMonth] = useState(shanghaiToday().slice(0, 7));
-  const [selectedMonth, setSelectedMonth] = useState(month);
+  const today = useShanghaiToday();
+  const month = today.slice(0, 7);
   const [category, setCategory] = useState("");
-  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ month, page: 1 });
+  const page = pagination.month === month ? pagination.page : 1;
+  const setPage = (page: number) => setPagination({ month, page });
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(initialForm);
   const [voiding, setVoiding] = useState<Expense | null>(null);
@@ -63,12 +66,14 @@ export function AdminFinance() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const summaryQuery = selectedMonth ? `?month=${selectedMonth}` : "";
-  const query = new URLSearchParams({ page: String(page), pageSize: "20" });
-  if (selectedMonth) query.set("month", selectedMonth);
+  const query = new URLSearchParams({
+    month,
+    page: String(page),
+    pageSize: "20",
+  });
   if (category) query.set("category", category);
   const summary = useGrowthResource<FinanceSummary>(
-    access.allowed ? `/admin/finance/summary${summaryQuery}` : null,
+    access.allowed ? `/admin/finance/summary?month=${month}` : null,
   );
   const expenses = useGrowthResource<ExpenseList>(
     access.allowed ? `/admin/finance/expenses?${query}` : null,
@@ -83,17 +88,11 @@ export function AdminFinance() {
     setBusy(false);
     lock.current = false;
   }, [generation]);
-  const changePeriod = (value: string) => {
-    setSelectedMonth(value);
-    setPage(1);
-    setVoiding(null);
-    setReason("");
-    setError("");
-    setMessage("");
-  };
   const refresh = async () => {
     await Promise.all([summary.reload(), expenses.reload()]);
   };
+  const refreshCurrentMonth = useRef(refresh);
+  refreshCurrentMonth.current = refresh;
   const submit = async (operation: "create" | "void") => {
     if (lock.current || !access.allowed) return;
     setError("");
@@ -129,8 +128,8 @@ export function AdminFinance() {
         operation === "create" ? "支出已记录" : "记录已作废，历史已保留",
       );
       // Drain any deduplicated read started before the write, then fetch fresh facts.
-      await refresh();
-      if (owner === getIdentityGeneration()) await refresh();
+      await refreshCurrentMonth.current();
+      if (owner === getIdentityGeneration()) await refreshCurrentMonth.current();
     } catch (failure) {
       if (owner === getIdentityGeneration())
         setError(
@@ -174,61 +173,23 @@ export function AdminFinance() {
       <AccessState access={access} />
       {access.allowed && (
         <>
-          <div
-            className={`finance-toolbar${selectedMonth ? " has-month" : ""}`}
-          >
-            <div className="finance-toolbar-actions">
-              <div
-                className="finance-period"
-                role="group"
-                aria-label="统计范围"
-              >
-                <Button
-                  variant={selectedMonth ? "" : "secondary"}
-                  disabled={busy}
-                  onClick={() => changePeriod(month)}
-                >
-                  月份
-                </Button>
-                <Button
-                  variant={!selectedMonth ? "" : "secondary"}
-                  disabled={busy}
-                  onClick={() => changePeriod("")}
-                >
-                  累计
-                </Button>
-              </div>
-              <Button
-                onClick={() => {
-                  setShowForm(true);
-                  setVoiding(null);
-                  setReason("");
-                  setError("");
-                  setMessage("");
-                }}
-                disabled={busy || showForm}
-              >
-                <Plus size={16} />
-                记录支出
-              </Button>
-            </div>
-            {selectedMonth && (
-              <Field label="统计月份">
-                <input
-                  type="month"
-                  value={month}
-                  max={shanghaiToday().slice(0, 7)}
-                  disabled={busy}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    if (/^\d{4}-\d{2}$/.test(value)) {
-                      setMonth(value);
-                      changePeriod(value);
-                    }
-                  }}
-                />
-              </Field>
-            )}
+          <div className="finance-toolbar">
+            <p className="finance-month">
+              统计月份 <time dateTime={month}>{month}</time>
+            </p>
+            <Button
+              onClick={() => {
+                setShowForm(true);
+                setVoiding(null);
+                setReason("");
+                setError("");
+                setMessage("");
+              }}
+              disabled={busy || showForm}
+            >
+              <Plus size={16} />
+              记录支出
+            </Button>
           </div>
           <div aria-live="polite">
             {message && <Notice type="success">{message}</Notice>}
@@ -253,7 +214,7 @@ export function AdminFinance() {
                       type="date"
                       required
                       value={form.spentOn}
-                      max={shanghaiToday()}
+                      max={today}
                       onChange={(event) => patch("spentOn", event.target.value)}
                     />
                   </Field>
@@ -336,7 +297,7 @@ export function AdminFinance() {
           {s && (
             <Panel
               className="finance-overview"
-              title={selectedMonth ? `${selectedMonth} 收支` : "累计收支"}
+              title={`${month} 收支`}
             >
               <dl className="finance-metrics">
                 {[
@@ -371,8 +332,8 @@ export function AdminFinance() {
                   </div>
                 ))}
               </dl>
-              {selectedMonth && s.legacyArchiveCount > 0 && (
-                <Notice>部分历史归档缺少收付日期，仅计入累计。</Notice>
+              {s.legacyArchiveCount > 0 && (
+                <Notice>部分历史归档缺少收付日期，未计入当月。</Notice>
               )}
               {summary.refreshing && (
                 <p className="finance-muted" role="status">
@@ -532,7 +493,7 @@ export function AdminFinance() {
                         variant="secondary"
                         disabled={page <= 1 || busy || expenses.refreshing}
                         onClick={() => {
-                          setPage((old) => old - 1);
+                          setPage(page - 1);
                           setVoiding(null);
                           setError("");
                         }}
@@ -548,7 +509,7 @@ export function AdminFinance() {
                           expenses.refreshing
                         }
                         onClick={() => {
-                          setPage((old) => old + 1);
+                          setPage(page + 1);
                           setVoiding(null);
                           setError("");
                         }}

@@ -7,14 +7,13 @@ import {
 import { CustomerSupplementaryPanel } from "../v1/supplementary";
 import { useIdentity } from "../growth/identity";
 import { canOrderAction, effectiveOrderAccess } from "../growth/order-security";
-import { CustomerSavedLink } from "../growth/order-links";
-import { GuestOrderBoundary, useGuestOrderLink } from "./guest-order-access";
 import {
   guestAccessPath,
-  originalGuestAccessVersion,
   ownsAccountOrder,
   type CustomerGuestAccess,
 } from "./guest-order-policy";
+import { CustomerSavedLink } from "../growth/order-links";
+import { GuestOrderBoundary, useGuestOrderLink } from "./guest-order-access";
 import { growthRequest } from "../growth/client";
 import { DocPreview } from "../components/doc-preview";
 import type { PrintFile } from "../lib/types";
@@ -87,6 +86,18 @@ function displayOrderStatus(order: Order) {
     ? "PRINTING"
     : order.status;
 }
+function orderClosureReason(order: Order) {
+  return order.history.find(({ title }) =>
+    [
+      "订单已关闭",
+      "订单已作废",
+      "订单已撤销",
+      "零元结算已取消",
+      "管理员已登记线下退款",
+    ].includes(title),
+  )?.description;
+}
+
 function OrderContactCopy({
   order,
   guestLink,
@@ -94,7 +105,7 @@ function OrderContactCopy({
   order: Order;
   guestLink?: string;
 }) {
-  const { data, resources } = useStore();
+  const { data, resources, savedAccessLinks } = useStore();
   const { customer } = useIdentity();
   const accountOrder =
     order.accessKind === "OWNER" || ownsAccountOrder(order, customer);
@@ -112,7 +123,7 @@ function OrderContactCopy({
     [
       ...orderLines,
       "游客订单",
-      link ? `订单访问链接：${link}` : "请联系管理员获取订单访问链接",
+      ...(link ? [`订单访问链接：${link}`] : []),
     ].join("\n");
   const text = accountOrder
     ? [
@@ -121,17 +132,23 @@ function OrderContactCopy({
         "请登录账号查看订单详情",
         `网站访问链接：${data.config.orderWebsiteUrl || new URL("/u/", window.location.origin).href}`,
       ].join("\n")
-    : guestMessage();
+    : guestMessage(guestLink);
   const prepareGuestMessage =
     !accountOrder && guestLink
       ? async () => {
           const access = await growthRequest<CustomerGuestAccess>(
             guestAccessPath(order.id),
           );
+          const saved = savedAccessLinks[order.id];
           const valid =
             access.status === "ACTIVE" &&
-            access.version === originalGuestAccessVersion &&
+            Number.isInteger(access.version) &&
+            access.version >= 1 &&
+            !!saved &&
+            saved.url === guestLink &&
+            (saved.version === undefined || saved.version === access.version) &&
             !!access.expiresAt &&
+            Number.isFinite(Date.parse(access.serverNow)) &&
             Date.parse(access.expiresAt) > Date.parse(access.serverNow);
           return guestMessage(valid ? guestLink : undefined);
         }
@@ -148,6 +165,9 @@ function OrderContactCopy({
   );
 }
 
+const closedUnsettledGuidance =
+  "如已转账，请联系管理员核对。如需继续打印，可重新下单。";
+
 export function OrderList() {
   const { data, resources, refreshing, refreshError, refresh } = useStore();
   const ordersResource = resources.orders;
@@ -159,7 +179,9 @@ export function OrderList() {
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState(params.get("q") || "");
   const status = params.get("status") || "";
-  const listedOrders = data.orders.filter((order) => order.accessKind !== "ORDER_GRANT");
+  const listedOrders = data.orders.filter(
+    (order) => order.accessKind !== "ORDER_GRANT",
+  );
   const orders = listedOrders.filter(
     (o) =>
       (!status || displayOrderStatus(o) === status) &&
@@ -195,7 +217,9 @@ export function OrderList() {
               {label}
               {s === "" && (
                 <b>
-                  {!DEMO && !ordersResource?.hasData ? "—" : listedOrders.length}
+                  {!DEMO && !ordersResource?.hasData
+                    ? "—"
+                    : listedOrders.length}
                 </b>
               )}
             </button>
@@ -211,7 +235,10 @@ export function OrderList() {
             .filter((order) => !status || displayOrderStatus(order) === status)
             .flatMap((order) => [
               order.pickupCode,
-              ...order.files.map((file) => ({ value: file.name, detail: order.pickupCode })),
+              ...order.files.map((file) => ({
+                value: file.name,
+                detail: order.pickupCode,
+              })),
             ])}
           onValueChange={(value) => {
             setSearch(value);
@@ -299,6 +326,7 @@ export function Contact() {
 }
 function ContactContent() {
   const { id } = useParams();
+  const guestLink = useGuestOrderLink();
   const {
     data,
     refresh,
@@ -309,7 +337,6 @@ function ContactContent() {
     setEditingOrderId,
     setCheckoutMemory,
   } = useStore();
-  const guestLink = useGuestOrderLink();
   useEffect(() => {
     setDraft([]);
     setEditingOrderId(null);
@@ -327,6 +354,87 @@ function ContactContent() {
         />
       </main>
     );
+  const wechatPanel = (
+    <Panel className="wechat-panel">
+      <div className="wechat-title">
+        <span>
+          <MessageCircle size={24} />
+        </span>
+        <div>
+          <h2>添加管理员微信</h2>
+          <p>请使用微信扫描下方二维码</p>
+        </div>
+      </div>
+      {data.config.qrUrl ? (
+        <>
+          <button className="qr-image" onClick={() => setQr(true)}>
+            <img src={data.config.qrUrl} alt="管理员微信二维码" />
+          </button>
+          <a className="btn secondary full" href={data.config.qrUrl} download>
+            保存二维码
+            <Download size={16} />
+          </a>
+        </>
+      ) : (
+        <div className="qr-unconfigured">
+          <MessageCircle size={38} />
+          <strong>管理员二维码尚未配置</strong>
+          <p>
+            {DEMO
+              ? "当前为前端演示。正式接单前，需在系统配置中上传真实二维码。"
+              : "请联系管理员获取微信，暂时无法扫码添加。"}
+          </p>
+        </div>
+      )}
+      {data.config.wechat && (
+        <div className="wechat-id">
+          <span>微信号：{data.config.wechat}</span>
+          <CopyButton text={data.config.wechat} />
+        </div>
+      )}
+    </Panel>
+  );
+  const qrPreview = qr && (
+    <Modal title="长按保存二维码" onClose={() => setQr(false)}>
+      <img
+        className="qr-large"
+        src={data.config.qrUrl}
+        alt="管理员微信二维码"
+      />
+    </Modal>
+  );
+
+  if (order.status === "CANCELLED")
+    return (
+      <main className="contact-page closed-contact-page">
+        <PageHeading
+          title="订单已关闭"
+          description={orderClosureReason(order)}
+        />
+        <Panel title="订单提取码">
+          <div className="pickup-code">
+            <span>{order.pickupCode}</span>
+            <OrderContactCopy order={order} guestLink={guestLink} />
+          </div>
+          {!order.settlement && <Notice>{closedUnsettledGuidance}</Notice>}
+        </Panel>
+        {!order.settlement && data.config.qrUrl && wechatPanel}
+        <CustomerSavedLink orderId={order.id} link={guestLink} />
+        <div className="contact-actions">
+          <LinkButton to={`/u/orders/${id}`}>
+            查看订单详情
+            <ArrowRight size={17} />
+          </LinkButton>
+          {!order.settlement && (
+            <LinkButton to="/u/help#contact-admin" variant="secondary">
+              联系管理员
+            </LinkButton>
+          )}
+        </div>
+        {qrPreview}
+      </main>
+    );
+
   return (
     <main className="contact-page">
       <div className="success-heading">
@@ -370,48 +478,7 @@ function ContactContent() {
                 : "点击提取码后的复制图标，将订单文案发送给管理员；完成线下付款后，我们会核对收款并安排打印。"}
           </Notice>
         </Panel>
-        <Panel className="wechat-panel">
-          <div className="wechat-title">
-            <span>
-              <MessageCircle size={24} />
-            </span>
-            <div>
-              <h2>添加管理员微信</h2>
-              <p>请使用微信扫描下方二维码</p>
-            </div>
-          </div>
-          {data.config.qrUrl ? (
-            <>
-              <button className="qr-image" onClick={() => setQr(true)}>
-                <img src={data.config.qrUrl} alt="管理员微信二维码" />
-              </button>
-              <a
-                className="btn secondary full"
-                href={data.config.qrUrl}
-                download
-              >
-                保存二维码
-                <Download size={16} />
-              </a>
-            </>
-          ) : (
-            <div className="qr-unconfigured">
-              <MessageCircle size={38} />
-              <strong>管理员二维码尚未配置</strong>
-              <p>
-                {DEMO
-                  ? "当前为前端演示。正式接单前，需在系统配置中上传真实二维码。"
-                  : "请联系管理员获取微信，暂时无法扫码添加。"}
-              </p>
-            </div>
-          )}
-          {data.config.wechat && (
-            <div className="wechat-id">
-              <span>微信号：{data.config.wechat}</span>
-              <CopyButton text={data.config.wechat} />
-            </div>
-          )}
-        </Panel>
+        {wechatPanel}
       </div>
       <CustomerSavedLink orderId={order.id} link={guestLink} />
       <div className="contact-actions">
@@ -446,7 +513,8 @@ function ContactContent() {
       <RefreshStatus loading={false} error={refreshError} retry={refresh} />
       {order.identificationProgress?.enabled && (
         <p className="order-identification-progress" role="status">
-          订单识别页面进度 {order.identificationProgress.completed}/{order.identificationProgress.total}
+          订单识别页面进度 {order.identificationProgress.completed}/
+          {order.identificationProgress.total}
           {order.identificationProgress.total === 0 && " · 正在准备"}
         </p>
       )}
@@ -456,15 +524,7 @@ function ContactContent() {
           ? "订单已保存到账号，可在「我的订单」查看订单记录。"
           : "游客订单链接默认有效 14 天。关联账号后可长期查看订单记录。"}
       </p>
-      {qr && (
-        <Modal title="长按保存二维码" onClose={() => setQr(false)}>
-          <img
-            className="qr-large"
-            src={data.config.qrUrl}
-            alt="管理员微信二维码"
-          />
-        </Modal>
-      )}
+      {qrPreview}
     </main>
   );
 }
@@ -486,6 +546,7 @@ export function OrderDetail() {
 }
 function OrderDetailContent() {
   const { id } = useParams();
+  const guestLink = useGuestOrderLink();
   const {
     data,
     resources,
@@ -499,12 +560,13 @@ function OrderDetailContent() {
     pendingActions,
   } = useStore();
   const { orderAccess, customer } = useIdentity();
-  const guestLink = useGuestOrderLink();
   const [pdf, setPdf] = useState<PrintFile | null>(null);
   const [edit, setEdit] = useState(false);
   const [cancel, setCancel] = useState(false);
   const [building, setBuilding] = useState("");
   const [reason, setReason] = useState("");
+  const [afterSalesPriorityTarget, setAfterSalesPriorityTarget] =
+    useState<HTMLDivElement | null>(null);
   const nav = useNavigate();
   const order = data.orders.find((o) => o.id === id);
   const locationSnapshot = orderLocationSnapshot(order);
@@ -541,6 +603,7 @@ function OrderDetailContent() {
     );
   const access = effectiveOrderAccess(order, customer, orderAccess);
   const can = (action: string) => canOrderAction(order, action, access);
+  const canChangeBuilding = can("ORDER_CHANGE_LOCATION_PRE_DELIVERY");
   const location = currentLocation;
   const slot = data.slots.find((s) => s.id === order.slotId);
   const batch = data.batches.find((b) => b.id === order.batchId);
@@ -549,6 +612,20 @@ function OrderDetailContent() {
   ).unpaidTimeoutMinutes;
   const closeNotice = autoCloseNotice(order, unpaidTimeoutMinutes);
   const status = displayOrderStatus(order);
+  const awaitingPayment = status === "PENDING_CONFIRMATION";
+  const closed = status === "CANCELLED";
+  const deliveryException = status === "DELIVERY_EXCEPTION";
+  const showDeliveryPriority =
+    status === "READY_FOR_DELIVERY" || status === "DELIVERING";
+  const proof =
+    order.proof && (!access || access.scopes.includes("DELIVERY_PROOF_VIEW"))
+      ? order.proof
+      : null;
+  const locationName = location?.name || locationSnapshot?.name || "尚未设置";
+  const openLocationEditor = () => {
+    setBuilding(order.locationId);
+    setEdit(true);
+  };
   const statusHeading = {
     PENDING_CONFIRMATION: "等待管理员确认付款",
     PENDING_PRINT: "资料等待打印",
@@ -590,13 +667,46 @@ function OrderDetailContent() {
         <div>
           <Badge status={status} />
           <h2>{statusHeading}</h2>
-          <p>
-            {order.status === "PENDING_PRINT"
-              ? order.packingStatus === "PACKED"
-                ? "资料已装袋"
-                : "打印、整理和装袋完成后安排配送"
-              : batch?.reason || "最新进度会在这里同步，请留意更新。"}
-          </p>
+          {closed ? (
+            <>
+              <p className="order-status-message">
+                {orderClosureReason(order) || "本单已关闭。"}
+              </p>
+              {!order.settlement && (
+                <p className="order-status-message">
+                  {closedUnsettledGuidance}
+                </p>
+              )}
+            </>
+          ) : deliveryException ? (
+            <>
+              <p className="order-status-message">
+                {order.blockers?.find(
+                  ({ code }) => code === "DELIVERY_EXCEPTION",
+                )?.message ||
+                  batch?.reason ||
+                  "管理员正在核对配送情况。"}
+              </p>
+              <p className="order-status-message">
+                如需协调，请联系管理员并提供提取码。
+              </p>
+            </>
+          ) : (
+            !(awaitingPayment && closeNotice) && (
+              <p>
+                {order.status === "PENDING_PRINT"
+                  ? order.packingStatus === "PACKED"
+                    ? "资料已装袋"
+                    : "打印、整理和装袋完成后安排配送"
+                  : batch?.reason || "最新进度会在这里同步，请留意更新。"}
+              </p>
+            )
+          )}
+          {order.addressReview && showDeliveryPriority && (
+            <p className="order-status-message" role="status">
+              地址待管理员复核
+            </p>
+          )}
           {closeNotice && (
             <p className="v1-deadline" role="status">
               {closeNotice}
@@ -619,6 +729,59 @@ function OrderDetailContent() {
           </div>
         ))}
       </div>
+      {awaitingPayment && (
+        <Panel title="订单费用" className="order-payment-priority">
+          <div className="order-payment-primary">
+            <div className="price-total">
+              <span>合计应付</span>
+              <strong>{money(order.totalCents)}</strong>
+            </div>
+            <LinkButton to={`/u/orders/${id}/contact`}>
+              {order.totalCents === 0
+                ? "联系管理员确认零元结算"
+                : "联系管理员付款"}
+              <ArrowRight size={16} />
+            </LinkButton>
+          </div>
+          <PriceRows
+            total={order.totalCents}
+            quote={order.quote}
+            showTotal={false}
+          />
+          {(can("ORDER_REVISE_PENDING") || can("ORDER_CANCEL_PENDING")) && (
+            <div className="order-payment-secondary">
+              {can("ORDER_REVISE_PENDING") && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setDraft(order.files);
+                    setEditingOrderId(order.id);
+                    toast("已载入现有文件，请修改并重新确认最终预览");
+                    nav(`/u/new?revise=${id}`);
+                  }}
+                >
+                  修改文件与参数
+                </Button>
+              )}
+              {can("ORDER_CANCEL_PENDING") && (
+                <Button variant="text" onClick={() => setCancel(true)}>
+                  撤销订单
+                </Button>
+              )}
+            </div>
+          )}
+        </Panel>
+      )}
+      {showDeliveryPriority && (
+        <ArrangementPanel
+          order={order}
+          fallback={slot}
+          locationName={locationName}
+          onChangeLocation={canChangeBuilding ? openLocationEditor : undefined}
+        />
+      )}
+      {status === "DELIVERED" && proof && <OrderDeliveryProof proof={proof} />}
+      <div ref={setAfterSalesPriorityTarget} />
       <div className="detail-grid">
         <div>
           <Panel title="打印文件">
@@ -668,38 +831,41 @@ function OrderDetailContent() {
               </div>
             ))}
           </Panel>
-          <ArrangementPanel order={order} fallback={slot} />
+          {!showDeliveryPriority && (
+            <ArrangementPanel order={order} fallback={slot} />
+          )}
           <Panel title="配送与联系信息">
             <dl className="detail-dl">
-              <div>
-                <dt>目标楼栋</dt>
-                <dd>
-                  {location?.name || locationSnapshot?.name || "尚未设置"}
-                  {can("ORDER_CHANGE_LOCATION_PRE_DELIVERY") && (
-                    <button
-                      className="text-button"
-                      onClick={() => {
-                        setBuilding(order.locationId);
-                        setEdit(true);
-                      }}
-                    >
-                      修改楼栋
-                    </button>
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt>当前配送批次</dt>
-                <dd>
-                  {order.addressReview
-                    ? "楼栋已修改，待管理员复核"
-                    : (order as any).arrangement?.batch
-                      ? (order as any).arrangement.batch.name
-                      : batch
-                        ? `${batch.date} ${batch.name} ${batch.time}`
-                        : "待分配批次"}
-                </dd>
-              </div>
+              {!showDeliveryPriority && (
+                <div>
+                  <dt>目标楼栋</dt>
+                  <dd>
+                    {locationName}
+                    {canChangeBuilding && (
+                      <button
+                        className="text-button"
+                        onClick={openLocationEditor}
+                      >
+                        修改楼栋
+                      </button>
+                    )}
+                  </dd>
+                </div>
+              )}
+              {(!showDeliveryPriority || !order.addressReview) && (
+                <div>
+                  <dt>当前配送批次</dt>
+                  <dd>
+                    {order.addressReview
+                      ? "地址待管理员复核"
+                      : (order as any).arrangement?.batch
+                        ? (order as any).arrangement.batch.name
+                        : batch
+                          ? `${batch.date} ${batch.name} ${batch.time}`
+                          : "待分配批次"}
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt>微信昵称</dt>
                 <dd>{order.nickname}</dd>
@@ -716,38 +882,9 @@ function OrderDetailContent() {
               )}
             </dl>
           </Panel>
-          {order.proof &&
-            (!access || access.scopes.includes("DELIVERY_PROOF_VIEW")) && (
-              <Panel title="交付凭证">
-                {order.proof.photoUrl ? (
-                  <img
-                    className="proof-image"
-                    src={order.proof.photoUrl}
-                    alt="资料实际交付照片"
-                  />
-                ) : (
-                  <Notice>免拍照说明：{order.proof.skipPhotoReason}</Notice>
-                )}
-                <dl className="detail-dl">
-                  <div>
-                    <dt>交付时间</dt>
-                    <dd>{formatDisplayTime(order.proof.deliveredAt)}</dd>
-                  </div>
-                  <div>
-                    <dt>实际位置</dt>
-                    <dd>
-                      {order.proof.position
-                        ? `${order.proof.position.latitude.toFixed(6)}, ${order.proof.position.longitude.toFixed(6)}（WGS84，精度 ±${Math.round(order.proof.position.accuracyMeters)} m）`
-                        : `定位例外：${order.proof.skipLocationReason}`}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>摆放说明</dt>
-                    <dd>{order.proof.placementNote || "无补充说明"}</dd>
-                  </div>
-                </dl>
-              </Panel>
-            )}
+          {status !== "DELIVERED" && proof && (
+            <OrderDeliveryProof proof={proof} />
+          )}
           <Panel title="订单动态">
             <div className="history-list">
               {order.history.map((h, i) => (
@@ -770,50 +907,31 @@ function OrderDetailContent() {
               order.allowedActions?.includes("ORDER_AFTER_SALES")
             }
           />
-          <AfterSalesPanel orderId={order.id} order={order} />
+          <AfterSalesPanel
+            orderId={order.id}
+            order={order}
+            priorityTarget={afterSalesPriorityTarget}
+          />
         </div>
         <aside>
-          <Panel title="订单费用">
-            <PriceRows total={order.totalCents} quote={order.quote} />
-            {order.status !== "PENDING_CONFIRMATION" && (
-              <Notice>
-                订单已确认收款或进入履约，原文件、打印参数和应付快照不会修改。如需调整内容，请申请售后核实或重新下单。
-              </Notice>
-            )}
-            {order.status === "PENDING_CONFIRMATION" && (
-              <>
-                <LinkButton to={`/u/orders/${id}/contact`}>
-                  {order.totalCents === 0
-                    ? "联系管理员确认零元结算"
-                    : "联系管理员付款"}
-                  <ArrowRight size={16} />
-                </LinkButton>
-                {can("ORDER_REVISE_PENDING") && (
-                  <Button
-                    className="full"
-                    variant="secondary"
-                    onClick={() => {
-                      setDraft(order.files);
-                      setEditingOrderId(order.id);
-                      toast("已载入现有文件，请修改并重新确认最终预览");
-                      nav(`/u/new?revise=${id}`);
-                    }}
-                  >
-                    修改文件与参数
-                  </Button>
-                )}
-                {can("ORDER_CANCEL_PENDING") && (
-                  <Button className="full text" onClick={() => setCancel(true)}>
-                    撤销订单
-                  </Button>
-                )}
-              </>
-            )}
-          </Panel>
+          {!awaitingPayment && (
+            <Panel title="订单费用">
+              <PriceRows
+                total={order.totalCents}
+                quote={order.quote}
+                totalLabel={closed ? "原订单金额" : undefined}
+              />
+              {closed ? (
+                <Notice>以上为下单时的费用记录，订单已关闭。</Notice>
+              ) : (
+                <Notice>
+                  订单已确认收款或进入履约，原文件、打印参数和应付快照不会修改。如需调整内容，请申请售后核实或重新下单。
+                </Notice>
+              )}
+            </Panel>
+          )}
           <CustomerSavedLink orderId={order.id} link={guestLink} />
-          <Notice>
-            如有疑问，请向管理员提供提取码 {order.pickupCode}。
-          </Notice>
+          <Notice>如有疑问，请向管理员提供提取码 {order.pickupCode}。</Notice>
         </aside>
       </div>
       {edit && (
@@ -839,26 +957,45 @@ function OrderDetailContent() {
               })}
             </select>
           </Field>
-          <Notice>如需跨校区配送，请联系管理员协调。</Notice>
-          {order.batchId && (
-            <Notice>已分配批次，修改后需要管理员重新复核配送安排。</Notice>
-          )}
+          <Notice>
+            {canChangeBuilding
+              ? "保存后立即更新配送楼栋。跨校区配送请联系管理员协调。"
+              : "当前无法自行修改楼栋，请联系管理员协调。"}
+          </Notice>
           <Button
             busy={!!pendingActions[`/orders/${order.id}/location`]}
             disabled={
+              !canChangeBuilding ||
               !locationsReady ||
+              building === order.locationId ||
               !locationChoices.some((item) => item.id === building)
             }
             onClick={async () => {
+              const selected = locationChoices.find(
+                (item) => item.id === building,
+              );
               if (
+                !canChangeBuilding ||
                 !locationsReady ||
-                !locationChoices.some((item) => item.id === building)
+                !selected ||
+                selected.id === order.locationId
               )
                 return;
               if (
                 await updateOrder(
                   order.id,
-                  { locationId: building, addressReview: !!order.batchId },
+                  {
+                    locationId: selected.id,
+                    locationSnapshot: {
+                      id: selected.id,
+                      name: selected.name,
+                      campusId: selected.campusId,
+                      campusName: data.campuses.find(
+                        (item) => item.id === selected.campusId,
+                      )?.name,
+                    },
+                    addressReview: false,
+                  },
                   "location",
                 )
               ) {
@@ -928,12 +1065,54 @@ const ARRANGEMENT_LABELS: Record<string, string> = {
   DELIVERED: "已送达",
 };
 
+function OrderDeliveryProof({ proof }: { proof: NonNullable<Order["proof"]> }) {
+  return (
+    <Panel title="交付凭证" className="order-delivery-proof">
+      <p className="order-proof-placement">
+        <strong>摆放说明</strong>
+        <span>{proof.placementNote || "无补充说明"}</span>
+      </p>
+      {proof.photoUrl ? (
+        <img
+          className="proof-image"
+          src={proof.photoUrl}
+          alt="资料实际交付照片"
+        />
+      ) : (
+        <Notice>
+          {proof.skipPhotoReason
+            ? `免拍照说明：${proof.skipPhotoReason}`
+            : "未提供交付照片。"}
+        </Notice>
+      )}
+      <dl className="detail-dl">
+        <div>
+          <dt>交付时间</dt>
+          <dd>{formatDisplayTime(proof.deliveredAt)}</dd>
+        </div>
+        <div>
+          <dt>实际位置</dt>
+          <dd>
+            {proof.position
+              ? `${proof.position.latitude.toFixed(6)}, ${proof.position.longitude.toFixed(6)}（WGS84，精度 ±${Math.round(proof.position.accuracyMeters)} m）`
+              : `定位例外：${proof.skipLocationReason}`}
+          </dd>
+        </div>
+      </dl>
+    </Panel>
+  );
+}
+
 export function ArrangementPanel({
   order,
   fallback,
+  locationName,
+  onChangeLocation,
 }: {
   order: Order;
   fallback?: import("../lib/types").Slot;
+  locationName?: string;
+  onChangeLocation?: () => void;
 }) {
   const { unpaid, current, previous, hasLegacyProposal } = deliveryWindowOf(
     order,
@@ -941,12 +1120,32 @@ export function ArrangementPanel({
   );
   const label = slotBlockLabel(current);
   return (
-    <Panel title="配送时段">
+    <Panel
+      title="配送时段"
+      className={locationName ? "order-delivery-priority" : undefined}
+    >
       <dl className="detail-dl">
         <div>
           <dt>{unpaid ? "申请时段" : "当前配送时段"}</dt>
           <dd>{label || "待管理员安排"}</dd>
         </div>
+        {locationName && (
+          <div>
+            <dt>目标楼栋</dt>
+            <dd>
+              {locationName}
+              {onChangeLocation && (
+                <button
+                  type="button"
+                  className="text-button order-location-action"
+                  onClick={onChangeLocation}
+                >
+                  修改楼栋
+                </button>
+              )}
+            </dd>
+          </div>
+        )}
         {previous && (
           <div>
             <dt>原确认时段</dt>

@@ -16,7 +16,6 @@ import {
   guestAccessPath,
   guestAccessRemaining,
   guestAccessStatus,
-  originalGuestAccessVersion,
   ownsAccountOrder,
   type CustomerGuestAccess,
 } from "./guest-order-policy";
@@ -204,6 +203,25 @@ function GuestOrderAccessBoundary({
     };
   }, [required, orderId, identity.generation, retry]);
   useEffect(() => {
+    if (!required || !current || current.value.status !== "ACTIVE") return;
+    const saved = store.savedAccessLinks[orderId];
+    if (!saved || saved.version !== undefined) return;
+    const version = current.value.version;
+    if (!Number.isInteger(version) || version < 1) return;
+    store.setSavedAccessLinks((links) => {
+      const entry = links[orderId];
+      if (!entry || entry.version !== undefined || entry.url !== saved.url)
+        return links;
+      return { ...links, [orderId]: { ...entry, version } };
+    });
+  }, [
+    required,
+    current,
+    orderId,
+    store.savedAccessLinks,
+    store.setSavedAccessLinks,
+  ]);
+  useEffect(() => {
     if (!required || !status || status === "ACTIVE") return;
     const key = `${orderId}:${status}:${identity.generation}`;
     if (stopped.current === key) return;
@@ -234,10 +252,12 @@ function GuestOrderAccessBoundary({
       </main>
     );
   const returnTo = `/u/orders/${encodeURIComponent(orderId)}`;
-  // A reset invalidates the original link retained in memory from checkout.
+  const savedAccessLink = store.savedAccessLinks[orderId];
   const guestLink =
-    current.value.version === originalGuestAccessVersion
-      ? store.savedAccessLinks[orderId]
+    savedAccessLink &&
+    (savedAccessLink.version === undefined ||
+      savedAccessLink.version === current.value.version)
+      ? savedAccessLink.url
       : undefined;
   const claim = async () => {
     if (busy) return;
@@ -260,7 +280,7 @@ function GuestOrderAccessBoundary({
     }
   };
   return (
-    <>
+    <GuestOrderLinkContext.Provider value={guestLink}>
       <div className="content-page guest-access-section">
         <section
           className="guest-access-banner"
@@ -285,7 +305,11 @@ function GuestOrderAccessBoundary({
               </>
             )}
           </p>
-          {claimError && <Notice type="error" reveal>{claimError}</Notice>}
+          {claimError && (
+            <Notice type="error" reveal>
+              {claimError}
+            </Notice>
+          )}
           {identity.customer.account?.verified ? (
             current.value.canClaimOnDevice ? (
               <Button busy={busy} onClick={() => void claim()}>
@@ -300,9 +324,7 @@ function GuestOrderAccessBoundary({
           ) : null}
         </section>
       </div>
-      <GuestOrderLinkContext.Provider value={guestLink}>
-        {children}
-      </GuestOrderLinkContext.Provider>
-    </>
+      {children}
+    </GuestOrderLinkContext.Provider>
   );
 }

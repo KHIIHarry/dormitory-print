@@ -540,6 +540,7 @@ def _assignment_view(db, assignment: DeliveryAssignment) -> dict:
         'version': assignment.version,
         'addressReview': assignment.address_review,
         'locationSnapshot': data.get('locationSnapshot'),
+        'locationChangedAt': data.get('locationChangedAt'),
         'startedAt': data.get('startedAt'),
         'deliveredAt': data.get('deliveredAt'),
     }
@@ -2529,10 +2530,12 @@ def admin_address_review(assignment_id: str, payload: AddressReviewInput,
     assignment = lock(db, DeliveryAssignment, assignment_id, payload.expected_version)
     if not assignment.active:
         raise DomainError('ASSIGNMENT_INACTIVE', '配送执行已失效', 409)
-    if order.status in ('DELIVERING', 'DELIVERED'):
-        raise DomainError('INVALID_TRANSITION', '配送已开始，不能再复核地址', 409)
-    batch = db.get(DeliveryBatch, assignment.batch_id)
-    mismatch = _campus_mismatch_blocker(db, batch, order, existing=True) if batch else _blocker('ASSIGNMENT_INVALID', '配送批次不存在', order.id)
+    batch = lock(db, DeliveryBatch, assignment.batch_id)
+    if (order.status in ('DELIVERING', 'DELIVERED', 'DELIVERY_EXCEPTION')
+            or assignment.status != 'PLANNED' or (assignment.data or {}).get('startedAt')
+            or batch.deleted_at or batch.status not in ('PLANNED', 'PUBLISHED', 'POSTPONED')):
+        raise DomainError('INVALID_TRANSITION', '当前配送状态无法复核地址', 409)
+    mismatch = _campus_mismatch_blocker(db, batch, order, existing=True)
     if mismatch:
         raise DomainError(mismatch['code'], mismatch['message'], 409)
     if assignment.address_review is False and order.address_review is False:
@@ -2545,7 +2548,13 @@ def admin_address_review(assignment_id: str, payload: AddressReviewInput,
         assignment.address_review = False
         order.address_review = False
         snapshot = _location_snapshot(db, order)
+        previous = (assignment.data or {}).get('locationSnapshot')
+        previous_id = (previous.get('locationId') or previous.get('id')) if isinstance(previous, dict) else None
         assignment.data = {**(assignment.data or {}), 'locationSnapshot': snapshot}
+        if previous_id != snapshot['locationId']:
+            if batch.status == 'PUBLISHED':
+                assignment.data['locationChangedAt'] = now
+            touch(batch)
         order.data = {**(order.data or {}), 'locationSnapshot': snapshot,
                       'locationReviewedAt': now, 'locationReviewedBy': actor.id}
         touch(order)
@@ -2831,7 +2840,7 @@ def courier_proof(order_id: str, payload: DeliveryProofInput, db=Depends(get_db)
 def _batch_building_key(assignment: DeliveryAssignment) -> str:
     snapshot = (assignment.data or {}).get('locationSnapshot')
     if isinstance(snapshot, dict):
-        return str(snapshot.get('name') or snapshot.get('locationId')
+        return str(snapshot.get('name') or snapshot.get('locationId') or snapshot.get('id')
                    or assignment.order_id)
     return assignment.order_id
 
@@ -3253,6 +3262,9 @@ def delivery_order_view(db, order: Order, actor: Actor, *, assignment: DeliveryA
     packing = db.scalar(select(PackingTask).where(PackingTask.order_id == order.id))
     assignment_id = assignment.id if assignment else None
     batch_id = assignment.batch_id if assignment else None
+    location = ((assignment.data or {}).get('locationSnapshot') if assignment else None)
+    if not isinstance(location, dict):
+        location = _location_snapshot(db, order)
     allowed: list[str] = []
     if assignment is not None:
         if admin:
@@ -3274,13 +3286,9 @@ def delivery_order_view(db, order: Order, actor: Actor, *, assignment: DeliveryA
         'nickname': order.nickname,
         'phone': order.phone,
         'customerNote': order.customer_note or None,
-        'locationId': order.location_id,
-        'locationName': (assignment.data or {}).get('locationSnapshot', {}).get('name')
-                        if assignment and (assignment.data or {}).get('locationSnapshot')
-                        else _location_snapshot(db, order).get('name'),
-        'locationSnapshot': (assignment.data or {}).get('locationSnapshot')
-                            if assignment and (assignment.data or {}).get('locationSnapshot')
-                            else _location_snapshot(db, order),
+        'locationId': location.get('locationId') or location.get('id') or order.location_id,
+        'locationName': location.get('name'),
+        'locationSnapshot': location,
         'packingStatus': order.packing_status,
         'packingVersion': packing.version if packing else None,
         'packingChecklistVersion': order.content_revision,

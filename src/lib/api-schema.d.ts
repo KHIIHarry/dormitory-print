@@ -5753,6 +5753,8 @@ export interface components {
             deliveredAt?: string | null;
             /** Id */
             id: string;
+            /** Locationchangedat */
+            locationChangedAt?: string | null;
             /** Locationsnapshot */
             locationSnapshot?: {
                 [key: string]: unknown;

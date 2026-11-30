@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
 import { createDemo } from "../../src/lib/demo";
+import type { Order } from "../../src/lib/types";
 import { demoDashboardSummary } from "../../src/growth/dashboard";
 
 let server: ViteDevServer;
@@ -40,7 +41,12 @@ type Surface =
   | "after-sales"
   | "after-sale-detail"
   | "access";
-async function mount(page: Page, surface: Surface, restricted = false) {
+async function mount(
+  page: Page,
+  surface: Surface,
+  restricted = false,
+  productionStates?: readonly Pick<Order, "status" | "packingStatus">[],
+) {
   const data = createDemo();
   const customer = {
     accountId: "customer-1",
@@ -49,8 +55,9 @@ async function mount(page: Page, surface: Surface, restricted = false) {
     createdAt: "2026-10-01T00:00:00Z",
     verified: true,
   };
-  data.orders = data.orders.slice(0, 2).map((order, index) => ({
+  data.orders = data.orders.slice(0, productionStates?.length ?? 2).map((order, index) => ({
     ...order,
+    ...productionStates?.[index],
     createdAt: "2026-11-17T06:26:00Z",
     accountOwned: index === 0,
     customerSummary: index === 0 && !restricted ? customer : null,
@@ -300,7 +307,8 @@ import React from '${react}';import ReactDOM from '${dom}';import {MemoryRouter,
 import {Dashboard} from '/src/admin/dashboard.tsx';import {AdminOrders,AdminOrderDetail} from '/src/admin/orders.tsx';import {PrintCenter,PrintTask,BindingCenter} from '/src/admin/production.tsx';import {AdminAfterSalesPage,AdminAfterSaleDetail} from '/src/v1/admin.tsx';import {AdminOrderAccess} from '/src/admin/order-access.tsx';import '/src/styles.css';
 const surface=${JSON.stringify(surface)};const components={'dashboard':Dashboard,'orders':AdminOrders,'order-detail':AdminOrderDetail,'guest-detail':AdminOrderDetail,'print':PrintCenter,'print-detail':PrintTask,'guest-print-detail':PrintTask,'binding':BindingCenter,'after-sales':AdminAfterSalesPage,'after-sale-detail':AdminAfterSaleDetail};
 const component=surface==='access'?React.createElement(AdminOrderAccess,{order:${JSON.stringify(data.orders[1])}}):React.createElement(components[surface]);
-ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,{initialEntries:[surface==='order-detail'?'/order-1':surface==='guest-detail'?'/order-2':surface==='print-detail'?'/task-1':surface==='guest-print-detail'?'/task-2':surface==='after-sale-detail'?'/case-1':'/']},React.createElement('main',{className:'admin-content',onClick:(event)=>event.currentTarget.setAttribute('data-row-clicked','true')},React.createElement(Routes,null,React.createElement(Route,{path:'/:id?',element:component})))));
+function FixturePage(){const [visible,setVisible]=React.useState(true);window.leaveOrder=()=>setVisible(false);return visible?component:null;}
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,{initialEntries:[surface==='order-detail'?'/order-1':surface==='guest-detail'?'/order-2':surface==='print-detail'?'/task-1':surface==='guest-print-detail'?'/task-2':surface==='after-sale-detail'?'/case-1':'/']},React.createElement('main',{className:'admin-content',onClick:(event)=>event.currentTarget.setAttribute('data-row-clicked','true')},React.createElement(Routes,null,React.createElement(Route,{path:'/:id?',element:React.createElement(FixturePage)})))));
 </script></html>`,
     }),
   );
@@ -752,6 +760,71 @@ test("guest link closes, resets and switches to customer facts after association
   });
 });
 
+test("order management distinguishes ready-to-pack orders from orders still waiting to print", async ({
+  page,
+}, info) => {
+  const states = [
+    { status: "PENDING_PRINT", packingStatus: "BLOCKED" },
+    { status: "PENDING_PRINT", packingStatus: "READY" },
+    { status: "READY_FOR_DELIVERY", packingStatus: "PACKED" },
+  ] as const;
+  await mount(page, "orders", false, states);
+  const rows = page.locator("tbody tr");
+  await expect(rows.nth(0).locator(".badge")).toHaveText("待打印");
+  await expect(rows.nth(1).locator(".badge")).toHaveText("待装袋");
+  await expect(rows.nth(2).locator(".badge")).toHaveText("待配送");
+  const filter = page.getByRole("combobox", { name: "订单状态" });
+  await filter.selectOption({ label: "生产中" });
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1).locator(".badge")).toHaveText("待装袋");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const metrics = await filter.evaluate((control) => {
+      const box = control.getBoundingClientRect();
+      const parent = control.closest(".filter-panel")!;
+      const bounds = parent.getBoundingClientRect();
+      const style = getComputedStyle(parent);
+      return {
+        left: box.left,
+        right: box.right,
+        height: box.height,
+        fontSize: parseFloat(getComputedStyle(control).fontSize),
+        contentLeft: bounds.left + parseFloat(style.paddingLeft),
+        contentRight: bounds.right - parseFloat(style.paddingRight),
+        scrollWidth: document.documentElement.scrollWidth,
+      };
+    });
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(width + 1);
+    expect(metrics.left).toBeGreaterThanOrEqual(metrics.contentLeft - 1);
+    expect(metrics.right).toBeLessThanOrEqual(metrics.contentRight + 1);
+    if (width <= 430) {
+      expect(metrics.height).toBeGreaterThanOrEqual(44);
+      expect(metrics.fontSize).toBeGreaterThanOrEqual(16);
+    }
+    if (width === 390 || width === 1440) {
+      await rows.nth(1).locator(".badge").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`pack-ready-orders-${width}.png`), scale: "css" });
+    }
+  }
+});
+
+test("order details show the same ready-to-pack stage as order management", async ({ page }, info) => {
+  await mount(page, "guest-detail", false, [
+    { status: "PENDING_PRINT", packingStatus: "BLOCKED" },
+    { status: "PENDING_PRINT", packingStatus: "READY" },
+  ]);
+  const badge = page.locator(".admin-detail-banner .badge");
+  await expect(badge).toHaveText("待装袋");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    if (width === 390 || width === 1440) {
+      await badge.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`pack-ready-detail-${width}.png`), scale: "css" });
+    }
+  }
+});
+
 test("opening fetches the private link only after an explicit click", async ({
   page,
 }) => {
@@ -780,6 +853,60 @@ test("opening fetches the private link only after an explicit click", async ({
     requests.filter((request) => request.path.endsWith("/guest-access/open")),
   ).toHaveLength(1);
 });
+
+for (const scenario of ["left-order", "network-error", "timed-out", "wrong-order"] as const) {
+  test(`a guest link popup explains ${scenario} when it cannot navigate`, async ({ page }, info) => {
+    await mount(page, "access");
+    if (scenario === "timed-out") await page.clock.install();
+    let releaseRequest!: () => void;
+    const pending = new Promise<void>((resolve) => { releaseRequest = resolve; });
+    let markRequested!: () => void;
+    const requested = new Promise<void>((resolve) => { markRequested = resolve; });
+    await page.route("**/guest-access/open", async (route) => {
+      markRequested();
+      await pending;
+      if (scenario === "network-error") await route.abort("failed");
+      else if (scenario === "wrong-order")
+        await route.fulfill({
+          json: { data: { orderId: "another-order", accessToken: "x".repeat(40) }, requestId: "wrong-order" },
+        });
+      else await route.fallback();
+    });
+    const button = page.getByRole("button", { name: "打开游客订单页" });
+    const popupReady = page.waitForEvent("popup");
+    await button.click();
+    await requested;
+    const popup = await popupReady;
+    try {
+      await expect(popup.getByRole("heading", { name: "正在打开游客链接…" })).toBeVisible();
+      if (scenario === "left-order") {
+        await page.evaluate(() => (window as any).leaveOrder());
+        await expect(button).toHaveCount(0);
+      } else if (scenario === "timed-out") await page.clock.runFor(15_000);
+      else releaseRequest();
+      await expect(popup.getByRole("heading", { name: "游客链接没有打开" })).toBeVisible();
+      const messages = {
+        "left-order": "订单页面或登录状态已变化",
+        "network-error": "请检查网络",
+        "timed-out": "读取游客链接超时",
+        "wrong-order": "链接与当前订单不匹配",
+      };
+      await expect(popup.getByText(messages[scenario], { exact: false })).toBeVisible();
+      expect(popup.url()).toBe("about:blank");
+      expect(await popup.evaluate(() => window.opener)).toBeNull();
+      if (scenario !== "left-order") await expect(button).toBeEnabled();
+      for (const width of [320, 375, 390, 430, 768, 1440]) {
+        await popup.setViewportSize({ width, height: 900 });
+        expect(await popup.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+        if (width === 390 || width === 1440)
+          await popup.screenshot({ path: info.outputPath(`popup-${width}.png`), scale: "css" });
+      }
+    } finally {
+      releaseRequest();
+      await popup.close();
+    }
+  });
+}
 
 test("a concurrent access version refresh keeps the operator's reason", async ({
   page,

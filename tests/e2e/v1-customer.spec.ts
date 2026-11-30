@@ -119,7 +119,18 @@ const publicConfig = {
   bindingApproved: true,
   quoteMinutes: 15,
   unpaidTimeoutMinutes: 60,
-  formats: ["pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "jpg", "png", "heic"],
+  formats: [
+    "pdf",
+    "doc",
+    "docx",
+    "ppt",
+    "pptx",
+    "xls",
+    "xlsx",
+    "jpg",
+    "png",
+    "heic",
+  ],
   features: {
     resumableUploads: true,
     serverDrafts: true,
@@ -174,7 +185,7 @@ function orderFixture(overrides: Record<string, unknown> = {}) {
       subtotalCents: 600,
       discountCents: 0,
       totalCents: 1200,
-      deliveryFeeCents: 0,
+      deliveryFeeCents: 600,
       checkoutAccountId: "ACC-1",
       selectedEligibleSubtotalCents: 600,
       promotionRuleVersion: "v1",
@@ -204,11 +215,7 @@ function orderFixture(overrides: Record<string, unknown> = {}) {
       confirmedBy: "admin",
     },
     actualStartedAt: null,
-    allowedActions: [
-      "ORDER_VIEW",
-      "FINAL_PDF_PREVIEW",
-      "ORDER_AFTER_SALES",
-    ],
+    allowedActions: ["ORDER_VIEW", "FINAL_PDF_PREVIEW", "ORDER_AFTER_SALES"],
     ...overrides,
   };
 }
@@ -221,6 +228,117 @@ type ApiState = {
   sessions: Record<string, unknown>[];
 };
 
+test("a customer saves the new building on a published delivery without review", async ({
+  page,
+}, info) => {
+  const campus = {
+    id: "east",
+    name: "东校区",
+    selectionEnabled: true,
+    themeColor: "#a76a43",
+  };
+  const locations = [
+    { id: "B1", name: "知行苑 1 栋" },
+    { id: "B2", name: "知行苑 2 栋" },
+  ];
+  const state = await installApi(page, {
+    order: orderFixture({
+      status: "READY_FOR_DELIVERY",
+      batchId: "batch-1",
+      locationSnapshot: { ...locations[0], campusId: campus.id },
+      allowedActions: ["ORDER_VIEW", "ORDER_CHANGE_LOCATION_PRE_DELIVERY"],
+    }),
+  });
+  let holdNextRead = false;
+  let staleReadStarted = false;
+  let releaseStaleRead = () => {};
+  await page.route("**/api/v1/orders/ORD-1", async (route) => {
+    if (!holdNextRead) return route.fallback();
+    holdNextRead = false;
+    const staleOrder = state.order;
+    await new Promise<void>((resolve) => {
+      releaseStaleRead = resolve;
+      staleReadStarted = true;
+    });
+    await route.fulfill({ json: envelope(staleOrder) }).catch(() => {
+      // The successful save cancels this older request.
+    });
+  });
+  await page.route("**/api/v1/public/map", (route) =>
+    route.fulfill({
+      json: envelope({
+        campuses: [campus],
+        items: locations.map((item) => ({
+          ...item,
+          campusId: campus.id,
+          type: "DORMITORY",
+          x: 0.5,
+          y: 0.5,
+          enabled: true,
+        })),
+      }),
+    }),
+  );
+  await page.route("**/api/v1/orders/ORD-1/location", async (route) => {
+    expect(route.request().method()).toBe("PATCH");
+    expect(route.request().postDataJSON()).toEqual({
+      expectedVersion: 3,
+      locationId: "B2",
+    });
+    state.order = {
+      ...state.order,
+      version: 4,
+      locationId: "B2",
+      locationSnapshot: { ...locations[1], campusId: campus.id },
+      addressReview: false,
+    };
+    await route.fulfill({ json: envelope(state.order) });
+  });
+  await page.goto(appUrl("/u/orders/ORD-1"));
+  await page.getByRole("button", { name: "修改楼栋" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("选择同校区的新楼栋").selectOption("B2");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(dialog.getByText(/保存后立即更新配送楼栋/)).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+    if (width === 390 || width === 1440)
+      await dialog.screenshot({
+        path: info.outputPath(`building-update-form-${width}.png`),
+      });
+  }
+  holdNextRead = true;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect.poll(() => staleReadStarted).toBe(true);
+  try {
+    await dialog.getByRole("button", { name: "保存楼栋" }).click();
+    await expect(dialog).toBeHidden();
+  } finally {
+    releaseStaleRead();
+  }
+  const destination = page
+    .getByRole("definition")
+    .filter({ hasText: locations[1].name });
+  await expect(destination).toBeVisible();
+  await expect(page.getByText(/地址待管理员复核/)).toHaveCount(0);
+
+  state.order = {
+    ...state.order,
+    status: "DELIVERING",
+    version: 5,
+    allowedActions: ["ORDER_VIEW"],
+  };
+  await page.reload();
+  await expect(destination).toBeVisible();
+  await expect(page.getByRole("button", { name: "修改楼栋" })).toHaveCount(0);
+});
+
 async function installApi(
   page: Page,
   options: {
@@ -228,6 +346,8 @@ async function installApi(
     cases?: Record<string, unknown>[];
     deletionBlockers?: string[];
     admin?: boolean;
+    guest?: boolean;
+    guestAccessVersion?: number;
     sessions?: Record<string, unknown>[];
   } = {},
 ) {
@@ -242,7 +362,10 @@ async function installApi(
   const json = (route: Route, data: unknown, status = 200) =>
     route.fulfill({
       status,
-      headers: { "content-type": "application/json", "cache-control": "no-store" },
+      headers: {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+      },
       body: JSON.stringify(
         status >= 400
           ? errorEnvelope(
@@ -253,7 +376,8 @@ async function installApi(
       ),
     });
 
-  let signedIn = true;
+  const guestSession = { role: "CUSTOMER", authKind: "ANONYMOUS" };
+  let signedIn = !options.guest;
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -277,16 +401,59 @@ async function installApi(
       return json(route, { success: true });
     }
     if (path === "/customer/auth/me")
-      return json(route, signedIn ? customerSession : { role: "CUSTOMER", authKind: "ANONYMOUS" });
+      return json(route, signedIn ? customerSession : guestSession);
     if (path === "/auth/me")
       return options.admin
-        ? json(route, { id: "staff-1", role: "ADMIN", name: "验收管理员", capabilities: ["customer.manage"], emailVerified: true })
+        ? json(route, {
+            id: "staff-1",
+            role: "ADMIN",
+            name: "验收管理员",
+            capabilities: ["customer.manage"],
+            emailVerified: true,
+          })
         : json(route, { code: "AUTH_REQUIRED", message: "未登录" }, 401);
-    if (path === "/customer/session") return json(route, customerSession);
+    if (path === "/customer/session")
+      return json(route, options.guest ? guestSession : customerSession);
+    if (path === "/customer/orders/ORD-1/guest-access" && options.guest)
+      return json(route, {
+        status: "ACTIVE",
+        serverNow: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 13 * 86_400_000).toISOString(),
+        canClaimOnDevice: true,
+        version: options.guestAccessVersion ?? 1,
+      });
+    if (path === "/order-access/exchange" && method === "POST") {
+      const payload = body as { orderId?: string; accessToken?: string };
+      if (payload.orderId !== "ORD-1" || payload.accessToken !== "t".repeat(64))
+        return json(
+          route,
+          { code: "ORDER_GRANT_INVALID", message: "链接无效" },
+          401,
+        );
+      return json(route, {
+        order: state.order,
+        access: {
+          orderId: "ORD-1",
+          sourceGrantId: "root",
+          scopes: ["ORDER_VIEW", "FINAL_PDF_PREVIEW"],
+          allowedActions: ["ORDER_VIEW"],
+          expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        },
+      });
+    }
     if (path === "/public/config") return json(route, publicConfig);
     if (path === "/public/map")
       return json(route, {
-        items: [{ id: "B1", name: "知行苑 1 栋", type: "DORMITORY", x: 50, y: 50, enabled: true }],
+        items: [
+          {
+            id: "B1",
+            name: "知行苑 1 栋",
+            type: "DORMITORY",
+            x: 50,
+            y: 50,
+            enabled: true,
+          },
+        ],
         mapUrl: "",
       });
     if (path === "/public/slots")
@@ -308,7 +475,8 @@ async function installApi(
           },
         ],
       });
-    if (path === "/customer/account") return json(route, customerSession.account);
+    if (path === "/customer/account")
+      return json(route, customerSession.account);
     if (path === "/customer/account/sessions" && method === "GET")
       return json(route, { items: state.sessions });
     if (path === "/customer/account/sessions/revoke" && method === "POST") {
@@ -321,7 +489,11 @@ async function installApi(
     }
     if (path === "/customer/account/deletion-request" && method === "POST") {
       if (state.deletionBlockers.length)
-        return json(route, { status: "BLOCKED", blockers: state.deletionBlockers, message: "有未完成事项" });
+        return json(route, {
+          status: "BLOCKED",
+          blockers: state.deletionBlockers,
+          message: "有未完成事项",
+        });
       const created = {
         id: "DEL-1",
         deletionRequestId: "DEL-1",
@@ -339,6 +511,8 @@ async function installApi(
     }
     if (path === "/orders/ORD-1/after-sales" && method === "GET")
       return json(route, { items: state.cases, nextCursor: null });
+    if (path === "/orders/ORD-1/supplementary-charges" && method === "GET")
+      return json(route, { items: [] });
     if (path === "/orders/ORD-1/after-sales" && method === "POST") {
       const payload = body as {
         responsibility: string;
@@ -363,7 +537,10 @@ async function installApi(
           : {},
         createdAt: "2026-10-30T04:20:00.000Z",
       };
-      state.cases = [created, ...state.cases.filter((item) => item.id !== created.id)];
+      state.cases = [
+        created,
+        ...state.cases.filter((item) => item.id !== created.id),
+      ];
       return json(route, created);
     }
     const choice = path.match(
@@ -374,10 +551,21 @@ async function installApi(
       const payload = body as { expectedVersion: number; solution: string };
       state.cases = state.cases.map((item) =>
         item.id === id
-          ? { ...item, solution: payload.solution, version: item.version + 1 }
+          ? {
+              ...item,
+              solution: payload.solution,
+              version: item.version + 1,
+              data: {
+                ...(item.data as object),
+                customerChoiceAt: "2026-10-30T04:21:00.000Z",
+              },
+            }
           : item,
       );
-      return json(route, state.cases.find((item) => item.id === id));
+      return json(
+        route,
+        state.cases.find((item) => item.id === id),
+      );
     }
     if (path === "/orders/ORD-1" && method === "GET")
       return json(route, state.order);
@@ -389,6 +577,420 @@ async function installApi(
   });
   return state;
 }
+
+for (const scenario of [
+  { status: "PENDING_CONFIRMATION", title: "订单费用", key: "payment" },
+  {
+    status: "READY_FOR_DELIVERY",
+    title: "配送时段",
+    key: "ready-for-delivery",
+  },
+  { status: "DELIVERING", title: "配送时段", key: "delivering" },
+  { status: "DELIVERED", title: "交付凭证", key: "delivered" },
+] as const) {
+  test(`order detail prioritizes ${scenario.key} in its reading order`, async ({
+    page,
+  }, info) => {
+    const photoUrl = "/assets/study-desk-mobile.webp";
+    await installApi(page, {
+      order: orderFixture({
+        status: scenario.status,
+        ...(scenario.key === "payment" ? { settlement: null } : {}),
+        ...(scenario.key === "ready-for-delivery"
+          ? { addressReview: true }
+          : {}),
+        ...(scenario.key === "delivered"
+          ? {
+              proof: {
+                photoUrl,
+                deliveredAt: "2026-10-30T11:10:00Z",
+                placementNote: "放在门厅靠窗的桌上",
+                skipLocationReason: "室内无定位",
+              },
+            }
+          : {}),
+      }),
+    });
+    await page.goto(appUrl("/u/orders/ORD-1"));
+    const panel = page.locator("section.panel").filter({
+      has: page.getByRole("heading", { name: scenario.title, exact: true }),
+    });
+    await expect(panel).toBeVisible();
+    const timeline = page.locator(".order-timeline");
+    const files = page.getByRole("heading", { name: "打印文件", exact: true });
+    const payment = panel.getByRole("link", {
+      name: "联系管理员付款",
+      exact: true,
+    });
+    for (const width of [320, 375, 390, 430, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const panelBounds = (await panel.boundingBox())!;
+      const timelineBounds = (await timeline.boundingBox())!;
+      expect(panelBounds.y).toBeGreaterThanOrEqual(
+        timelineBounds.y + timelineBounds.height - 1,
+      );
+      expect(panelBounds.y).toBeLessThan((await files.boundingBox())!.y);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width + 1);
+      if (scenario.key === "payment") {
+        const total = panel.getByText("合计应付", { exact: true });
+        await expect(total).toBeVisible();
+        const actionBounds = (await payment.boundingBox())!;
+        expect(actionBounds.height).toBeGreaterThanOrEqual(44);
+        expect(actionBounds.y).toBeLessThan(
+          (await panel.getByText("费用小计").boundingBox())!.y,
+        );
+        const card = await panel.evaluate((node) => {
+          const rect = node.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          return {
+            left: rect.left + parseFloat(style.paddingLeft),
+            right: rect.right - parseFloat(style.paddingRight),
+          };
+        });
+        expect(actionBounds.x).toBeGreaterThanOrEqual(card.left - 1);
+        expect(actionBounds.x + actionBounds.width).toBeLessThanOrEqual(
+          card.right + 1,
+        );
+      }
+      if (
+        scenario.key === "ready-for-delivery" ||
+        scenario.key === "delivering"
+      ) {
+        await expect(
+          panel.getByText("知行苑 1 栋", { exact: true }),
+        ).toBeVisible();
+      }
+      if (scenario.key === "ready-for-delivery") {
+        await expect(
+          page
+            .locator(".detail-status")
+            .getByText("地址待管理员复核", { exact: true }),
+        ).toBeVisible();
+      }
+      if (scenario.key === "delivered") {
+        await expect(
+          panel.getByRole("img", { name: "资料实际交付照片" }),
+        ).toBeVisible();
+        await expect(
+          panel.getByText("放在门厅靠窗的桌上", { exact: true }),
+        ).toBeVisible();
+      }
+      if (width === 390 || width === 1440) {
+        await page.screenshot({
+          path: info.outputPath(`${scenario.key}-${width}.png`),
+        });
+      }
+    }
+  });
+}
+
+test("guest order access notice keeps its position when payment is prioritized", async ({
+  page,
+}, info) => {
+  await installApi(page, {
+    guest: true,
+    order: orderFixture({
+      status: "PENDING_CONFIRMATION",
+      settlement: null,
+      ownerAccountId: null,
+      checkoutAccountId: null,
+      checkoutAuthKind: "ANONYMOUS",
+      accessKind: "GUEST_OWNER",
+      allowedActions: ["ORDER_VIEW", "ORDER_CANCEL_PENDING"],
+    }),
+  });
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto(appUrl("/u/orders/ORD-1"));
+  const notice = page.getByRole("status", { name: "游客订单访问期限" });
+  await expect(
+    notice.getByText("游客订单链接默认有效 14 天", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    notice.getByRole("link", { name: "注册或登录，保存到我的订单" }),
+  ).toBeVisible();
+  const heading = page.getByRole("heading", { name: "订单详情", exact: true });
+  expect((await notice.boundingBox())!.y).toBeLessThan(
+    (await heading.boundingBox())!.y,
+  );
+  const payment = page.getByRole("link", {
+    name: "联系管理员付款",
+    exact: true,
+  });
+  const actionBounds = (await payment.boundingBox())!;
+  expect(actionBounds.y).toBeLessThan(
+    (await page
+      .getByRole("heading", { name: "打印文件", exact: true })
+      .boundingBox())!.y,
+  );
+  expect(actionBounds.y + actionBounds.height).toBeLessThanOrEqual(
+    (await page.locator(".bottom-nav").boundingBox())!.y + 1,
+  );
+  await page.screenshot({ path: info.outputPath("guest-payment-390.png") });
+});
+
+const guestOrderFixture = () =>
+  orderFixture({
+    status: "PENDING_CONFIRMATION",
+    settlement: null,
+    ownerAccountId: null,
+    checkoutAccountId: null,
+    checkoutAuthKind: "ANONYMOUS",
+    accessKind: "GUEST_OWNER",
+    allowedActions: ["ORDER_VIEW"],
+  });
+
+test("a guest link saved at exchange survives reload and is copied with its token", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    class TestClipboardItem {
+      items: Record<string, Blob | Promise<Blob>>;
+      constructor(items: Record<string, Blob | Promise<Blob>>) {
+        this.items = items;
+      }
+      async getType(type: string) {
+        return await this.items[type];
+      }
+    }
+    Object.defineProperty(window, "ClipboardItem", {
+      configurable: true,
+      value: TestClipboardItem,
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          (window as any).guestCopiedText = text;
+        },
+        write: async ([item]: ClipboardItem[]) => {
+          (window as any).guestCopiedText = await (
+            await item.getType("text/plain")
+          ).text();
+        },
+      },
+    });
+  });
+  const token = "t".repeat(64);
+  await installApi(page, { guest: true, order: guestOrderFixture() });
+  await page.goto(appUrl(`/u/order-link?orderId=ORD-1#token=${token}`));
+  await expect(
+    page.getByRole("heading", { name: "订单详情", exact: true }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      sessionStorage.getItem("dormprint:savedAccessLinks:v1"),
+    ),
+  ).toContain(`#token=${token}`);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const raw = sessionStorage.getItem("dormprint:savedAccessLinks:v1");
+        return raw ? JSON.parse(raw)["ORD-1"]?.version : null;
+      }),
+    )
+    .toBe(1);
+
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "订单详情", exact: true }),
+  ).toBeVisible();
+  await page
+    .locator(".detail-code")
+    .getByRole("button", { name: "复制联系文案", exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).guestCopiedText as string))
+    .toContain(
+      `订单访问链接：${new URL(appUrl("/")).origin}/u/order-link?orderId=ORD-1#token=${token}`,
+    );
+  const copied = await page.evaluate(
+    () => (window as any).guestCopiedText as string,
+  );
+  expect(copied).toContain("\n游客订单\n");
+  expect(copied).not.toContain("请联系管理员获取订单访问链接");
+
+  // The copied URL alone is enough in a fresh browser profile: no session
+  // storage or cookies from this tab are shared.
+  const sharedLink = copied.match(/订单访问链接：(\S+)/)?.[1];
+  expect(sharedLink).toBeTruthy();
+  const otherContext = await page.context().browser()!.newContext();
+  const otherPage = await otherContext.newPage();
+  await installApi(otherPage, { guest: true, order: guestOrderFixture() });
+  await otherPage.goto(sharedLink!);
+  await expect(
+    otherPage.getByRole("heading", { name: "订单详情", exact: true }),
+  ).toBeVisible();
+  await otherContext.close();
+});
+
+test("a reset guest link is not copied and the guest label stays", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem(
+      "dormprint:savedAccessLinks:v1",
+      JSON.stringify({
+        "ORD-1": {
+          url: `https://print.example/u/order-link?orderId=ORD-1#token=${"t".repeat(64)}`,
+          version: 1,
+        },
+      }),
+    );
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          (window as any).guestCopiedText = text;
+        },
+        write: async ([item]: ClipboardItem[]) => {
+          (window as any).guestCopiedText = await (
+            await item.getType("text/plain")
+          ).text();
+        },
+      },
+    });
+  });
+  await installApi(page, {
+    guest: true,
+    guestAccessVersion: 2,
+    order: guestOrderFixture(),
+  });
+  await page.goto(appUrl("/u/orders/ORD-1"));
+  await expect(
+    page.getByRole("heading", { name: "订单详情", exact: true }),
+  ).toBeVisible();
+  await page
+    .locator(".detail-code")
+    .getByRole("button", { name: "复制联系文案", exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).guestCopiedText as string))
+    .not.toContain("订单访问链接");
+  expect(
+    await page.evaluate(() => (window as any).guestCopiedText as string),
+  ).toMatch(/\n\n游客订单$/);
+});
+
+test("a newly issued link after reset can be copied with its own version", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          (window as any).guestCopiedText = text;
+        },
+        write: async ([item]: ClipboardItem[]) => {
+          (window as any).guestCopiedText = await (
+            await item.getType("text/plain")
+          ).text();
+        },
+      },
+    });
+  });
+  const token = "t".repeat(64);
+  await installApi(page, {
+    guest: true,
+    guestAccessVersion: 2,
+    order: guestOrderFixture(),
+  });
+  await page.goto(appUrl(`/u/order-link?orderId=ORD-1#token=${token}`));
+  await expect(
+    page.getByRole("heading", { name: "订单详情", exact: true }),
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const raw = sessionStorage.getItem("dormprint:savedAccessLinks:v1");
+        return raw ? JSON.parse(raw)["ORD-1"]?.version : null;
+      }),
+    )
+    .toBe(2);
+
+  await page
+    .locator(".detail-code")
+    .getByRole("button", { name: "复制联系文案", exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).guestCopiedText as string))
+    .toContain(
+      `订单访问链接：${new URL(appUrl("/")).origin}/u/order-link?orderId=ORD-1#token=${token}`,
+    );
+  const copied = await page.evaluate(
+    () => (window as any).guestCopiedText as string,
+  );
+  expect(copied).toContain("\n游客订单\n");
+});
+
+test("timed-out orders show the close reason immediately and stop inviting payment", async ({
+  page,
+}, info) => {
+  const reason = "超过待确认期限自动关闭";
+  await installApi(page, {
+    order: orderFixture({
+      status: "CANCELLED",
+      settlement: null,
+      history: [
+        {
+          title: "订单已关闭",
+          description: reason,
+          time: "2026-10-30T03:00:00Z",
+        },
+      ],
+      allowedActions: ["ORDER_VIEW"],
+    }),
+  });
+  await page.goto(appUrl("/u/orders/ORD-1"));
+  const status = page.locator(".detail-status");
+  await expect(status.getByText(reason, { exact: true })).toBeVisible();
+  await expect(status.getByText(/如已转账，请联系管理员/)).toBeVisible();
+  await expect(page.getByText("原订单金额", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/订单已确认收款或进入履约|未结算订单请直接在订单费用中撤销/),
+  ).toHaveCount(0);
+  await page.goto(appUrl("/u/orders/ORD-1/contact"));
+  await expect(
+    page.getByRole("heading", { name: "订单已关闭", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(reason, { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "查看订单详情" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "联系管理员", exact: true }),
+  ).toHaveAttribute("href", "/u/help#contact-admin");
+  await expect(
+    page.getByText(/本次应付|核对线下付款，确认后安排打印|查看是否已确认/),
+  ).toHaveCount(0);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width + 1);
+    if (width === 390 || width === 1440)
+      await page.screenshot({
+        path: info.outputPath(`closed-contact-${width}.png`),
+      });
+  }
+});
+
+test("delivery exceptions explain the current issue in the status card", async ({
+  page,
+}) => {
+  await installApi(page, {
+    order: orderFixture({
+      status: "DELIVERY_EXCEPTION",
+      blockers: [{ code: "DELIVERY_EXCEPTION", message: "楼栋暂时无法进入" }],
+    }),
+  });
+  await page.goto(appUrl("/u/orders/ORD-1"));
+  const status = page.locator(".detail-status");
+  await expect(
+    status.getByText("楼栋暂时无法进入", { exact: true }),
+  ).toBeVisible();
+  await expect(status.getByText(/如需协调，请联系管理员/)).toBeVisible();
+});
 
 test("order after-sales requires allowedActions, posts exact DTOs and separates applied/approved/registered refund", async ({
   page,
@@ -447,51 +1049,67 @@ test("order after-sales requires allowedActions, posts exact DTOs and separates 
       createdAt: "2026-10-28T04:00:00.000Z",
     },
   ];
-  const state = await installApi(page, { cases });
+  const state = await installApi(page);
 
   await page.goto(appUrl("/u/orders/ORD-1"));
+  await expect(page.getByRole("heading", { name: "订单详情" })).toBeVisible();
+  const pendingChoice = page.getByRole("button", {
+    name: "选择售后处理方式",
+    exact: true,
+  });
+  await expect(page.getByText("还没有售后记录")).toBeVisible();
+  await expect(pendingChoice).toHaveCount(0);
+  state.cases = cases;
+  state.order = { ...state.order, version: 4 };
+  await page.getByRole("button", { name: "刷新状态", exact: true }).click();
+  await expect(pendingChoice).toBeVisible();
+  expect((await pendingChoice.boundingBox())!.y).toBeLessThan(
+    (await page
+      .getByRole("heading", { name: "打印文件", exact: true })
+      .boundingBox())!.y,
+  );
+  await pendingChoice.click();
   await expect(
-    page.getByRole("heading", { name: "订单详情" }),
-  ).toBeVisible();
+    page.getByRole("button", { name: "免费重做 / 补打" }),
+  ).toBeFocused();
   await expect(page.getByText("当前配送时段", { exact: true })).toBeVisible();
   const afterSales = page
     .locator("section.panel")
     .filter({ hasText: "售后与退款" });
   await expect(afterSales).toBeVisible();
-  await afterSales
-    .getByRole("button", { name: "申请售后 / 取消退款" })
-    .click();
+  await afterSales.getByRole("button", { name: "申请售后 / 取消退款" }).click();
   const form = afterSales.locator(".v1-form");
-  await form
-    .getByRole("button", { name: "商家责任 · 补打 / 退款" })
-    .click();
+  await form.getByRole("button", { name: "商家责任 · 补打 / 退款" }).click();
   await form
     .getByRole("button", { name: "免费重做 / 补打", exact: true })
     .click();
-  await form
-    .getByLabel("申请原因 *")
-    .fill("第 3 页漏印，申请补打受影响部分");
+  await form.getByLabel("申请原因 *").fill("第 3 页漏印，申请补打受影响部分");
   await form.locator(".v1-affected input[type=checkbox]").first().check();
   await form.locator(".v1-affected input[type=number]").fill("2");
   await form.getByRole("button", { name: "提交售后申请" }).click();
 
   await expect
-    .poll(() => state.calls.filter((call) => call.path === "/orders/ORD-1/after-sales" && call.method === "POST").length)
+    .poll(
+      () =>
+        state.calls.filter(
+          (call) =>
+            call.path === "/orders/ORD-1/after-sales" && call.method === "POST",
+        ).length,
+    )
     .toBe(1);
   const created = state.calls.find(
-    (call) => call.path === "/orders/ORD-1/after-sales" && call.method === "POST",
+    (call) =>
+      call.path === "/orders/ORD-1/after-sales" && call.method === "POST",
   );
   expect(created?.body).toEqual({
-    expectedVersion: 3,
+    expectedVersion: 4,
     responsibility: "MERCHANT",
     solution: "REPRINT",
     reason: "第 3 页漏印，申请补打受影响部分",
     affectedItems: [{ lineKey: "L1", quantity: 2 }],
   });
 
-  await expect(
-    page.getByText("已提交，等待管理员核实").first(),
-  ).toBeVisible();
+  await expect(page.getByText("已提交，等待管理员核实").first()).toBeVisible();
   await expect(
     page.getByText("管理员已核实商家责任，请选择处理方式：").first(),
   ).toBeVisible();
@@ -503,11 +1121,17 @@ test("order after-sales requires allowedActions, posts exact DTOs and separates 
       .locator(".v1-status")
       .filter({ hasText: "已批准退款，等待管理员线下登记" }),
   ).toHaveCount(1);
-  await expect(page.getByText("调整依据：管理员自定义调整：补装订损耗")).toBeVisible();
   await expect(
-    page.getByText(/订单已确认收款或进入履约，原文件、打印参数和应付快照不会修改/),
+    page.getByText("调整依据：管理员自定义调整：补装订损耗"),
   ).toBeVisible();
-  await expect(page.getByText("调整依据：管理员自定义调整：补打纸张损耗")).toBeVisible();
+  await expect(
+    page.getByText(
+      /订单已确认收款或进入履约，原文件、打印参数和应付快照不会修改/,
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("调整依据：管理员自定义调整：补打纸张损耗"),
+  ).toBeVisible();
 
   await page
     .locator(".v1-case")
@@ -515,10 +1139,13 @@ test("order after-sales requires allowedActions, posts exact DTOs and separates 
     .getByRole("button", { name: "退受影响部分" })
     .click();
   await expect
-    .poll(() => state.calls.filter((call) => call.path.endsWith("/choice")).length)
+    .poll(
+      () => state.calls.filter((call) => call.path.endsWith("/choice")).length,
+    )
     .toBe(1);
   const choice = state.calls.find((call) => call.path.endsWith("/choice"));
   expect(choice?.body).toEqual({ expectedVersion: 4, solution: "REFUND" });
+  await expect(pendingChoice).toHaveCount(0);
 });
 
 test("read-only or disallowed order never exposes after-sales creation", async ({
@@ -543,24 +1170,41 @@ test("read-only or disallowed order never exposes after-sales creation", async (
   ).toBeVisible();
 });
 
-test("account settings has two identity actions and mobile-only rewards navigation", async ({ page }, info) => {
+test("account settings has two identity actions and mobile-only rewards navigation", async ({
+  page,
+}, info) => {
   await installApi(page);
   await page.goto(appUrl("/u/account"));
-  const identity = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "订单与身份", exact: true }) });
+  const identity = page.locator("section.panel").filter({
+    has: page.getByRole("heading", { name: "订单与身份", exact: true }),
+  });
   await expect(identity.getByRole("button")).toHaveCount(0);
-  await expect(identity.getByRole("link")).toHaveText(["前往本机订单", "注销账号"]);
-  await expect(page.getByRole("heading", { name: "导出我的个人资料" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "提交注销申请" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "退出客户账号" })).toHaveCount(0);
+  await expect(identity.getByRole("link")).toHaveText([
+    "前往本机订单",
+    "注销账号",
+  ]);
+  await expect(
+    page.getByRole("heading", { name: "导出我的个人资料" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "提交注销申请" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole("button", { name: "退出客户账号" })).toHaveCount(
+    0,
+  );
 
   const trigger = page.getByRole("button", { name: "我的账户", exact: true });
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width + 1);
     await expect(identity.getByRole("link")).toHaveCount(2);
-    const heights = await identity.locator(".account-actions .btn").evaluateAll((buttons) =>
-      buttons.map((button) => button.getBoundingClientRect().height),
-    );
+    const heights = await identity
+      .locator(".account-actions .btn")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getBoundingClientRect().height),
+      );
     for (const height of heights) expect(height).toBeGreaterThanOrEqual(44);
     await trigger.click();
     const menu = page.locator(".account-menu-panel");
@@ -572,22 +1216,35 @@ test("account settings has two identity actions and mobile-only rewards navigati
       } else await expect(link).toBeHidden();
     }
     if (width === 390 || width === 1440) {
-      await identity.screenshot({ path: info.outputPath(`account-identity-${width}.png`), scale: "css" });
+      await identity.screenshot({
+        path: info.outputPath(`account-identity-${width}.png`),
+        scale: "css",
+      });
       await trigger.scrollIntoViewIfNeeded();
-      await menu.screenshot({ path: info.outputPath(`account-menu-${width}.png`), scale: "css" });
+      await menu.screenshot({
+        path: info.outputPath(`account-menu-${width}.png`),
+        scale: "css",
+      });
     }
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
   }
   await page.goto(appUrl("/u/account/security"));
-  const logout = page.getByRole("button", { name: "退出客户账号", exact: true });
+  const logout = page.getByRole("button", {
+    name: "退出客户账号",
+    exact: true,
+  });
   await expect(logout).toBeVisible();
   await logout.click();
   await expect(page).toHaveURL(/\/u\/$/);
-  await expect(page.getByRole("link", { name: "登录 / 注册" }).first()).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "登录 / 注册" }).first(),
+  ).toBeVisible();
 });
 
-test("account deletion keeps the form visible when unfinished work blocks it", async ({ page }, info) => {
+test("account deletion keeps the form visible when unfinished work blocks it", async ({
+  page,
+}, info) => {
   await installApi(page, { deletionBlockers: ["ACTIVE_ORDER:ORD-1"] });
   await page.goto(appUrl("/u/account/deletion"));
   const panel = page.locator(".account-deletion-panel");
@@ -598,11 +1255,20 @@ test("account deletion keeps the form visible when unfinished work blocks it", a
   await confirm.check();
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
-    expect(await reason.evaluate((input) => parseFloat(getComputedStyle(input).fontSize))).toBeGreaterThanOrEqual(16);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width + 1);
+    expect(
+      await reason.evaluate((input) =>
+        parseFloat(getComputedStyle(input).fontSize),
+      ),
+    ).toBeGreaterThanOrEqual(16);
     expect((await submit.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     if (width === 390 || width === 1440)
-      await panel.screenshot({ path: info.outputPath(`account-deletion-${width}.png`), scale: "css" });
+      await panel.screenshot({
+        path: info.outputPath(`account-deletion-${width}.png`),
+        scale: "css",
+      });
   }
   await submit.click();
   await expect(panel.getByText("暂不能注销：仍有未完成的订单")).toBeVisible();
@@ -610,24 +1276,34 @@ test("account deletion keeps the form visible when unfinished work blocks it", a
   await expect(page).toHaveURL(/\/account\/deletion$/);
 });
 
-test("an uncertain deletion asks to verify the session before resubmitting", async ({ page }) => {
+test("an uncertain deletion asks to verify the session before resubmitting", async ({
+  page,
+}) => {
   await installApi(page);
   await page.route("**/api/v1/customer/account/deletion-request", (route) =>
-    route.fulfill({ status: 503, json: errorEnvelope("SERVICE_UNAVAILABLE", "请求结果未知") }),
+    route.fulfill({
+      status: 503,
+      json: errorEnvelope("SERVICE_UNAVAILABLE", "请求结果未知"),
+    }),
   );
   await page.goto(appUrl("/u/account/deletion"));
   const panel = page.locator(".account-deletion-panel");
   await panel.getByRole("checkbox").check();
   const submit = panel.getByRole("button", { name: "提交注销申请" });
   await submit.click();
-  await expect(panel.getByRole("alert")).toContainText("请刷新页面核实登录状态");
+  await expect(panel.getByRole("alert")).toContainText(
+    "请刷新页面核实登录状态",
+  );
   await expect(panel.getByRole("button", { name: "刷新页面" })).toBeVisible();
   await expect(submit).toBeDisabled();
 });
 
-test("admin customer search submits an email and shows it on list and detail", async ({ page }, info) => {
+test("admin customer search submits an email and shows it on list and detail", async ({
+  page,
+}, info) => {
   await installApi(page, { admin: true });
-  const email = "averylongcustomeremailaddressfortesting@school-print.example.test";
+  const email =
+    "averylongcustomeremailaddressfortesting@school-print.example.test";
   const customer = {
     ...customerSession.account,
     id: "a1b2c3d4-1234-4abc-8def-123456789abc",
@@ -646,7 +1322,11 @@ test("admin customer search submits an email and shows it on list and detail", a
     if (url.pathname.endsWith("/customers")) {
       const query = url.searchParams.get("q") ?? "";
       searches.push(url.searchParams);
-      return route.fulfill({ json: envelope({ items: email.includes(query.toLowerCase()) ? [customer] : [] }) });
+      return route.fulfill({
+        json: envelope({
+          items: email.includes(query.toLowerCase()) ? [customer] : [],
+        }),
+      });
     }
     return route.fulfill({ json: envelope(customer) });
   });
@@ -659,7 +1339,9 @@ test("admin customer search submits an email and shows it on list and detail", a
   await expect(verified).toBeHidden();
   await expect(search).toHaveAttribute("placeholder", "客户名称、编号或邮箱");
   await search.fill("AVERYLONGCUSTOMER");
-  await expect(page.getByRole("option", { name: new RegExp(email) })).toBeVisible();
+  await expect(
+    page.getByRole("option", { name: new RegExp(email) }),
+  ).toBeVisible();
   await search.press("ArrowDown");
   await expect(search).toHaveAttribute("aria-activedescendant", /-options-0$/);
   await search.press("Enter");
@@ -667,7 +1349,9 @@ test("admin customer search submits an email and shows it on list and detail", a
   await expect(page.getByRole("listbox")).toBeHidden();
   await search.fill("SCHOOL-PRINT.EXAMPLE.TEST");
   await submit.click();
-  await expect.poll(() => searches.at(-1)?.get("q")).toBe("SCHOOL-PRINT.EXAMPLE.TEST");
+  await expect
+    .poll(() => searches.at(-1)?.get("q"))
+    .toBe("SCHOOL-PRINT.EXAMPLE.TEST");
   const table = page.locator(".growth-table-wrap");
   await expect(table.getByText(email, { exact: true })).toBeVisible();
   for (const width of [320, 375, 390, 430, 768, 1440]) {
@@ -678,7 +1362,8 @@ test("admin customer search submits an email and shows it on list and detail", a
       const { paddingLeft, paddingRight } = getComputedStyle(panel);
       const box = input.getBoundingClientRect();
       return {
-        fits: box.left >= left + parseFloat(paddingLeft) - 1 &&
+        fits:
+          box.left >= left + parseFloat(paddingLeft) - 1 &&
           box.right <= right - parseFloat(paddingRight) + 1,
         scrollWidth: document.documentElement.scrollWidth,
         height: box.height,
@@ -690,7 +1375,10 @@ test("admin customer search submits an email and shows it on list and detail", a
     expect(metrics.height).toBeGreaterThanOrEqual(44);
     expect(metrics.font).toBeGreaterThanOrEqual(16);
     if (width === 390 || width === 1440)
-      await search.locator("xpath=ancestor::section").screenshot({ path: info.outputPath(`customer-search-${width}.png`), scale: "css" });
+      await search.locator("xpath=ancestor::section").screenshot({
+        path: info.outputPath(`customer-search-${width}.png`),
+        scale: "css",
+      });
   }
   await more.click();
   await expect(verified).toBeVisible();
@@ -717,13 +1405,16 @@ test("admin customer search submits an email and shows it on list and detail", a
       const section = select.closest("section")!;
       const { left, right } = section.getBoundingClientRect();
       const { paddingLeft, paddingRight } = getComputedStyle(section);
-      const controls = select.closest(".customer-extra-filters")!.querySelectorAll("input, select");
+      const controls = select
+        .closest(".customer-extra-filters")!
+        .querySelectorAll("input, select");
       return {
         overflow: document.documentElement.scrollWidth - innerWidth,
         controls: [...controls].map((control) => {
           const box = control.getBoundingClientRect();
           return {
-            fits: box.left >= left + parseFloat(paddingLeft) - 1 &&
+            fits:
+              box.left >= left + parseFloat(paddingLeft) - 1 &&
               box.right <= right - parseFloat(paddingRight) + 1,
             height: box.height,
             font: parseFloat(getComputedStyle(control).fontSize),
@@ -739,18 +1430,27 @@ test("admin customer search submits an email and shows it on list and detail", a
       expect(control.font).toBeGreaterThanOrEqual(16);
     }
     if (width === 390 || width === 1440)
-      await search.locator("xpath=ancestor::section").screenshot({ path: info.outputPath(`customer-filters-${width}.png`), scale: "css" });
+      await search.locator("xpath=ancestor::section").screenshot({
+        path: info.outputPath(`customer-filters-${width}.png`),
+        scale: "css",
+      });
   }
   await table.getByRole("link", { name: "查看详情" }).click();
   const details = page.locator(".growth-facts").filter({ hasText: email });
   await expect(details.getByText(email, { exact: true })).toBeVisible();
   const accountId = details.locator(":scope > div:last-child > dd");
-  await expect(details.locator(":scope > div:nth-last-child(2) > dt")).toHaveText("邀请码");
-  await expect(details.locator(":scope > div:last-child > dt")).toHaveText("客户账号 ID");
+  await expect(
+    details.locator(":scope > div:nth-last-child(2) > dt"),
+  ).toHaveText("邀请码");
+  await expect(details.locator(":scope > div:last-child > dt")).toHaveText(
+    "客户账号 ID",
+  );
   await expect(accountId).toHaveText(customer.id);
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width + 1);
     const fits = await accountId.evaluate((value) => {
       const facts = value.closest("dl")!.getBoundingClientRect();
       const range = document.createRange();
@@ -761,24 +1461,48 @@ test("admin customer search submits an email and shows it on list and detail", a
     });
     expect(fits).toBe(true);
     if (width === 390 || width === 1440)
-      await details.screenshot({ path: info.outputPath(`customer-details-${width}.png`), scale: "css" });
+      await details.screenshot({
+        path: info.outputPath(`customer-details-${width}.png`),
+        scale: "css",
+      });
   }
 });
 
 for (const denial of [
-  { status: 401, code: "AUTH_REQUIRED", message: "请先建立客户会话", name: "expired session" },
-  { status: 403, code: "ACCOUNT_VERIFICATION_REQUIRED", message: "请登录已验证账号", name: "replaced session with a guest cookie" },
+  {
+    status: 401,
+    code: "AUTH_REQUIRED",
+    message: "请先建立客户会话",
+    name: "expired session",
+  },
+  {
+    status: 403,
+    code: "ACCOUNT_VERIFICATION_REQUIRED",
+    message: "请登录已验证账号",
+    name: "replaced session with a guest cookie",
+  },
 ]) {
-  test(`account reload opens login after ${denial.name}`, async ({ page }, info) => {
+  test(`account reload opens login after ${denial.name}`, async ({
+    page,
+  }, info) => {
     await installApi(page);
     let signedIn = true;
     await page.route("**/api/v1/customer/auth/me", (route) =>
-      route.fulfill({ json: envelope(signedIn ? customerSession : { role: "CUSTOMER", authKind: "ANONYMOUS" }) }),
+      route.fulfill({
+        json: envelope(
+          signedIn
+            ? customerSession
+            : { role: "CUSTOMER", authKind: "ANONYMOUS" },
+        ),
+      }),
     );
     await page.route("**/api/v1/customer/account", (route) =>
       signedIn
         ? route.fulfill({ json: envelope(customerSession.account) })
-        : route.fulfill({ status: denial.status, json: errorEnvelope(denial.code, denial.message) }),
+        : route.fulfill({
+            status: denial.status,
+            json: errorEnvelope(denial.code, denial.message),
+          }),
     );
     await page.route("**/api/v1/customer/auth/login", (route) => {
       signedIn = true;
@@ -788,23 +1512,32 @@ for (const denial of [
     await page.goto(appUrl("/u/account"));
     await expect(page.getByRole("heading", { name: "账号设置" })).toBeVisible();
     signedIn = false;
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
     const reload = page.getByRole("button", { name: "重新加载" });
     await expect(reload).toBeVisible();
     await expect(page.getByText(denial.message, { exact: true })).toBeVisible();
     expect((await reload.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await reload.click();
 
-    await expect(page).toHaveURL(/\/u\/account\/login\?returnTo=%2Fu%2Faccount$/);
+    await expect(page).toHaveURL(
+      /\/u\/account\/login\?returnTo=%2Fu%2Faccount$/,
+    );
     await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
-    await expect(page.locator("a.header-profile")).toHaveAttribute("href", "/u/account/login");
+    await expect(page.locator("a.header-profile")).toHaveAttribute(
+      "href",
+      "/u/account/login",
+    );
     const email = page.getByRole("textbox", { name: "邮箱" });
     const password = page.getByLabel("密码", { exact: true });
     const submit = page.getByRole("button", { name: "登录", exact: true });
     const showPassword = page.getByRole("button", { name: "显示密码" });
     for (const width of [320, 375, 390, 430, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width + 1);
       for (const control of [email, password, showPassword, submit]) {
         const layout = await control.evaluate((element) => {
           const panel = element.closest(".panel")!;
@@ -812,7 +1545,8 @@ for (const denial of [
           const { paddingLeft, paddingRight } = getComputedStyle(panel);
           const box = element.getBoundingClientRect();
           return {
-            fits: box.left >= panelBox.left + parseFloat(paddingLeft) - 1 &&
+            fits:
+              box.left >= panelBox.left + parseFloat(paddingLeft) - 1 &&
               box.right <= panelBox.right - parseFloat(paddingRight) + 1,
             height: box.height,
             font: parseFloat(getComputedStyle(element).fontSize),
@@ -824,7 +1558,10 @@ for (const denial of [
           expect(layout.font).toBeGreaterThanOrEqual(16);
       }
       if (width === 390 || width === 1440)
-        await page.screenshot({ path: info.outputPath(`account-relogin-${width}.png`), scale: "css" });
+        await page.screenshot({
+          path: info.outputPath(`account-relogin-${width}.png`),
+          scale: "css",
+        });
     }
     await email.fill("test@example.com");
     await password.fill("fixture-password");
@@ -834,23 +1571,32 @@ for (const denial of [
   });
 }
 
-test("account reload retries temporary failures without redirecting to login", async ({ page }) => {
+test("account reload retries temporary failures without redirecting to login", async ({
+  page,
+}) => {
   const state = await installApi(page);
   let unavailable = true;
   await page.route("**/api/v1/customer/account", (route) =>
     unavailable
-      ? route.fulfill({ status: 503, json: errorEnvelope("SERVICE_UNAVAILABLE", "暂时无法连接服务") })
+      ? route.fulfill({
+          status: 503,
+          json: errorEnvelope("SERVICE_UNAVAILABLE", "暂时无法连接服务"),
+        })
       : route.fulfill({ json: envelope(customerSession.account) }),
   );
   await page.goto(appUrl("/u/account"));
   const reload = page.getByRole("button", { name: "重新加载" });
   await expect(reload).toBeVisible();
-  const probes = state.calls.filter((call) => call.path === "/customer/auth/me").length;
+  const probes = state.calls.filter(
+    (call) => call.path === "/customer/auth/me",
+  ).length;
   unavailable = false;
   await reload.click();
   await expect(page.getByRole("heading", { name: "账号设置" })).toBeVisible();
   await expect(page).toHaveURL(/\/u\/account$/);
-  expect(state.calls.filter((call) => call.path === "/customer/auth/me")).toHaveLength(probes);
+  expect(
+    state.calls.filter((call) => call.path === "/customer/auth/me"),
+  ).toHaveLength(probes);
 });
 
 test("deletion request needs explicit confirmation, posts the current DTO and signs out into seven-day recovery", async ({
@@ -860,7 +1606,9 @@ test("deletion request needs explicit confirmation, posts the current DTO and si
   await page.goto(appUrl("/u/account"));
   await page.getByRole("link", { name: "注销账号", exact: true }).click();
   await expect(page).toHaveURL(/\/u\/account\/deletion$/);
-  await expect(page.getByRole("heading", { name: "我的注销申请" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "我的注销申请" })).toHaveCount(
+    0,
+  );
   const deletion = page
     .locator("section.panel")
     .filter({ hasText: "申请注销账号" });
@@ -894,9 +1642,7 @@ test("deletion request needs explicit confirmation, posts the current DTO and si
       call.method === "GET",
   );
   expect(listed).toBe(false);
-  const stored = await page.evaluate(() =>
-    Object.keys(window.localStorage),
-  );
+  const stored = await page.evaluate(() => Object.keys(window.localStorage));
   expect(stored).toEqual([]);
 });
 
@@ -905,7 +1651,13 @@ test("deletion request needs explicit confirmation, posts the current DTO and si
 /* ------------------------------------------------------------------------- */
 
 type UploadState = {
-  calls: { method: string; path: string; body: unknown; headers: Record<string, string>; raw?: string }[];
+  calls: {
+    method: string;
+    path: string;
+    body: unknown;
+    headers: Record<string, string>;
+    raw?: string;
+  }[];
   excel: unknown;
   sessionCreates: number;
   chunkAttempts: number;
@@ -1005,10 +1757,12 @@ async function installUploadApi(
   // WebKit route interception can omit the body of XMLHttpRequest.send(Blob).
   // Verify its digest and acknowledge only the known test fixture bytes.
   const fixtureChunks = new Map(
-    ["PK\u0003\u0004fake-xlsx", "fake-heic-bytes", "%PDF-1.4 fake"].map((payload) => [
-      createHash("sha256").update(payload).digest("hex"),
-      payload,
-    ]),
+    ["PK\u0003\u0004fake-xlsx", "fake-heic-bytes", "%PDF-1.4 fake"].map(
+      (payload) => [
+        createHash("sha256").update(payload).digest("hex"),
+        payload,
+      ],
+    ),
   );
   const state: UploadState = {
     calls: [],
@@ -1041,8 +1795,11 @@ async function installUploadApi(
     const url = new URL(request.url());
     const path = url.pathname.replace(/^\/api\/v1/, "");
     const method = request.method();
-    const postData = request.postData() ??
-      (method === "PUT" ? fixtureChunks.get(request.headers()["x-chunk-sha256"]) : undefined);
+    const postData =
+      request.postData() ??
+      (method === "PUT"
+        ? fixtureChunks.get(request.headers()["x-chunk-sha256"])
+        : undefined);
     let body: unknown;
     try {
       body = postData ? JSON.parse(postData) : undefined;
@@ -1124,7 +1881,10 @@ async function installUploadApi(
       state.sessionCreates++;
       state.excel = (body as { excelOptions?: unknown })?.excelOptions;
       const total = (body as { totalBytes: number }).totalBytes;
-      return json({ ...session(0, total), name: (body as { name: string }).name });
+      return json({
+        ...session(0, total),
+        name: (body as { name: string }).name,
+      });
     }
     const chunk = path.match(/^\/upload-sessions\/S1\/chunks$/);
     if (chunk && method === "PUT") {
@@ -1137,12 +1897,17 @@ async function installUploadApi(
       const offset = Number(url.searchParams.get("offset") || 0);
       const total = Number(
         state.calls.find((call) => call.path === "/upload-sessions")?.body &&
-          (state.calls.find((call) => call.path === "/upload-sessions")!
-            .body as { totalBytes: number }).totalBytes,
+          (
+            state.calls.find((call) => call.path === "/upload-sessions")!
+              .body as { totalBytes: number }
+          ).totalBytes,
       );
       const length = postData ? Buffer.byteLength(postData) : 0;
       if (!length)
-        return json({ code: "INVALID_TEST_CHUNK", message: "未识别测试文件分片" }, 422);
+        return json(
+          { code: "INVALID_TEST_CHUNK", message: "未识别测试文件分片" },
+          422,
+        );
       return json({ ...session(offset + length, total), name: "upload.bin" });
     }
     if (path === "/upload-sessions/S1/complete" && method === "POST")
@@ -1157,7 +1922,18 @@ async function installUploadApi(
         duplicate: false,
       });
     if (path === "/upload-sessions/S1" && method === "GET")
-      return json({ ...session(0, state.calls.find((c) => c.path === "/upload-sessions")?.body ? (state.calls.find((c) => c.path === "/upload-sessions")!.body as { totalBytes: number }).totalBytes : 100), name: "upload.bin" });
+      return json({
+        ...session(
+          0,
+          state.calls.find((c) => c.path === "/upload-sessions")?.body
+            ? (
+                state.calls.find((c) => c.path === "/upload-sessions")!
+                  .body as { totalBytes: number }
+              ).totalBytes
+            : 100,
+        ),
+        name: "upload.bin",
+      });
     if (path === "/upload-sessions/S1" && method === "DELETE")
       return json({ ...session(), status: "CANCELLED" });
     if (path === "/assets/A1" && method === "GET") {
@@ -1279,12 +2055,18 @@ async function installUploadApi(
   return state;
 }
 
-test("upload waits for account hydration and the upload session before accepting files", async ({ page }) => {
+test("upload waits for account hydration and the upload session before accepting files", async ({
+  page,
+}) => {
   await installUploadApi(page, { assetReady: true });
   let resolveAccount!: () => void;
-  const accountGate = new Promise<void>((resolve) => { resolveAccount = resolve; });
+  const accountGate = new Promise<void>((resolve) => {
+    resolveAccount = resolve;
+  });
   let resolveSession!: () => void;
-  const sessionGate = new Promise<void>((resolve) => { resolveSession = resolve; });
+  const sessionGate = new Promise<void>((resolve) => {
+    resolveSession = resolve;
+  });
   await page.route("**/api/v1/customer/auth/me", async (route) => {
     await accountGate;
     await route.fulfill({ json: envelope(customerSession) });
@@ -1315,9 +2097,7 @@ test("Excel upload asks for print area/pagination and sends strict excelOptions 
 }) => {
   const state = await installUploadApi(page, { assetReady: true });
   await page.goto(appUrl("/u/new"));
-  await expect(
-    page.getByLabel("选择文件", { exact: true }),
-  ).toBeEnabled();
+  await expect(page.getByLabel("选择文件", { exact: true })).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({
     name: "成绩表.xlsx",
     mimeType:
@@ -1330,9 +2110,7 @@ test("Excel upload asks for print area/pagination and sends strict excelOptions 
   await page.getByLabel("打印区域（选填）").fill("a1:f40");
   await page.getByRole("button", { name: "确认并上传" }).click();
 
-  await expect
-    .poll(() => state.sessionCreates)
-    .toBe(1);
+  await expect.poll(() => state.sessionCreates).toBe(1);
   expect(state.excel).toMatchObject({
     printArea: "A1:F40",
     fitToWidth: 1,
@@ -1368,9 +2146,7 @@ test("HEIC upload uses the server READY normalized PNG for the local display sou
     normalized: true,
   });
   await page.goto(appUrl("/u/new"));
-  await expect(
-    page.getByLabel("选择文件", { exact: true }),
-  ).toBeEnabled();
+  await expect(page.getByLabel("选择文件", { exact: true })).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({
     name: "IMG_0001.HEIC",
     mimeType: "image/heic",
@@ -1399,9 +2175,7 @@ test("a lost chunk reuses the same session, offset and idempotency key on retry"
     normalized: false,
   });
   await page.goto(appUrl("/u/new"));
-  await expect(
-    page.getByLabel("选择文件", { exact: true }),
-  ).toBeEnabled();
+  await expect(page.getByLabel("选择文件", { exact: true })).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({
     name: "资料.pdf",
     mimeType: "application/pdf",
@@ -1414,9 +2188,7 @@ test("a lost chunk reuses the same session, offset and idempotency key on retry"
     .locator(".file-error")
     .getByRole("button", { name: "重试" })
     .click();
-  await expect
-    .poll(() => state.chunkAttempts)
-    .toBeGreaterThanOrEqual(2);
+  await expect.poll(() => state.chunkAttempts).toBeGreaterThanOrEqual(2);
   expect(state.sessionCreates).toBe(1);
   expect(
     state.calls.some(
@@ -1444,9 +2216,7 @@ test("processing cancellation records a request, then polls the real final resul
     normalized: false,
   });
   await page.goto(appUrl("/u/new"));
-  await expect(
-    page.getByLabel("选择文件", { exact: true }),
-  ).toBeEnabled();
+  await expect(page.getByLabel("选择文件", { exact: true })).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({
     name: "资料.pdf",
     mimeType: "application/pdf",
@@ -1456,7 +2226,9 @@ test("processing cancellation records a request, then polls the real final resul
   await expect(cancel).toBeVisible({ timeout: 8000 });
   await cancel.click();
   await expect(
-    page.getByText("取消申请已登记，等待当前处理结束；最终是否取消以服务端结果为准。"),
+    page.getByText(
+      "取消申请已登记，等待当前处理结束；最终是否取消以服务端结果为准。",
+    ),
   ).toBeVisible();
   await expect
     .poll(() =>
@@ -1465,11 +2237,10 @@ test("processing cancellation records a request, then polls the real final resul
       ),
     )
     .toBe(true);
-  await expect(
-    page.getByText("任务已取消（服务端最终结果）"),
-  ).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText("任务已取消（服务端最终结果）")).toBeVisible({
+    timeout: 15000,
+  });
 });
-
 
 test("requested slot and auto-close deadline are shown before settlement; unpaid orders cannot open after-sales", async ({
   page,
@@ -1552,10 +2323,14 @@ test("security page shows the owner's browser and login IP per session and marks
   });
   await page.goto(appUrl("/u/account/security"));
   const panel = page.locator("section.panel").filter({ hasText: "登录设备" });
-  const current = panel.locator(".account-row").filter({ hasText: "Chrome · Windows" });
+  const current = panel
+    .locator(".account-row")
+    .filter({ hasText: "Chrome · Windows" });
   await expect(current).toBeVisible();
   await expect(current.getByText("登录 IP：203.0.113.9")).toBeVisible();
-  const ipv6 = panel.locator(".account-row").filter({ hasText: "Safari · macOS" });
+  const ipv6 = panel
+    .locator(".account-row")
+    .filter({ hasText: "Safari · macOS" });
   await expect(ipv6.getByText("登录 IP：2001:db8::7")).toBeVisible();
   // A session whose browser cannot be recovered shows 未记录, never a guess.
   const history = panel
@@ -1571,7 +2346,9 @@ test("security page shows the owner's browser and login IP per session and marks
     })
     .click();
   await expect(
-    page.getByText("撤销 Safari · macOS（登录 IP：2001:db8::7）的账号访问权限？"),
+    page.getByText(
+      "撤销 Safari · macOS（登录 IP：2001:db8::7）的账号访问权限？",
+    ),
   ).toBeVisible();
   await page.getByRole("button", { name: "确认撤销" }).click();
   await expect(page.getByText("会话已撤销。")).toBeVisible();
@@ -1584,58 +2361,101 @@ test("security page shows the owner's browser and login IP per session and marks
   expect(revokes).toHaveLength(1);
   expect(revokes[0].body).toEqual({ sessionId: "S-IPV6" });
   const reloads = state.calls.filter(
-    (call) => call.path === "/customer/account/sessions" && call.method === "GET",
+    (call) =>
+      call.path === "/customer/account/sessions" && call.method === "GET",
   );
   expect(reloads.length).toBeGreaterThanOrEqual(2);
 });
 
-test("pickup-code icon copies the complete contact message without a separate module", async ({ page }) => {
+test("pickup-code icon copies the complete contact message without a separate module", async ({
+  page,
+}) => {
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
-      writeText: async (text: string) => { (window as any).orderCopiedText = text; },
-    } });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          (window as any).orderCopiedText = text;
+        },
+      },
+    });
   });
-  await installApi(page, { order: orderFixture({ pickupCode: "AB12CD34", status: "PENDING_CONFIRMATION", settlement: null }) });
+  await installApi(page, {
+    order: orderFixture({
+      pickupCode: "AB12CD34",
+      status: "PENDING_CONFIRMATION",
+      settlement: null,
+    }),
+  });
   await page.goto(appUrl("/u/orders/ORD-1"));
-  await expect(page.getByRole("heading", { name: "订单详情", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "订单详情", exact: true }),
+  ).toBeVisible();
   await expect(page.locator(".order-contact-message")).toHaveCount(0);
-  const copy = page.locator(".detail-code").getByRole("button", { name: "复制联系文案", exact: true });
+  const copy = page
+    .locator(".detail-code")
+    .getByRole("button", { name: "复制联系文案", exact: true });
   await copy.click();
   const copied = await page.evaluate(() => (window as any).orderCopiedText);
-  expect(copied).toBe([
-    "订单提取码：AB12CD34",
-    "本次应付：¥12.00",
-    "微信昵称：验收同学",
-    "请核对线下付款",
-    "",
-    "用户账号订单",
-    "请登录账号查看订单详情",
-    `网站访问链接：${publicConfig.orderWebsiteUrl}`,
-  ].join("\n"));
+  expect(copied).toBe(
+    [
+      "订单提取码：AB12CD34",
+      "本次应付：¥12.00",
+      "微信昵称：验收同学",
+      "请核对线下付款",
+      "",
+      "用户账号订单",
+      "请登录账号查看订单详情",
+      `网站访问链接：${publicConfig.orderWebsiteUrl}`,
+    ].join("\n"),
+  );
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     const metrics = await page.locator(".detail-code").evaluate((row) => {
       const label = row.querySelector(":scope > span")!.getBoundingClientRect();
       const value = row.querySelector("strong > span")!.getBoundingClientRect();
       const button = row.querySelector("button")!.getBoundingClientRect();
-      return { labelY: label.y + label.height / 2, valueY: value.y + value.height / 2,
-        buttonY: button.y + button.height / 2, buttonW: button.width, buttonH: button.height,
-        gap: button.left - value.right, scroll: document.documentElement.scrollWidth,
-        overflow: [...document.querySelectorAll('body *')].filter(el => el.getBoundingClientRect().right > innerWidth + 1).slice(0, 12).map(el => ({ tag: el.tagName, cls: el.className, right: el.getBoundingClientRect().right })) };
+      return {
+        labelY: label.y + label.height / 2,
+        valueY: value.y + value.height / 2,
+        buttonY: button.y + button.height / 2,
+        buttonW: button.width,
+        buttonH: button.height,
+        gap: button.left - value.right,
+        scroll: document.documentElement.scrollWidth,
+        overflow: [...document.querySelectorAll("body *")]
+          .filter((el) => el.getBoundingClientRect().right > innerWidth + 1)
+          .slice(0, 12)
+          .map((el) => ({
+            tag: el.tagName,
+            cls: el.className,
+            right: el.getBoundingClientRect().right,
+          })),
+      };
     });
     expect(Math.abs(metrics.labelY - metrics.valueY)).toBeLessThanOrEqual(1);
     expect(Math.abs(metrics.buttonY - metrics.valueY)).toBeLessThanOrEqual(1);
     expect(metrics.gap).toBeGreaterThanOrEqual(8);
     expect(metrics.buttonW).toBeGreaterThanOrEqual(44);
     expect(metrics.buttonH).toBeGreaterThanOrEqual(44);
-    expect(metrics.scroll, JSON.stringify(metrics.overflow)).toBeLessThanOrEqual(width + 1);
+    expect(
+      metrics.scroll,
+      JSON.stringify(metrics.overflow),
+    ).toBeLessThanOrEqual(width + 1);
     if (width === 390 || width === 1440)
-      await page.screenshot({ path: test.info().outputPath(`order-copy-${width}.png`) });
+      await page.screenshot({
+        path: test.info().outputPath(`order-copy-${width}.png`),
+      });
   }
   await page.goto(appUrl("/u/orders/ORD-1/contact"));
   await expect(page.locator(".contact-text")).toHaveCount(0);
-  await page.locator(".pickup-code").getByRole("button", { name: "复制联系文案", exact: true }).click();
-  expect(await page.evaluate(() => (window as any).orderCopiedText)).toBe(copied);
+  await page
+    .locator(".pickup-code")
+    .getByRole("button", { name: "复制联系文案", exact: true })
+    .click();
+  expect(await page.evaluate(() => (window as any).orderCopiedText)).toBe(
+    copied,
+  );
 });
 
 test("address review uses the delivery execution and shows feedback at the current scroll position", async ({

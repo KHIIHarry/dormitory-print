@@ -811,6 +811,7 @@ class DeliveryAssignmentView(DTO):
     version: int
     address_review: bool
     location_snapshot: dict | None = None
+    location_changed_at: datetime | None = None
     started_at: datetime | None = None
     delivered_at: datetime | None = None
 

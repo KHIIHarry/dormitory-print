@@ -6,7 +6,10 @@ import {
   type ResourceSnapshot,
 } from "./feedback-state";
 import { isUncertainSubmission, invalidateRequestContext } from "./api";
-import { OperationFeedback, type OperationIssue } from "../components/operation-feedback";
+import {
+  OperationFeedback,
+  type OperationIssue,
+} from "../components/operation-feedback";
 import { getFeedbackLayer } from "../components/overlay-stack";
 import {
   createContext,
@@ -26,6 +29,11 @@ import { useLocation } from "react-router-dom";
 import { DEMO, ADMIN, mutation, request, now } from "./api";
 import { trashBlockers } from "./trash-blockers";
 import { normalizePrintFile } from "./print-settings";
+import {
+  readSavedAccessLinks,
+  writeSavedAccessLinks,
+  type SavedAccessLinks,
+} from "../customer/guest-order-policy";
 import type {
   DataState,
   Config,
@@ -71,10 +79,8 @@ const initial: DataState = {
   config: emptyConfig,
 };
 type Store = {
-  savedAccessLinks: Record<string, string>;
-  setSavedAccessLinks: React.Dispatch<
-    React.SetStateAction<Record<string, string>>
-  >;
+  savedAccessLinks: SavedAccessLinks;
+  setSavedAccessLinks: React.Dispatch<React.SetStateAction<SavedAccessLinks>>;
   checkoutMemory: Record<string, unknown>;
   setCheckoutMemory: React.Dispatch<
     React.SetStateAction<Record<string, unknown>>
@@ -94,7 +100,10 @@ type Store = {
   loading: boolean;
   authReady: boolean;
   error: string;
-  toast: (text: string, tone?: "success" | "info" | "error" | "warning") => void;
+  toast: (
+    text: string,
+    tone?: "success" | "info" | "error" | "warning",
+  ) => void;
   act: (
     path: string,
     body: unknown,
@@ -144,9 +153,8 @@ async function loadCourierTasks(path: string, signal: AbortSignal) {
 }
 
 export function Provider({ children }: { children: ReactNode }) {
-  const [savedAccessLinks, setSavedAccessLinks] = useState<
-    Record<string, string>
-  >({});
+  const [savedAccessLinks, setSavedAccessLinks] =
+    useState<SavedAccessLinks>(readSavedAccessLinks);
   const [checkoutMemory, setCheckoutMemory] = useState<Record<string, unknown>>(
     {},
   );
@@ -208,8 +216,13 @@ export function Provider({ children }: { children: ReactNode }) {
   const [dataGeneration, setDataGeneration] = useState(getIdentityGeneration());
   const authReady = identity.staffReady;
   const [error, setError] = useState("");
-  const [message, setMessage] = useState<{ message: string; tone: "success" | "info" }>();
-  const [issue, setIssue] = useState<(OperationIssue & { page: string; path?: string })>();
+  const [message, setMessage] = useState<{
+    message: string;
+    tone: "success" | "info";
+  }>();
+  const [issue, setIssue] = useState<
+    OperationIssue & { page: string; path?: string }
+  >();
   const [checkingStatus, setCheckingStatus] = useState(false);
   const location = useLocation();
   const currentPage = useRef(location.pathname);
@@ -225,12 +238,20 @@ export function Provider({ children }: { children: ReactNode }) {
     if (!message) return;
     if (tone === "error" || tone === "warning") {
       setMessage(undefined);
-      setIssue({ message, tone, page: currentPage.current, layer: getFeedbackLayer() });
+      setIssue({
+        message,
+        tone,
+        page: currentPage.current,
+        layer: getFeedbackLayer(),
+      });
     } else {
       setIssue(undefined);
       setMessage({ message, tone });
     }
   };
+  useEffect(() => {
+    writeSavedAccessLinks(savedAccessLinks);
+  }, [savedAccessLinks]);
   useEffect(() => {
     if (!message) return;
     const timer = setTimeout(() => setMessage(undefined), 3000);
@@ -623,7 +644,7 @@ export function Provider({ children }: { children: ReactNode }) {
     setPendingActions((old) => ({ ...old, [path]: true }));
     const operationPage = currentPage.current;
     const operationLayer = getFeedbackLayer();
-    setIssue((previous) => previous?.path === path ? undefined : previous);
+    setIssue((previous) => (previous?.path === path ? undefined : previous));
     const operationGeneration = getIdentityGeneration();
     try {
       if (!DEMO) {
@@ -672,9 +693,11 @@ export function Provider({ children }: { children: ReactNode }) {
           ? `${(e as Error).message}：${blocked.map((b) => b.label).join("；")}`
           : (e as Error).message;
       const conflict = (e as { status: number }).status === 409;
-      if (!onError?.(e, issue) &&
-          operationPage === currentPage.current &&
-          (!operationLayer || operationLayer.isConnected)) {
+      if (
+        !onError?.(e, issue) &&
+        operationPage === currentPage.current &&
+        (!operationLayer || operationLayer.isConnected)
+      ) {
         setMessage(undefined);
         setIssue({
           page: operationPage,
@@ -682,10 +705,13 @@ export function Provider({ children }: { children: ReactNode }) {
           layer: operationLayer,
           tone: uncertain ? "warning" : "error",
           message: issue,
-          checkStatus: uncertain || conflict ? () => {
-            setCheckingStatus(true);
-            void refresh().finally(() => setCheckingStatus(false));
-          } : undefined,
+          checkStatus:
+            uncertain || conflict
+              ? () => {
+                  setCheckingStatus(true);
+                  void refresh().finally(() => setCheckingStatus(false));
+                }
+              : undefined,
         });
       }
       if (conflict) void refresh();
@@ -707,6 +733,7 @@ export function Provider({ children }: { children: ReactNode }) {
     };
     let path = `/orders/${id}/${action}`;
     let method = "POST";
+    let updatedOrder: Order | undefined;
     if (action === "location") {
       payload.locationId = patch.locationId;
       method = "PATCH";
@@ -726,30 +753,43 @@ export function Provider({ children }: { children: ReactNode }) {
       payload,
       (s) => ({
         ...s,
-        orders: s.orders.map((o) =>
-          o.id === id
-            ? {
-                ...o,
-                ...patch,
-                version: o.version + 1,
-                history: [
-                  {
-                    title:
-                      action === "cancel"
-                        ? "订单已撤销"
-                        : action === "location"
-                          ? "楼栋已更新"
-                          : "订单记录已更新",
-                    time: now(),
-                    description: patch.note || "",
-                  },
-                  ...o.history,
-                ],
-              }
-            : o,
-        ),
+        orders: s.orders.map((o) => {
+          if (o.id !== id) return o;
+          if (updatedOrder)
+            return updatedOrder.version >= o.version
+              ? { ...o, ...updatedOrder }
+              : o;
+          return {
+            ...o,
+            ...patch,
+            version: o.version + 1,
+            history: [
+              {
+                title:
+                  action === "cancel"
+                    ? "订单已撤销"
+                    : action === "location"
+                      ? "楼栋已更新"
+                      : "订单记录已更新",
+                time: now(),
+                description: patch.note || "",
+              },
+              ...o.history,
+            ],
+          };
+        }),
       }),
       method,
+      action === "location"
+        ? (result) => {
+            const saved = result as Order | undefined;
+            if (saved?.id !== id) return;
+            updatedOrder = saved;
+            // A read started before the save may still contain the old building.
+            const orderKey = `${getIdentityGeneration()}:customer:/orders/${encodeURIComponent(id)}`;
+            running.current.get(orderKey)?.controller.abort();
+          }
+        : undefined,
     );
   };
   const realm = location.pathname.startsWith(ADMIN)
@@ -845,7 +885,11 @@ export function Provider({ children }: { children: ReactNode }) {
     >
       {children}
       <OperationFeedback
-        issue={issue?.page === location.pathname ? { ...issue, busy: checkingStatus } : undefined}
+        issue={
+          issue?.page === location.pathname
+            ? { ...issue, busy: checkingStatus }
+            : undefined
+        }
         toast={message}
         dismiss={() => setIssue(undefined)}
       />

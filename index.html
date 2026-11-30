@@ -14,9 +14,70 @@
     <title>DormPrint 宿舍打印</title>
     <link rel="icon" href="/assets/logo.svg" />
     <link rel="apple-touch-icon" sizes="192x192" href="/assets/icon-192.png" />
+    <style>
+      body { margin: 0; }
+      #boot-fallback {
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #f9f2ed;
+        color: #313131;
+        font: 16px/1.6 system-ui, sans-serif;
+      }
+      #boot-fallback > div {
+        box-sizing: border-box;
+        max-width: min(100%, 26rem);
+        padding: 24px;
+        text-align: center;
+      }
+      #boot-fallback p { margin: 8px 0 0; }
+      #boot-fallback button {
+        margin-top: 16px;
+        min-height: 44px;
+        padding: 8px 20px;
+        border: 0;
+        border-radius: 12px;
+        background: #9b4e2a;
+        color: #fff;
+        font: inherit;
+        cursor: pointer;
+      }
+    </style>
+    <noscript><style>#boot-fallback { display: none; }</style></noscript>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main id="boot-fallback">
+        <div>
+          <strong>DormPrint 宿舍打印</strong>
+          <p id="boot-message" role="status">正在加载…</p>
+          <button id="boot-retry" type="button" hidden>刷新页面</button>
+        </div>
+      </main>
+    </div>
+    <noscript>
+      <p>请启用 JavaScript，然后刷新页面以使用宿舍打印。</p>
+    </noscript>
+    <script>
+      (function () {
+        function showRecovery() {
+          var message = document.getElementById("boot-message");
+          var retry = document.getElementById("boot-retry");
+          if (!message || !retry) return;
+          message.textContent = "页面没有加载成功。请检查网络后刷新页面。";
+          retry.hidden = false;
+        }
+        document.getElementById("boot-retry").addEventListener("click", function () {
+          window.location.reload();
+        });
+        window.addEventListener("error", function (event) {
+          var target = event.target;
+          if (target && target.tagName === "SCRIPT" && target.type === "module")
+            showRecovery();
+        }, true);
+        window.setTimeout(showRecovery, 8000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

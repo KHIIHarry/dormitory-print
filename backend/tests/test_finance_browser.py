@@ -4,7 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import pytest
 from test_real_browser import free_port, wait_ready
@@ -23,6 +23,8 @@ def test_live_finance_mobile_and_desktop(db, account_factory, staff_factory, tmp
         db.add(OperatingExpense(category='PAPER', spent_on=today,
             amount_cents=2147483647 if index == 0 else 100, paper_sheets=500, recorded_by=staff.id,
             note=('超长备注用于验证移动端换行与字间距' * 10 + 'long-unbroken-reference-' * 8) if index == 22 else f'采购记录 {index + 1}'))
+    db.add(OperatingExpense(category='PAPER', spent_on=today.replace(day=1) - timedelta(days=1),
+        amount_cents=999, paper_sheets=10, recorded_by=staff.id, note='上一月测试记录'))
     db.commit()
     api_port, ui_port = free_port(), free_port()
     origin = f'http://127.0.0.1:{ui_port}'

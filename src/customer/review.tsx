@@ -43,6 +43,7 @@ import { useIdentity } from "../growth/identity";
 import { assertQuote } from "../growth/pricing";
 import type { Coupon, PromotionIntent, Quote } from "../growth/types";
 import { CustomerAuthForm } from "./account";
+import { guestOrderLink, originalGuestAccessVersion } from "./guest-order-policy";
 import {
   checkoutSignature,
   canAcknowledgeArtifact,
@@ -192,10 +193,19 @@ function ReviewContent() {
     if (!slot || (!DEMO && !resources.slots?.hasData)) return;
     if (!campus && building && !DEMO && !resources.buildings?.hasData) return;
     const selected = data.slots.find((item) => item.id === slot);
-    const inferredCampus = !campus && building ? data.buildings.find((item) => item.id === building)?.campusId : undefined;
+    const inferredCampus =
+      !campus && building
+        ? data.buildings.find((item) => item.id === building)?.campusId
+        : undefined;
     const selectedCampusId = campus || inferredCampus;
     const revoke = () => {
-      if (selected && selectedCampusId && selected.campusId === selectedCampusId && slotCurrentlySelectable(selected)) return;
+      if (
+        selected &&
+        selectedCampusId &&
+        selected.campusId === selectedCampusId &&
+        slotCurrentlySelectable(selected)
+      )
+        return;
       setSlot("");
       setFields((current) => ({
         ...current,
@@ -220,7 +230,15 @@ function ReviewContent() {
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("focus", visible);
     };
-  }, [slot, campus, building, data.buildings, data.slots, resources.slots?.hasData, resources.buildings?.hasData]);
+  }, [
+    slot,
+    campus,
+    building,
+    data.buildings,
+    data.slots,
+    resources.slots?.hasData,
+    resources.buildings?.hasData,
+  ]);
 
   useEffect(() => {
     if (!data.campuses.length) return;
@@ -242,21 +260,51 @@ function ReviewContent() {
   useEffect(() => {
     if (!building || (!DEMO && !resources.buildings?.hasData)) return;
     // Wait for campus inference when restoring a draft without an explicit campus.
-    if (!campus && data.buildings.some((item) => item.id === building && item.campusId && data.campuses.some((c) => c.id === item.campusId && c.selectionEnabled))) return;
-    if (!selectableBuildingsForCampus(data.buildings, campus).some((item) => item.id === building)) {
+    if (
+      !campus &&
+      data.buildings.some(
+        (item) =>
+          item.id === building &&
+          item.campusId &&
+          data.campuses.some(
+            (c) => c.id === item.campusId && c.selectionEnabled,
+          ),
+      )
+    )
+      return;
+    if (
+      !selectableBuildingsForCampus(data.buildings, campus).some(
+        (item) => item.id === building,
+      )
+    ) {
       setBuilding("");
-      setFields((current) => ({ ...current, building: "原楼栋已不可选，请重新选择；其他填写已保留。" }));
+      setFields((current) => ({
+        ...current,
+        building: "原楼栋已不可选，请重新选择；其他填写已保留。",
+      }));
     }
-  }, [building, campus, data.buildings, data.campuses, resources.buildings?.hasData]);
+  }, [
+    building,
+    campus,
+    data.buildings,
+    data.campuses,
+    resources.buildings?.hasData,
+  ]);
 
   const selectCampus = (next: Campus) => {
     if (!next.selectionEnabled) return;
     setCampus(next.id);
-    if (data.slots.find((item) => item.id === slot)?.campusId !== next.id) setSlot("");
+    if (data.slots.find((item) => item.id === slot)?.campusId !== next.id)
+      setSlot("");
     setSearch("");
     setFields((current) => ({ ...current, campus: "" }));
     const currentBuilding = data.buildings.find((item) => item.id === building);
-    if (building && (!currentBuilding || !currentBuilding.enabled || currentBuilding.campusId !== next.id))
+    if (
+      building &&
+      (!currentBuilding ||
+        !currentBuilding.enabled ||
+        currentBuilding.campusId !== next.id)
+    )
       setBuilding("");
   };
 
@@ -281,9 +329,7 @@ function ReviewContent() {
   const acceptQuote = (next: Quote) => {
     const valid = assertQuote(next);
     const previous = quoteRef.current;
-    setPriceChanged(
-      !!previous && previous.priceVersion !== valid.priceVersion,
-    );
+    setPriceChanged(!!previous && previous.priceVersion !== valid.priceVersion);
     setQuote(valid);
     quoteRef.current = valid;
     setConfirmedQuote("");
@@ -729,9 +775,16 @@ function ReviewContent() {
     ? selectedCampus
     : undefined;
   const campusSlots = slotsForCampus(data.slots, activeCampus?.id);
-  const selectableSlots = campusSlots.filter((item) => slotCurrentlySelectable(item, clock));
-  const campusBuildings = selectableBuildingsForCampus(data.buildings, activeCampus?.id);
-  const visibleBuildings = campusBuildings.filter((item) => item.name.includes(search));
+  const selectableSlots = campusSlots.filter((item) =>
+    slotCurrentlySelectable(item, clock),
+  );
+  const campusBuildings = selectableBuildingsForCampus(
+    data.buildings,
+    activeCampus?.id,
+  );
+  const visibleBuildings = campusBuildings.filter((item) =>
+    item.name.includes(search),
+  );
   const mapUrl = activeCampus?.mapUrl || data.config.mapUrl;
 
   const submit = async () => {
@@ -784,7 +837,10 @@ function ReviewContent() {
       });
       return;
     }
-    if ((!DEMO && !resources.buildings?.hasData) || !campusBuildings.some((item) => item.id === building)) {
+    if (
+      (!DEMO && !resources.buildings?.hasData) ||
+      !campusBuildings.some((item) => item.id === building)
+    ) {
       setFields({ building: "请选择当前校区可用的楼栋" });
       return;
     }
@@ -942,11 +998,18 @@ function ReviewContent() {
         );
         return;
       }
-      if (issuedToken && !order.ownerAccountId && order.accessKind !== "OWNER") {
-        const link = new URL("/u/order-link", window.location.origin);
-        link.searchParams.set("orderId", order.id);
-        link.hash = new URLSearchParams({ token: issuedToken }).toString();
-        setSavedAccessLinks((links) => ({ ...links, [order.id]: link.href }));
+      if (
+        issuedToken &&
+        !order.ownerAccountId &&
+        order.accessKind !== "OWNER"
+      ) {
+        setSavedAccessLinks((links) => ({
+          ...links,
+          [order.id]: {
+            url: guestOrderLink(window.location.origin, order.id, issuedToken),
+            version: originalGuestAccessVersion,
+          },
+        }));
       }
       if (order.totalCents !== submittedQuote.totalCents)
         throw new Error("订单金额与已确认报价不一致，请重新核对订单状态");
@@ -1374,7 +1437,10 @@ function ReviewContent() {
                       placeholder="搜索宿舍楼或教学楼"
                       value={search}
                       onValueChange={setSearch}
-                      options={campusBuildings.map((item) => ({ value: item.name, key: item.id }))}
+                      options={campusBuildings.map((item) => ({
+                        value: item.name,
+                        key: item.id,
+                      }))}
                       onPick={(item) => selectBuilding(item.key!)}
                     />
                   </div>
@@ -1419,43 +1485,45 @@ function ReviewContent() {
               tabIndex={-1}
               className="slot-choices"
             >
-              {selectableSlots
-                .map((s) => (
-                  <button
-                    className={slot === s.id ? "selected" : ""}
-                    key={s.id}
-                    onClick={() => {
-                      setSlot(s.id);
-                      setFields((current) => ({ ...current, slot: "" }));
-                    }}
-                  >
-                    <span>
-                      {s.date.slice(5).replace("-", "月")}日 · {s.weekday}
-                    </span>
-                    <b>{s.name}</b>
+              {selectableSlots.map((s) => (
+                <button
+                  className={slot === s.id ? "selected" : ""}
+                  key={s.id}
+                  onClick={() => {
+                    setSlot(s.id);
+                    setFields((current) => ({ ...current, slot: "" }));
+                  }}
+                >
+                  <span>
+                    {s.date.slice(5).replace("-", "月")}日 · {s.weekday}
+                  </span>
+                  <b>{s.name}</b>
+                  <small>
+                    {s.start} – {s.end}
+                  </small>
+                  {s.cutoffAt && (
                     <small>
-                      {s.start} – {s.end}
+                      截单{" "}
+                      {new Intl.DateTimeFormat("zh-CN", {
+                        timeZone: "Asia/Shanghai",
+                        month: "2-digit",
+                        day: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        hourCycle: "h23",
+                      }).format(new Date(s.cutoffAt))}
                     </small>
-                    {s.cutoffAt && (
-                      <small>
-                        截单{" "}
-                        {new Intl.DateTimeFormat("zh-CN", {
-                          timeZone: "Asia/Shanghai",
-                          month: "2-digit",
-                          day: "2-digit",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          hourCycle: "h23",
-                        }).format(new Date(s.cutoffAt))}
-                      </small>
-                    )}
-                    {slot === s.id && <CheckCircle2 size={18} />}
-                  </button>
-                ))}
+                  )}
+                  {slot === s.id && <CheckCircle2 size={18} />}
+                </button>
+              ))}
             </div>
             {!selectableSlots.length && (
               <Notice>
-                {activeCampus ? "当前校区暂无可预约配送时段" : "请先选择校区以查看配送时段"}，可保留当前工作进度与已上传文件，
+                {activeCampus
+                  ? "当前校区暂无可预约配送时段"
+                  : "请先选择校区以查看配送时段"}
+                ，可保留当前工作进度与已上传文件，
                 待管理员开放或调整时段后再下单。
               </Notice>
             )}
@@ -1570,7 +1638,9 @@ function ReviewContent() {
             {quoteBusy && <TaskStatus label="正在重新核验身份与优惠…" />}
             {quoteError && (
               <div role="alert">
-                <Notice type="error" reveal>{quoteError}</Notice>
+                <Notice type="error" reveal>
+                  {quoteError}
+                </Notice>
               </div>
             )}
             {!busy && (quoteError || expired || !quote) && (

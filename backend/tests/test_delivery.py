@@ -641,6 +641,125 @@ def test_reassignment_revokes_old_courier_access_and_location_exception_binds_ve
     assert stored.data['locationExceptionId'] == exception['id']
 
 
+def test_customer_building_change_updates_published_dispatch_before_start(
+        db, api, client, act_as, staff_factory):
+    from app.commerce import LocationInput, change_location
+    from app.core import Actor, DomainError
+    from tests.auth_helpers import make_account
+
+    act_as(staff_factory(role='ADMIN'))
+    courier = make_courier(staff_factory)
+    order = make_ready_order(db)
+    account = make_account(db)
+    order.owner_account_id = account.id
+    order.principal_id = account.principal_id
+    old_location = db.get(Location, order.location_id)
+    new_location = Location(name='新宿舍楼', campus_id=old_location.campus_id)
+    db.add(new_location)
+    db.commit()
+    batch = create_batch(api, client, courier)
+    add_orders(api, client, batch, [order.id])
+    published = publish_batch(api, client, batch['id'])
+    db.refresh(order)
+    owner = Actor(principal_id=account.principal_id, account_id=account.id)
+    updated = change_location(order.id, LocationInput(
+        expectedVersion=order.version, locationId=new_location.id), db=db, actor=owner)
+    db.commit()
+    assert updated['data']['locationSnapshot']['id'] == new_location.id
+    assert updated['data']['addressReview'] is False
+
+    act_as(courier)
+    response = api(client, f"/courier/batches/{batch['id']}", None, method='GET')
+    assert response.status_code == 200, response.text
+    current = response.json()['data']
+    row = current['orders'][0]
+    assert row['locationId'] == row['locationSnapshot']['locationId'] == new_location.id
+    assert row['locationName'] == new_location.name
+    assert row['assignment']['locationChangedAt']
+    assert row['addressReview'] is False
+    stale = api(client, f"/courier/batches/{batch['id']}/start", {
+        'expectedVersion': published['version']})
+    assert stale.status_code == 409
+    assert stale.json()['error']['code'] == 'VERSION_CONFLICT'
+    started = api(client, f"/courier/batches/{batch['id']}/start", {
+        'expectedVersion': current['batch']['version']})
+    assert started.status_code == 200, started.text
+    db.refresh(order)
+    with pytest.raises(DomainError) as error:
+        change_location(order.id, LocationInput(expectedVersion=order.version,
+                                               locationId=old_location.id), db=db, actor=owner)
+    assert error.value.code == 'INVALID_TRANSITION'
+    assert order.location_id == new_location.id
+
+
+@pytest.mark.parametrize('case', ['manual', 'automatic', 'started', 'rejected', 'different_campus'])
+def test_legacy_address_backfill_only_syncs_unstarted_dispatch(
+        db, api, client, act_as, staff_factory, case):
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from app.delivery_scope import location_campus_snapshot
+    from app.models import Campus, DeliveryBatch
+
+    act_as(staff_factory(role='ADMIN'))
+    order = make_ready_order(db)
+    batch = create_batch(api, client, make_courier(staff_factory))
+    add_orders(api, client, batch, [order.id])
+    published = publish_batch(api, client, batch['id'])
+    if case == 'started':
+        assert start_batch(api, client, batch['id'], published['version']).status_code == 200
+    db.expire_all()
+    assignment = db.scalar(select(DeliveryAssignment).where(DeliveryAssignment.order_id == order.id))
+    delivery_batch = db.get(DeliveryBatch, batch['id'])
+    former_location_id = order.location_id
+    former_location = db.get(Location, former_location_id)
+    if case == 'automatic':
+        assignment.data = {**assignment.data, 'locationSnapshot': location_campus_snapshot(db, former_location)}
+    if case == 'rejected':
+        assignment.data = {**assignment.data, 'addressReviewHistory': [{'decision': 'REJECTED'}]}
+    campus_id = former_location.campus_id
+    if case == 'different_campus':
+        campus = Campus(name='不同校区')
+        db.add(campus)
+        db.flush()
+        campus_id = campus.id
+    new_location = Location(name='旧待复核楼栋', campus_id=campus_id)
+    db.add(new_location)
+    db.flush()
+    order.location_id = new_location.id
+    order.data = {**order.data, 'locationSnapshot': location_campus_snapshot(db, new_location)}
+    order.address_review = assignment.address_review = True
+    before = order.version, assignment.version, delivery_batch.version
+    db.flush()
+    path = Path(__file__).resolve().parents[1] / 'alembic/versions/ed9a1c5b3410_sync_legacy_delivery_addresses.py'
+    spec = spec_from_file_location('legacy_address_sync', path)
+    migration = module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    with Operations.context(MigrationContext.configure(db.connection())):
+        migration.upgrade()
+        migration.upgrade()
+    db.expire_all()
+    remains_pending = case in ('started', 'rejected', 'different_campus')
+    assert order.address_review is assignment.address_review is remains_pending
+    snapshot_id = former_location_id if remains_pending else new_location.id
+    assert assignment.data['locationSnapshot']['locationId'] == snapshot_id
+    assert bool(assignment.data.get('locationChangedAt')) is not remains_pending
+    assert (order.version, assignment.version, delivery_batch.version) == tuple(
+        version + (0 if remains_pending else 1) for version in before)
+    if case == 'rejected':
+        from app.commerce import LocationInput, change_location, order_view
+        from app.core import Actor, DomainError
+
+        admin = Actor(staff_role='ADMIN', capabilities={'*'})
+        assert 'ORDER_CHANGE_LOCATION_PRE_DELIVERY' not in order_view(db, order, admin)['allowedActions']
+        with pytest.raises(DomainError) as error:
+            change_location(order.id, LocationInput(expectedVersion=order.version,
+                                                   locationId=new_location.id), db=db, actor=admin)
+        assert error.value.code == 'ADDRESS_REVIEW_REQUIRED'
+
+
 def test_address_review_blocks_start_until_admin_approval(db, api, client, act_as,
                                                           staff_factory):
     act_as(staff_factory(role='ADMIN'))

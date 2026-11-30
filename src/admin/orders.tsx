@@ -64,6 +64,11 @@ import {
 import { ResourceSkeleton, RefreshStatus } from "../components/feedback";
 import { ErrorState } from "../components/ui";
 import { DeliveryProofPanel } from "../components/delivery-proof";
+
+function orderBadgeStatus({ status, packingStatus }: Order) {
+  return status === "PENDING_PRINT" && packingStatus === "READY" ? "READY" : status;
+}
+
 export function AdminOrders() {
   const { data, resources, refresh } = useStore();
   const resource = resources.orders;
@@ -125,6 +130,7 @@ export function AdminOrders() {
           />
           <select
             aria-label="订单状态"
+            className="order-status-filter"
             value={status}
             onChange={(e) => {
               patch("status", e.target.value);
@@ -134,7 +140,7 @@ export function AdminOrders() {
             <option value="">全部状态</option>
             {[
               ["PENDING_CONFIRMATION", "待确认"],
-              ["PENDING_PRINT", "待打印"],
+              ["PENDING_PRINT", "生产中"],
               ["READY_FOR_DELIVERY", "待配送"],
               ["DELIVERING", "配送中"],
               ["DELIVERED", "已送达"],
@@ -304,7 +310,7 @@ export function AdminOrders() {
                       </td>
                       <td className="numeric">{money(o.totalCents)}</td>
                       <td>
-                        <Badge status={o.status} />
+                        <Badge status={orderBadgeStatus(o)} />
                       </td>
                       <td>
                         <Link
@@ -636,7 +642,7 @@ export function AdminOrderDetail() {
       />
       <OrderCustomerIdentity order={order} />
       <div className="admin-detail-banner">
-        <Badge status={order.status} />
+        <Badge status={orderBadgeStatus(order)} />
         {order.identificationProgress?.enabled && (
           <span className="identification-progress">订单识别页面进度 {order.identificationProgress.completed}/{order.identificationProgress.total}</span>
         )}
@@ -879,7 +885,7 @@ export function AdminOrderDetail() {
               )}
               {order.addressReview && (
                 <>
-                  <Notice type="warning">用户修改了楼栋，必须复核后才可配送。</Notice>
+                  <Notice type="warning">这笔订单的地址仍待核对。请核实目标楼栋后再开始配送。</Notice>
                   {canReviewAddress && reviewAddressPath && assignment && (
                     <Button
                       busy={pendingActions?.[reviewAddressPath]}
