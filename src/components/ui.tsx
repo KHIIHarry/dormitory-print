@@ -171,6 +171,7 @@ export function Badge({ status }: { status: OrderStatus | string }) {
     OPEN: ["待处理", "red"],
     IN_PROGRESS: ["处理中", "amber"],
     RESOLVED: ["已解决", "green"],
+    READY_FOR_BINDING: ["待装订", "purple"],
     READY: ["待装袋", "purple"],
     PACKED: ["已装袋", "green"],
     BLOCKED: ["待生产完成", "amber"],
@@ -560,10 +561,12 @@ export function FileRow({
   file,
   action,
   indicator,
+  details,
 }: {
   file: PrintFile;
   action?: ReactNode;
   indicator?: ReactNode;
+  details?: ReactNode;
 }) {
   return (
     <div className="file-row">
@@ -587,6 +590,7 @@ export function FileRow({
                 ? `A4 图片 · ${file.pages} 页`
                 : `${file.pages} 页`}
         </small>
+        {details}
       </div>
       {action}
     </div>

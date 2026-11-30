@@ -603,6 +603,16 @@ function DemoPrintTask() {
     </>
   );
 }
+function bindingQueueRank(status: string, printStatus: string, readOnly = false) {
+  if (readOnly || status === "COMPLETED") return 2;
+  return printStatus === "COMPLETED" ? 0 : 1;
+}
+
+function packingQueueRank(status: string, ready: boolean) {
+  if (status === "PACKED") return 2;
+  return ready ? 0 : 1;
+}
+
 function DemoBindingCenter() {
   const { data, act, toast, pendingActions } = useStore();
   const [selected, setSelected] = useState<{ o: Order; f: PrintFile } | null>(
@@ -612,12 +622,16 @@ function DemoBindingCenter() {
   const items = data.orders
     .filter(
       (o) =>
-        o.status === "PENDING_PRINT" &&
+        ["PENDING_PRINT", "READY_FOR_DELIVERY"].includes(o.status) &&
         (!campus ||
           campusOfOrder(data.campuses, data.buildings, o)?.id === campus),
     )
     .flatMap((o) =>
       o.files.filter((f) => f.bindingType !== "NONE").map((f) => ({ o, f })),
+    )
+    .sort((a, b) =>
+      bindingQueueRank(a.f.bindingStatus, a.f.printStatus) -
+      bindingQueueRank(b.f.bindingStatus, b.f.printStatus),
     );
   return (
     <>
@@ -653,7 +667,7 @@ function DemoBindingCenter() {
                   f.bindingStatus === "COMPLETED"
                     ? "COMPLETED"
                     : f.printStatus === "COMPLETED"
-                      ? "READY"
+                      ? "READY_FOR_BINDING"
                       : "BLOCKED"
                 }
               />
@@ -740,12 +754,18 @@ function DemoPackingCenter() {
   const { data, act, toast, pendingActions } = useStore();
   const [checked, setChecked] = useState<string[]>([]);
   const [campus, setCampus] = useState("");
-  const orders = data.orders.filter(
-    (o) =>
-      ["PENDING_PRINT", "READY_FOR_DELIVERY"].includes(o.status) &&
-      (!campus ||
-        campusOfOrder(data.campuses, data.buildings, o)?.id === campus),
-  );
+  const orders = data.orders
+    .filter(
+      (o) =>
+        ["PENDING_PRINT", "READY_FOR_DELIVERY"].includes(o.status) &&
+        (!campus ||
+          campusOfOrder(data.campuses, data.buildings, o)?.id === campus),
+    )
+    .map((order) => ({ order, ready: canPack(order.files) }))
+    .sort((a, b) =>
+      packingQueueRank(a.order.packingStatus, a.ready) -
+      packingQueueRank(b.order.packingStatus, b.ready),
+    );
   return (
     <>
       <PageHeading
@@ -767,8 +787,7 @@ function DemoPackingCenter() {
         打印完成、装订完成、装袋完成分别记录。装袋必须人工核对，不能自动跳过。
       </Notice>
       <div className="packing-grid">
-        {orders.map((o) => {
-          const ready = canPack(o.files);
+        {orders.map(({ order: o, ready }) => {
           const allChecked = o.files.every((f) =>
             checked.includes(`${o.id}-${f.id}`),
           );
@@ -1928,15 +1947,17 @@ function ServerBindingCenter() {
   const [busyId, setBusyId] = useState("");
   const [campus, setCampus] = useState("");
   const [issue, setIssue] = useState("");
-  const tasks = (queue.data?.tasks ?? []).filter((task) => {
-    if (taskId) return task.id === taskId;
-    if (!campus) return true;
-    const order = storeData.orders.find((row) => row.id === task.orderId);
-    return (
-      campusOfOrder(storeData.campuses, storeData.buildings, order)?.id ===
-      campus
+  const tasks = (queue.data?.tasks ?? [])
+    .filter((task) => {
+      if (taskId) return task.id === taskId;
+      if (!campus) return true;
+      const order = storeData.orders.find((row) => row.id === task.orderId);
+      return campusOfOrder(storeData.campuses, storeData.buildings, order)?.id === campus;
+    })
+    .sort((a, b) =>
+      bindingQueueRank(a.status, a.printStatus, a.readOnly) -
+      bindingQueueRank(b.status, b.printStatus, b.readOnly),
     );
-  });
   const complete = async (task: BindingTaskView) => {
     setBusyId(task.id);
     setIssue("");
@@ -2017,8 +2038,8 @@ function ServerBindingCenter() {
                   status={
                     task.status === "COMPLETED"
                       ? "COMPLETED"
-                      : task.printStatus === "COMPLETED"
-                        ? "READY"
+                      : task.printStatus === "COMPLETED" && !task.readOnly
+                        ? "READY_FOR_BINDING"
                         : "BLOCKED"
                   }
                 />
@@ -2094,11 +2115,16 @@ function ServerPackingCenter() {
       setBusyId("");
     }
   };
-  const visibleTasks = (queue.data?.tasks ?? []).filter((task) => {
-    if (!campus) return true;
-    const order = data.orders.find((item) => item.id === task.orderId);
-    return campusOfOrder(data.campuses, data.buildings, order)?.id === campus;
-  });
+  const visibleTasks = (queue.data?.tasks ?? [])
+    .filter((task) => {
+      if (!campus) return true;
+      const order = data.orders.find((item) => item.id === task.orderId);
+      return campusOfOrder(data.campuses, data.buildings, order)?.id === campus;
+    })
+    .sort((a, b) =>
+      packingQueueRank(a.status, a.checklist.blockers.length === 0) -
+      packingQueueRank(b.status, b.checklist.blockers.length === 0),
+    );
   return (
     <>
       <PageHeading

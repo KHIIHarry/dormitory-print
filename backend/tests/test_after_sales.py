@@ -73,6 +73,31 @@ def test_creating_after_sale_queues_admin_mail_in_same_transaction(
     assert list(db.scalars(select(AfterSale))) == []
 
 
+def test_admin_queue_returns_open_cases_before_newer_completed_cases(db, ready_preparation, staff_factory):
+    from app.after_sales import admin_list
+    from app.commerce import OrderSubmit, submit_order
+
+    customer, _, _, _, body = ready_preparation
+    order = submit_order(db, customer, OrderSubmit.model_validate(body))
+    staff = staff_factory()
+    admin = Actor(staff_id=staff.id, staff_role='ADMIN', capabilities={'payment.manage'})
+    now = utcnow()
+    completed, pending = [
+        AfterSale(
+            order_id=order.id, source='ADMIN', actor_id=staff.id, responsibility='MERCHANT',
+            solution='REFUND', status=status, reason='错印', created_at=created_at,
+        )
+        for status, created_at in [('REFUNDED', now), ('REVIEW_PENDING', now - timedelta(days=1))]
+    ]
+    db.add_all([completed, pending])
+    db.flush()
+
+    assert [row['id'] for row in admin_list(limit=1, db=db, actor=admin)['data']['items']] == [pending.id]
+    assert [row['id'] for row in admin_list(limit=2, db=db, actor=admin)['data']['items']] == [pending.id, completed.id]
+    filtered = admin_list(status='REFUNDED', limit=1, db=db, actor=admin)
+    assert [row['id'] for row in filtered['data']['items']] == [completed.id]
+
+
 def test_employee_uses_customer_surface_for_own_after_sale(db,ready_preparation,customer_client,staff_factory):
     from app.after_sales import create_case,CaseInput
     from app.commerce import submit_order,OrderSubmit

@@ -512,3 +512,80 @@ test("用户订单在实际开印后自动显示打印中并可筛选", async ({
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
   }
 });
+
+test("客户详情的文件说明对齐，长配送名称可换行且时间完整", async ({ page }, info) => {
+  const { config, buildings, slots, orders } = createDemo();
+  const name = "12.1周二午间配送（崇明校区图书馆和各宿舍楼集中配送）";
+  const order = {
+    ...orders[1],
+    status: "PENDING_PRINT",
+    packingStatus: "PACKED",
+    arrangement: {
+      effective: {
+        id: "current-slot",
+        campusName: "崇明校区",
+        name,
+        startsAt: "2026-12-01T04:15:00Z",
+        endsAt: "2026-12-01T04:40:00Z",
+      },
+    },
+    files: [0, 1].map((index) => ({
+      ...orders[1].files[0],
+      id: `file-${index}`,
+      name: `打印资料-${index}.pdf`,
+      pdfUrl: "/final.pdf",
+      printStatus: "COMPLETED",
+      bindingType: "NONE",
+      bindingStatus: "NOT_REQUIRED",
+    })),
+  };
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    let data: unknown = {};
+    if (path === "/api/v1/public/config") data = config;
+    else if (path === "/api/v1/public/map") data = { items: buildings, campuses: [] };
+    else if (path === "/api/v1/public/slots") data = { items: slots };
+    else if (path === "/api/v1/customer/orders") data = { items: [order] };
+    else if (path === `/api/v1/orders/${order.id}`) data = order;
+    else if (path.endsWith("/after-sales")) data = { items: [] };
+    return route.fulfill({ json: { data } });
+  });
+  await page.goto(`${baseURL}/u/orders/${order.id}`);
+  const rows = page.locator(".detail-file");
+  await expect(rows).toHaveCount(2);
+  const delivery = page.locator("section.panel").filter({
+    has: page.getByRole("heading", { name: "配送时段", exact: true }),
+  });
+  await expect(delivery.getByText(name, { exact: true })).toBeVisible();
+  await expect(delivery.getByText("12:15–12:40", { exact: true })).toBeVisible();
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const row of await rows.all()) {
+      const boxes = await row.evaluate((element) =>
+        [".file-info strong", "button", ".detail-file-settings", ".production-chips"].map(
+          (selector) => {
+            const { left, height } = element.querySelector(selector)!.getBoundingClientRect();
+            return { left, height };
+          },
+        ),
+      );
+      for (const box of boxes.slice(1)) expect(Math.abs(box.left - boxes[0].left)).toBeLessThanOrEqual(1);
+      expect(boxes[1].height).toBeGreaterThanOrEqual(44);
+    }
+    const time = delivery.getByText("12:15–12:40", { exact: true });
+    const rangeRects = await time.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return Array.from(range.getClientRects()).map(({ top }) => top);
+    });
+    expect(new Set(rangeRects).size).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    if (width === 390 || width === 1440) {
+      const files = rows.first().locator("..");
+      await files.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await files.screenshot({ path: info.outputPath(`customer-pdf-details-${width}.png`), scale: "css" });
+      await delivery.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await delivery.screenshot({ path: info.outputPath(`customer-delivery-window-${width}.png`), scale: "css" });
+    }
+  }
+});

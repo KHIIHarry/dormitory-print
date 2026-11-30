@@ -3023,26 +3023,47 @@ input[type="date"],
   font-size: 13px;
   line-height: 1.55;
 }
-.order-delivery-priority .detail-dl {
+.order-delivery-window .detail-dl {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
   gap: 14px 24px;
 }
-.order-delivery-priority .detail-dl > div {
+.order-delivery-window .detail-dl > div {
   flex-direction: column;
   gap: 4px;
   padding: 0;
 }
-.order-delivery-priority .detail-dl dd {
+.order-delivery-window .detail-dl dd {
   max-width: 100%;
   font-size: 14px;
   text-align: left;
   color: var(--ink);
 }
-.order-delivery-priority .detail-dl dd > .order-location-action {
+.order-delivery-window .detail-dl dt {
+  font-size: 12px;
+}
+.order-delivery-window .detail-dl dd > .order-location-action {
   min-height: 44px;
   min-width: 44px;
   font-size: 12px;
+}
+.delivery-slot-details {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.delivery-slot-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.delivery-slot-context {
+  font-size: 12px;
+  color: var(--muted);
+}
+.delivery-slot-time {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .detail-code > span {
   font-size: 10px;
@@ -3122,26 +3143,46 @@ input[type="date"],
 .detail-file:last-child {
   border: 0;
 }
+.detail-file .file-row {
+  align-items: flex-start;
+  padding-bottom: 0;
+}
+.detail-file .file-info strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.detail-file-meta {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+.detail-file-preview {
+  justify-self: start;
+  min-height: 44px;
+  text-align: left;
+}
 .detail-file-settings {
-  padding-left: 56px;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  font-size: 10px;
-  color: #9d8b7b;
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #756657;
 }
 .production-chips {
   display: flex;
-  gap: 13px;
+  gap: 6px 12px;
   flex-wrap: wrap;
-  margin-top: 17px;
-  font-size: 9px;
-  color: #a7937f;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #756657;
 }
 .production-chips span {
   display: flex;
   gap: 5px;
   align-items: center;
+}
+.production-chips svg {
+  flex-shrink: 0;
 }
 .detail-dl {
   margin: 0;
@@ -6902,14 +6943,6 @@ select.campus-filter:focus {
   .detail-dl dd > .text-button {
     font-size: 9px;
     margin-left: 7px;
-  }
-  .detail-file-settings {
-    padding-left: 45px;
-    font-size: 9px;
-  }
-  .production-chips {
-    gap: 10px;
-    font-size: 8px;
   }
   .order-detail-page > .page-heading .btn {
     font-size: 9px;

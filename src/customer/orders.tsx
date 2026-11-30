@@ -71,6 +71,8 @@ import {
   autoCloseNotice,
   deliveryWindowOf,
   slotBlockLabel,
+  slotBlockParts,
+  type SlotBrief,
 } from "../v1/customer";
 const statusFilters = [
   ["全部订单", ""],
@@ -787,47 +789,57 @@ function OrderDetailContent() {
           <Panel title="打印文件">
             {order.files.map((f) => (
               <div className="detail-file" key={f.id}>
-                <FileRow file={f} />
-                {f.pdfUrl &&
-                  (!access || access.scopes.includes("FINAL_PDF_PREVIEW")) && (
-                    <button className="text-button" onClick={() => setPdf(f)}>
-                      查看最终 PDF
-                    </button>
-                  )}
-                <div className="detail-file-settings">
-                  {f.kind === "PHOTO" ? (
-                    <span>5 寸照片 · {f.photo.copies} 张</span>
-                  ) : (
-                    f.segments.map((s) => (
-                      <span key={s.id}>
-                        第 {s.range} 页 ·{" "}
-                        {s.colorMode === "BW" ? "黑白" : "彩色"} ·{" "}
-                        {s.sides === "DUPLEX" ? "双面" : "单面"} · {s.copies} 份
-                      </span>
-                    ))
-                  )}
-                </div>
-                <div className="production-chips">
-                  <span>
-                    <Printer size={14} />
-                    {f.printStatus === "COMPLETED"
-                      ? "打印已完成"
-                      : order.actualStartedAt && f.printStatus === "ATTEMPTED"
-                        ? "等待打印结果确认"
-                        : "等待打印"}
-                  </span>
-                  <span>
-                    {f.bindingType === "NONE"
-                      ? "无需装订"
-                      : f.bindingStatus === "COMPLETED"
-                        ? "装订已完成"
-                        : "等待装订"}
-                  </span>
-                  <span>
-                    <PackageCheck size={14} />
-                    {order.packingStatus === "PACKED" ? "已装袋" : "待装袋"}
-                  </span>
-                </div>
+                <FileRow
+                  file={f}
+                  details={
+                    <div className="detail-file-meta">
+                      {f.pdfUrl &&
+                        (!access || access.scopes.includes("FINAL_PDF_PREVIEW")) && (
+                          <button
+                            type="button"
+                            className="text-button detail-file-preview"
+                            onClick={() => setPdf(f)}
+                          >
+                            查看最终 PDF
+                          </button>
+                        )}
+                      <div className="detail-file-settings">
+                        {f.kind === "PHOTO" ? (
+                          <span>5 寸照片 · {f.photo.copies} 张</span>
+                        ) : (
+                          f.segments.map((s) => (
+                            <span key={s.id}>
+                              第 {s.range} 页 ·{" "}
+                              {s.colorMode === "BW" ? "黑白" : "彩色"} ·{" "}
+                              {s.sides === "DUPLEX" ? "双面" : "单面"} · {s.copies} 份
+                            </span>
+                          ))
+                        )}
+                      </div>
+                      <div className="production-chips">
+                        <span>
+                          <Printer size={14} />
+                          {f.printStatus === "COMPLETED"
+                            ? "打印已完成"
+                            : order.actualStartedAt && f.printStatus === "ATTEMPTED"
+                              ? "等待打印结果确认"
+                              : "等待打印"}
+                        </span>
+                        <span>
+                          {f.bindingType === "NONE"
+                            ? "无需装订"
+                            : f.bindingStatus === "COMPLETED"
+                              ? "装订已完成"
+                              : "等待装订"}
+                        </span>
+                        <span>
+                          <PackageCheck size={14} />
+                          {order.packingStatus === "PACKED" ? "已装袋" : "待装袋"}
+                        </span>
+                      </div>
+                    </div>
+                  }
+                />
               </div>
             ))}
           </Panel>
@@ -1103,6 +1115,18 @@ function OrderDeliveryProof({ proof }: { proof: NonNullable<Order["proof"]> }) {
   );
 }
 
+function DeliverySlotDetails({ slot }: { slot?: SlotBrief | null }) {
+  const parts = slotBlockParts(slot);
+  if (!parts || !(parts.context || parts.name || parts.time)) return "待管理员安排";
+  return (
+    <>
+      {parts.name && <span className="delivery-slot-name">{parts.name}</span>}
+      {parts.context && <span className="delivery-slot-context">{parts.context}</span>}
+      {parts.time && <span className="delivery-slot-time">{parts.time}</span>}
+    </>
+  );
+}
+
 export function ArrangementPanel({
   order,
   fallback,
@@ -1118,16 +1142,12 @@ export function ArrangementPanel({
     order,
     fallback,
   );
-  const label = slotBlockLabel(current);
   return (
-    <Panel
-      title="配送时段"
-      className={locationName ? "order-delivery-priority" : undefined}
-    >
+    <Panel title="配送时段" className="order-delivery-window">
       <dl className="detail-dl">
         <div>
           <dt>{unpaid ? "申请时段" : "当前配送时段"}</dt>
-          <dd>{label || "待管理员安排"}</dd>
+          <dd className="delivery-slot-details"><DeliverySlotDetails slot={current} /></dd>
         </div>
         {locationName && (
           <div>
@@ -1149,7 +1169,7 @@ export function ArrangementPanel({
         {previous && (
           <div>
             <dt>原确认时段</dt>
-            <dd>{slotBlockLabel(previous)}</dd>
+            <dd className="delivery-slot-details"><DeliverySlotDetails slot={previous} /></dd>
           </div>
         )}
       </dl>

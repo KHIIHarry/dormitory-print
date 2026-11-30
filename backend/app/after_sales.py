@@ -3,7 +3,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field, StrictInt, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import case as sql_case, func, select
 
 from .commerce import add_history, quote_view
 from .core import Actor, AdminOrderPickup, DTO, DomainError, Envelope, actor_dep, admin_order_pickup, audit, authorize_order, lock, ok, require_admin, touch
@@ -203,7 +203,8 @@ def admin_list(status:str|None=None,limit:int=Query(default=50,ge=1,le=100),db=D
     require_admin(actor,'payment.manage')
     query=select(AfterSale).where(AfterSale.deleted_at.is_(None))
     if status:query=query.where(AfterSale.status==status)
-    cases=list(db.scalars(query.order_by(AfterSale.created_at.desc()).limit(limit)))
+    priority=sql_case((AfterSale.status.in_(OPEN_STATUSES),0),else_=1)
+    cases=list(db.scalars(query.order_by(priority,AfterSale.created_at.desc(),AfterSale.id).limit(limit)))
     orders={order.id:order for order in db.scalars(select(Order).where(Order.id.in_({case.order_id for case in cases})))}
     return ok({'items':[case_view(row,True,db=db,actor=actor,order=orders.get(row.order_id)) for row in cases],'nextCursor':None})
 

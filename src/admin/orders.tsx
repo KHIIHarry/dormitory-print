@@ -65,8 +65,14 @@ import { ResourceSkeleton, RefreshStatus } from "../components/feedback";
 import { ErrorState } from "../components/ui";
 import { DeliveryProofPanel } from "../components/delivery-proof";
 
-function orderBadgeStatus({ status, packingStatus }: Order) {
-  return status === "PENDING_PRINT" && packingStatus === "READY" ? "READY" : status;
+function orderBadgeStatus({ status, packingStatus, files }: Order) {
+  if (status !== "PENDING_PRINT") return status;
+  if (packingStatus === "READY") return "READY";
+  if (
+    files.every((file) => file.printStatus === "COMPLETED") &&
+    files.some((file) => file.bindingStatus === "READY")
+  ) return "READY_FOR_BINDING";
+  return status;
 }
 
 export function AdminOrders() {

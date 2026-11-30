@@ -55,11 +55,13 @@ async function fixture(
       if(path.includes('/admin/orders')) return {items:window.fixture.orders || []};
       if(path==='/admin/couriers') return {items:[{id:'c1',name:'配送员甲',role:'COURIER',enabled:true,status:'ACTIVE'}]};
       if(path==='/admin/binding-tasks') return {tasks:[
+        {id:'internal-binding-complete',orderId:'o1',pickupCode:'FIN01',fileName:'已完成装订.pdf',bindingType:'CORNER',status:'COMPLETED',printStatus:'COMPLETED'},
         {id:'internal-binding-id',orderId:'o1',pickupCode:'HV7KR',fileId:'file-1',fileName:'实验报告（终稿）.docx',bindingType:'CORNER',status:'READY',printStatus:'COMPLETED'},
         {id:'internal-binding-long',orderId:'o1',pickupCode:'HV7KR',fileId:'file-2',fileName:'verylong'.repeat(25)+'.pdf',bindingType:'SIDE',status:'WAITING_PRINT',printStatus:'ATTEMPTED'},
         {id:'internal-binding-unnamed',orderId:'o1',pickupCode:'HV7KR',fileId:'file-3',fileName:'',bindingType:'CORNER',status:'WAITING_PRINT',printStatus:'PENDING'}
       ]};
-      if(path==='/admin/packing-tasks') return {tasks:[{id:'internal-packing-id',orderId:'o1',pickupCode:'T8DUW',status:'PACKED',checklistVersion:2,checklist:{blockers:[],items:[{fileId:'internal-file-id',name:'实验报告（终稿）.docx',printStatus:'COMPLETED',bindingStatus:'NOT_REQUIRED'},{fileId:'long-file',name:'verylong'.repeat(23)+'.pdf',printStatus:'COMPLETED',bindingStatus:'NOT_REQUIRED'},{fileId:'missing-file-name',name:'',printStatus:'COMPLETED',bindingStatus:'NOT_REQUIRED'}]}}]};
+      if(path==='/admin/packing-tasks') return {tasks:[{id:'internal-packing-id',orderId:'o1',pickupCode:'T8DUW',status:'PACKED',checklistVersion:2,checklist:{blockers:[],items:[{fileId:'internal-file-id',name:'实验报告（终稿）.docx',printStatus:'COMPLETED',bindingStatus:'NOT_REQUIRED'},{fileId:'long-file',name:'verylong'.repeat(23)+'.pdf',printStatus:'COMPLETED',bindingStatus:'NOT_REQUIRED'},{fileId:'missing-file-name',name:'',printStatus:'COMPLETED',bindingStatus:'NOT_REQUIRED'}]}},
+        {id:'packing-ready',orderId:'o2',pickupCode:'NEXT1',status:'READY',checklistVersion:1,checklist:{blockers:[],items:[]}}]};
       return {};
     }
   `,
@@ -772,7 +774,9 @@ test("packing checklist shows names and wraps long files inside the card", async
   page,
 }, info) => {
   await fixture(page, "packing");
-  const card = page.locator(".packing-card");
+  const cards = page.locator(".packing-card");
+  await expect(cards.locator(".badge")).toHaveText(["待装袋", "已装袋"]);
+  const card = cards.last();
   await expect(card.getByText("实验报告（终稿）.docx")).toBeVisible();
   await expect(card.getByText("文件 3", { exact: true })).toBeVisible();
   await expect(card).not.toContainText(/internal-packing-id|missing-file-name/);
@@ -807,6 +811,9 @@ test("binding cards show original filenames and wrap long names", async ({
 }, info) => {
   await fixture(page, "binding");
   const list = page.locator(".production-list");
+  await expect(list.locator(".badge")).toHaveText([
+    "待装订", "待生产完成", "待生产完成", "已完成",
+  ]);
   await expect(
     list.getByText("实验报告（终稿）.docx", { exact: true }),
   ).toBeVisible();

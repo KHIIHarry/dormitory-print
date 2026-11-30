@@ -61,6 +61,7 @@ test("notification bell, read order, five filters and exact exception link", asy
     } else if (path === "/admin/orders") result = { items: data.orders };
     else if (path === "/admin/exceptions")
       result = { items: [
+        { id: "resolved", type: "DELIVERY_EXCEPTION", status: "RESOLVED", reason: "已处理的配送异常", orderId: data.orders[0].id, createdAt: items[0].createdAt, version: 2 },
         { id: "unrelated", type: "DELIVERY_EXCEPTION", status: "OPEN", reason: "另一条配送异常", createdAt: items[0].createdAt, version: 1 },
         { id: "requested-location", type: "LOCATION_EXCEPTION", status: "OPEN", reason: "设备无法定位，需要审批", orderId: data.orders[0].id, createdAt: items[0].createdAt, version: 1 },
       ] };
@@ -110,4 +111,9 @@ test("notification bell, read order, five filters and exact exception link", asy
   await expect(page).toHaveURL(/\/manage\/exceptions\?exception=requested-location$/);
   await expect(page.getByText("设备无法定位，需要审批")).toBeVisible();
   await expect(page.getByText("另一条配送异常")).toHaveCount(0);
+  await page.getByRole("link", { name: "查看全部异常" }).click();
+  const exceptions = page.locator(".exception-reason");
+  await expect(exceptions).toHaveText(["另一条配送异常", "设备无法定位，需要审批", "已处理的配送异常"]);
+  await page.getByRole("button", { name: "已解决", exact: true }).click();
+  await expect(exceptions).toHaveText(["已处理的配送异常"]);
 });

@@ -45,7 +45,7 @@ async function mount(
   page: Page,
   surface: Surface,
   restricted = false,
-  productionStates?: readonly Pick<Order, "status" | "packingStatus">[],
+  productionStates?: readonly (Pick<Order, "status" | "packingStatus"> & Partial<Pick<Order, "files">>)[],
 ) {
   const data = createDemo();
   const customer = {
@@ -760,22 +760,31 @@ test("guest link closes, resets and switches to customer facts after association
   });
 });
 
-test("order management distinguishes ready-to-pack orders from orders still waiting to print", async ({
+const readyForBinding = createDemo().orders[1].files.map((file) => ({
+  ...file,
+  printStatus: "COMPLETED",
+  bindingType: "CORNER" as const,
+  bindingStatus: "READY",
+}));
+
+test("order management distinguishes print, binding, packing and delivery stages", async ({
   page,
 }, info) => {
   const states = [
     { status: "PENDING_PRINT", packingStatus: "BLOCKED" },
     { status: "PENDING_PRINT", packingStatus: "READY" },
+    { status: "PENDING_PRINT", packingStatus: "BLOCKED", files: readyForBinding },
     { status: "READY_FOR_DELIVERY", packingStatus: "PACKED" },
   ] as const;
   await mount(page, "orders", false, states);
   const rows = page.locator("tbody tr");
   await expect(rows.nth(0).locator(".badge")).toHaveText("待打印");
   await expect(rows.nth(1).locator(".badge")).toHaveText("待装袋");
-  await expect(rows.nth(2).locator(".badge")).toHaveText("待配送");
+  await expect(rows.nth(2).locator(".badge")).toHaveText("待装订");
+  await expect(rows.nth(3).locator(".badge")).toHaveText("待配送");
   const filter = page.getByRole("combobox", { name: "订单状态" });
   await filter.selectOption({ label: "生产中" });
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
   await expect(rows.nth(1).locator(".badge")).toHaveText("待装袋");
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
@@ -802,7 +811,7 @@ test("order management distinguishes ready-to-pack orders from orders still wait
       expect(metrics.fontSize).toBeGreaterThanOrEqual(16);
     }
     if (width === 390 || width === 1440) {
-      await rows.nth(1).locator(".badge").scrollIntoViewIfNeeded();
+      await rows.nth(2).locator(".badge").scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`pack-ready-orders-${width}.png`), scale: "css" });
     }
   }
@@ -823,6 +832,14 @@ test("order details show the same ready-to-pack stage as order management", asyn
       await page.screenshot({ path: info.outputPath(`pack-ready-detail-${width}.png`), scale: "css" });
     }
   }
+});
+
+test("order detail displays the pending binding stage", async ({ page }) => {
+  await mount(page, "guest-detail", false, [
+    { status: "PENDING_PRINT", packingStatus: "BLOCKED" },
+    { status: "PENDING_PRINT", packingStatus: "BLOCKED", files: readyForBinding },
+  ]);
+  await expect(page.locator(".admin-detail-banner .badge")).toHaveText("待装订");
 });
 
 test("opening fetches the private link only after an explicit click", async ({

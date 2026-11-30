@@ -1072,8 +1072,8 @@ const slotDate = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Shanghai",
 });
 
-export function slotBlockLabel(slot?: SlotBrief | null) {
-  if (!slot) return "";
+export function slotBlockParts(slot?: SlotBrief | null) {
+  if (!slot) return null;
   const start = new Date(slot.startsAt || "");
   const end = new Date(slot.endsAt || "");
   let date = slot.date;
@@ -1083,9 +1083,16 @@ export function slotBlockLabel(slot?: SlotBrief | null) {
     const endDate = slotDate.format(end);
     time = `${slotClock.format(start)}–${endDate === date ? "" : endDate + " "}${slotClock.format(end)}`;
   }
-  return [slot.campusName, date, slot.weekday, slot.name, time]
-    .filter(Boolean)
-    .join(" ");
+  return {
+    context: [slot.campusName, date, slot.weekday].filter(Boolean).join(" "),
+    name: slot.name,
+    time,
+  };
+}
+
+export function slotBlockLabel(slot?: SlotBrief | null) {
+  const parts = slotBlockParts(slot);
+  return parts ? [parts.context, parts.name, parts.time].filter(Boolean).join(" ") : "";
 }
 
 export function closeDeadlineOf(

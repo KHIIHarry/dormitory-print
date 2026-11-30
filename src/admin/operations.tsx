@@ -1518,9 +1518,13 @@ export function Exceptions() {
   const [filter, setFilter] = useState("");
   const [params] = useSearchParams();
   const exceptionId = params.get("exception");
-  const rows = data.exceptions.filter((row) =>
-    exceptionId ? row.id === exceptionId : !filter || row.status === filter,
-  );
+  const isActive = (row: (typeof data.exceptions)[number]) =>
+    row.status === "OPEN" || row.status === "IN_PROGRESS";
+  const rows = data.exceptions
+    .filter((row) =>
+      exceptionId ? row.id === exceptionId : !filter || row.status === filter,
+    )
+    .sort((a, b) => Number(isActive(b)) - Number(isActive(a)));
   const path = (row: Record<string, any>) =>
     row.type === "LOCATION_EXCEPTION"
       ? `/admin/exceptions/${row.id}/decision`
