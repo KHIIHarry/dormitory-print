@@ -3224,6 +3224,23 @@ input[type="date"],
 .detail-dl.vertical > div:last-child {
   padding-bottom: 0;
 }
+.delivery-mail-notice {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  overflow-wrap: anywhere;
+}
+.delivery-mail-notice + .delivery-mail-notice {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.delivery-mail-notice p {
+  margin: 0;
+}
+.delivery-mail-notice .btn {
+  justify-self: start;
+  margin-top: 4px;
+}
 .history-list > div {
   display: flex;
   gap: 15px;

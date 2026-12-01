@@ -2319,8 +2319,6 @@ def notify_payment_success(db, order):
 
 def notify_order_delivered(db, order, delivered_at=None):
     account = _active_customer(db, order)
-    if account is None:
-        return None
     stamp = delivered_at or (order.data or {}).get('deliveredAt') or utcnow()
     variables = {
         'brandName': _mail_brand(db),
@@ -2332,7 +2330,7 @@ def notify_order_delivered(db, order, delivered_at=None):
     business_key = f'order-email:ORDER_DELIVERED:{order.id}:{order.version}'
     proof_id = (order.data or {}).get('deliveryProofId')
     if not proof_id:
-        return _queue(db, 'ORDER_DELIVERED', account.email, variables, business_key)
+        return _queue(db, 'ORDER_DELIVERED', account.email, variables, business_key) if account else None
     # The proof is the durable event identity. An SMTP/template/queue outage
     # must not lose the intent, nor should unrelated order edits duplicate it.
     dedupe = f'delivery-proof-notice:{proof_id}:ORDER_DELIVERED'
@@ -2341,7 +2339,7 @@ def notify_order_delivered(db, order, delivered_at=None):
         DeliveryNotice.dedupe_key == dedupe).with_for_update())
     if notice is None:
         notice = DeliveryNotice(
-            order_id=order.id, kind='ORDER_DELIVERED', recipient=account.email,
+            order_id=order.id, kind='ORDER_DELIVERED', recipient=account.email if account else None,
             status='PENDING', dedupe_key=dedupe,
             data={'proofId': proof_id, 'variables': variables,
                   'businessKey': business_key, 'eventKind': 'ORDER_DELIVERED',
@@ -2533,6 +2531,7 @@ def _delivery_notice_event_exists(db, notice, change):
 
 def _delivery_notice_view(notice):
     return {'id': notice.id, 'version': notice.version, 'changeId': notice.change_id,
+            'kind': notice.kind,
             'status': notice.status, 'attempts': notice.attempts,
             'lastError': notice.last_error, 'emailJobId': notice.email_job_id,
             'createdAt': notice.created_at.isoformat(), 'updatedAt': notice.updated_at.isoformat()}

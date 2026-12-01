@@ -404,6 +404,13 @@ export function AdminOrderDetail() {
   const canReviewAddress = staff?.capabilities?.some(
     (capability) => capability === "*" || capability === "delivery.manage",
   );
+  const showDeliveryNotices =
+    staff?.capabilities?.some((capability) =>
+      ["*", "delivery.manage", "mail.manage"].includes(capability),
+    ) &&
+    (order.status === "DELIVERED" ||
+      !!order.proof ||
+      !!order.deliveryNotices?.length);
   const canReopen =
     order.status === "CANCELLED" &&
     order.allowedActions?.includes("ADMIN_REOPEN_TIMED_OUT_ORDER");
@@ -924,16 +931,12 @@ export function AdminOrderDetail() {
           </div>
           <div className="order-detail-column">
             <AdminSupplementaryPanel orderId={order.id} />
-            {!!order.deliveryNotices?.length && (
+            {showDeliveryNotices && (
               <DeliveryNoticePanel
-                notices={order.deliveryNotices}
-                canRetry={
-                  !!(
-                    staff?.capabilities?.includes("*") ||
-                    staff?.capabilities?.includes("delivery.manage") ||
-                    staff?.capabilities?.includes("mail.manage")
-                  )
-                }
+                key={order.id}
+                notices={order.deliveryNotices ?? []}
+                canRetry
+                canRetryWithoutEmail={!!order.checkoutAccountId}
                 onRetry={async (notice, reason) => {
                   await growthRequest(
                     `/admin/delivery-notices/${encodeURIComponent(notice.id)}/retry`,
@@ -1317,10 +1320,12 @@ type DeliveryNoticeView = NonNullable<Order["deliveryNotices"]>[number];
 export function DeliveryNoticePanel({
   notices,
   canRetry,
+  canRetryWithoutEmail = true,
   onRetry,
 }: {
   notices: DeliveryNoticeView[];
   canRetry: boolean;
+  canRetryWithoutEmail?: boolean;
   onRetry: (notice: DeliveryNoticeView, reason: string) => Promise<void>;
 }) {
   const [target, setTarget] = useState<DeliveryNoticeView | null>(null);
@@ -1354,22 +1359,36 @@ export function DeliveryNoticePanel({
     }
   };
   return (
-    <Panel title="配送变更通知">
-      <p className="form-hint">
-        SMTP 接受表示邮件服务器已接收，实际收件情况需另行核实。
-      </p>
-      {notices.map((notice) => (
-        <div key={notice.id} className="detail-dl vertical">
-          <p>
-            <strong>{labels[notice.status] || notice.status}</strong> ·{" "}
-            {formatDisplayTime(notice.createdAt)}
-          </p>
-          <p className="muted">
-            尝试 {notice.attempts} 次
-            {notice.lastError ? ` · 原因：${notice.lastError}` : ""}
-          </p>
-          {canRetry &&
-            ["FAILED", "NO_EMAIL", "EXPIRED"].includes(notice.status) && (
+    <Panel title="配送邮件状态">
+      {notices.length === 0 ? (
+        <p className="muted">暂无配送邮件记录</p>
+      ) : (
+        <p className="form-hint">
+          SMTP 接受表示邮件服务器已接收，实际收件情况需另行核实。
+        </p>
+      )}
+      {notices.map((notice) => {
+        const enqueueFailed =
+          notice.status === "PENDING" && !notice.emailJobId && !!notice.lastError;
+        const retryable =
+          enqueueFailed ||
+          ["FAILED", "EXPIRED"].includes(notice.status) ||
+          (canRetryWithoutEmail && notice.status === "NO_EMAIL");
+        return (
+          <div key={notice.id} className="delivery-mail-notice">
+            <p>
+              {notice.kind === "ORDER_DELIVERED" ? "送达通知" : "配送变更通知"} ·{" "}
+              <strong>
+                {enqueueFailed
+                  ? "入队失败"
+                  : labels[notice.status] || notice.status}
+              </strong>
+            </p>
+            <p className="muted">
+              {formatDisplayTime(notice.createdAt)} · 尝试 {notice.attempts} 次
+              {notice.lastError ? ` · 原因：${notice.lastError}` : ""}
+            </p>
+            {canRetry && retryable && (
               <Button
                 variant="secondary"
                 onClick={() => {
@@ -1381,8 +1400,9 @@ export function DeliveryNoticePanel({
                 重试通知
               </Button>
             )}
-        </div>
-      ))}
+          </div>
+        );
+      })}
       {target && (
         <Modal
           title="重试配送通知"
@@ -1391,7 +1411,7 @@ export function DeliveryNoticePanel({
           }}
         >
           <Notice>
-            重试会复用原变更通知记录；结果未知的邮件需先人工核实。
+            重试会复用原邮件记录。结果未知的邮件需先人工核实。
           </Notice>
           {error && <Notice type="error">{error}</Notice>}
           <Field label="重试原因">

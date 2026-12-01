@@ -91,6 +91,7 @@ export type Order = {
   unmatchedReceipts?: import("../v1/admin-api").ReceiptView[];
   deliveryNotices?: {
     id: string;
+    kind?: string;
     version: number;
     changeId: string | null;
     status: string;

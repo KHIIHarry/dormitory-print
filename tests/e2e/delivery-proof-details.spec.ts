@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 type Surface = "admin" | "courier";
-type Scenario = "photo" | "photos" | "exceptions" | "missing" | "pending" | "unconfirmed";
+type Scenario = "photo" | "photos" | "exceptions" | "missing" | "pending" | "unconfirmed" | "notice-error";
 
 const orderFileNames = [
   "报告.docx",
@@ -39,7 +39,16 @@ async function mount(
     route.fulfill({
       contentType: "text/javascript",
       body: `export const getIdentityGeneration=()=>window.proofFixture?.generation||0,advanceIdentity=()=>0;
-      export const growthRequest=async()=>({items:[],summary:{totalCents:0,paidCents:0,remainingCents:0,activeCount:0},enabled:true});
+      export const growthRequest=async(path, options)=>{
+        if(path.startsWith('/admin/delivery-notices/')) {
+          window.proofFixture.retry={path,body:options.body};
+          window.proofFixture.store.data.orders[0].deliveryNotices[0]={
+            ...window.proofFixture.store.data.orders[0].deliveryNotices[0],
+            lastError:'', emailJobId:'job-1', version:2,
+          };
+        }
+        return {items:[],summary:{totalCents:0,paidCents:0,remainingCents:0,activeCount:0},enabled:true};
+      };
       export const useGrowthResource=()=>({data:{items:[]},hasData:true,loading:false,error:'',reload:async()=>{}});`,
     }),
   );
@@ -62,6 +71,10 @@ async function mount(
       const surface=${JSON.stringify(surface)},scenario=${JSON.stringify(scenario)};
       const data=createDemo(),order=data.orders[0];
       Object.assign(order,{id:'proof-order',pickupCode:'YVSPS',status:scenario==='pending'?'DELIVERING':'DELIVERED',packingStatus:'PACKED',batchId:'proof-batch',nickname:'验收同学',phone:'13800138000',history:[{title:'资料已送达',time:'2026-11-05T05:10:38Z',description:'交付凭证已记录'}]});
+      if(scenario==='notice-error')Object.assign(order,{checkoutAccountId:'customer-1',deliveryNotices:[
+        {id:'notice-1',kind:'ORDER_DELIVERED',version:1,status:'PENDING',attempts:0,lastError:'EMAIL_SERVICE_UNAVAILABLE',createdAt:'2026-11-05T05:10:38Z'},
+        {id:'notice-2',kind:'ORDER_DELIVERED',version:1,status:'UNKNOWN',attempts:1,createdAt:'2026-11-05T05:11:38Z'},
+      ]});
       if(scenario==='pending')order.allowedActions=['SUBMIT_PROOF','REPORT_EXCEPTION'];
       if(scenario==='unconfirmed')Object.assign(order,{status:'PENDING_CONFIRMATION',packingStatus:'PENDING',files:${JSON.stringify(orderFileNames)}.map(name=>makeFile(name,19))});
       const proof={placementNote:'资料放在一楼收发台左侧，请及时领取。'+ '长备注与连续标识'.repeat(12)+'ABCDE'.repeat(20),deliveredAt:'2026-11-05T05:10:38Z',position:{latitude:31.490191,longitude:121.829420,accuracyMeters:12,capturedAt:'2026-11-05T05:10:20Z',coordinateSystem:'WGS84'}};
@@ -91,6 +104,74 @@ async function mount(
   expect(errors).toEqual([]);
   return errors;
 }
+
+test("已送达订单显示配送邮件状态，即使没有发送记录", async ({ page }) => {
+  await mount(page, "admin", "missing");
+  await expect(page.getByRole("heading", { name: "配送邮件状态" })).toBeVisible();
+  await expect(page.getByText("暂无配送邮件记录", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "重试通知" })).toHaveCount(0);
+});
+
+test("配送邮件入队失败可在订单详情重试，结果未知没有入口", async ({ page }, info) => {
+  await mount(page, "admin", "notice-error");
+  const panel = page.locator(".panel").filter({
+    has: page.getByRole("heading", { name: "配送邮件状态" }),
+  });
+  const retry = panel.getByRole("button", { name: "重试通知", exact: true });
+  await expect(panel.getByText("入队失败", { exact: true })).toBeVisible();
+  await expect(panel.getByText("发送结果未知，请人工核实", { exact: true })).toBeVisible();
+  await expect(retry).toHaveCount(1);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await retry.evaluate((button) => {
+      const panel = button.closest(".panel")!;
+      const card = panel.getBoundingClientRect();
+      const style = getComputedStyle(panel);
+      const rect = button.getBoundingClientRect();
+      return {
+        viewportOverflow: document.documentElement.scrollWidth - innerWidth,
+        offset: scrollX,
+        height: rect.height,
+        left: rect.left - card.left - parseFloat(style.paddingLeft),
+        right: card.right - parseFloat(style.paddingRight) - rect.right,
+      };
+    });
+    expect(bounds.viewportOverflow).toBeLessThanOrEqual(1);
+    expect(bounds.offset).toBe(0);
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(bounds.left).toBeGreaterThanOrEqual(-1);
+    expect(bounds.right).toBeGreaterThanOrEqual(-1);
+    if (width === 390 || width === 1440) {
+      await panel.screenshot({ path: info.outputPath(`order-mail-status-${width}.png`) });
+    }
+  }
+  await page.setViewportSize({ width: 375, height: 900 });
+  await retry.click();
+  const dialog = page.getByRole("dialog");
+  const reason = dialog.getByLabel("重试原因");
+  const field = await reason.evaluate((element) => {
+    const input = element.getBoundingClientRect();
+    const parent = element.closest(".field")!.getBoundingClientRect();
+    return {
+      fontSize: parseFloat(getComputedStyle(element).fontSize),
+      height: input.height,
+      left: input.left - parent.left,
+      right: parent.right - input.right,
+    };
+  });
+  expect(field.fontSize).toBeGreaterThanOrEqual(16);
+  expect(field.height).toBeGreaterThanOrEqual(44);
+  expect(field.left).toBeGreaterThanOrEqual(-1);
+  expect(field.right).toBeGreaterThanOrEqual(-1);
+  await reason.fill("SMTP 配置已恢复");
+  await dialog.screenshot({ path: info.outputPath("order-mail-retry-375.png") });
+  await dialog.getByRole("button", { name: "确认重试" }).click();
+  await expect(panel.getByText("等待发送", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).proofFixture.retry)).toEqual({
+    path: "/admin/delivery-notices/notice-1/retry",
+    body: { expectedVersion: 1, reason: "SMTP 配置已恢复" },
+  });
+});
 
 test("后台订单详情的长文件名完整换行，六档宽度不溢出", async ({
   page,

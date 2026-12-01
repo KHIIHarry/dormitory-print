@@ -30,13 +30,14 @@ def test_delivered_status_alone_does_not_fabricate_timeline_events(db):
 
 
 def complete_delivery(db, api, admin_client, client_factory, staff_factory,
-                      account_factory, *, mode='batch'):
-    account = account_factory(preferences={})
+                      account_factory, *, mode='batch', guest=False):
+    account = None if guest else account_factory(preferences={})
     courier = make_courier(staff_factory)
     order = seed_quote(db, make_ready_order(db))
-    order.principal_id = account.principal_id
-    order.owner_account_id = account.id
-    order.checkout_account_id = account.id
+    if account is not None:
+        order.principal_id = account.principal_id
+        order.owner_account_id = account.id
+        order.checkout_account_id = account.id
     order.data = {**order.data, 'history': [{
         'title': '线下收款已人工确认', 'time': order.created_at.isoformat(),
         'description': '原收款记录',
@@ -105,6 +106,18 @@ def test_delivery_timeline_is_shared_and_recovers_legacy_missing_history(
     assert [row['title'] for row in deduped].count('配送已开始') == 1
 
 
+def test_guest_delivery_preserves_no_recipient_status_in_admin_order_detail(
+        db, api, admin_client, client_factory, staff_factory, account_factory):
+    order, _ = complete_delivery(
+        db, api, admin_client, client_factory, staff_factory, account_factory, guest=True)
+    response = api(admin_client, f'/admin/orders/{order.id}', method='GET')
+    assert response.status_code == 200, response.text
+    notices = response.json()['data']['deliveryNotices']
+    assert [(notice['status'], notice['emailJobId']) for notice in notices] == [('NO_EMAIL', None)]
+    assert notices[0]['kind'] == 'ORDER_DELIVERED'
+    assert list(db.scalars(select(EmailJob))) == []
+
+
 @pytest.mark.parametrize('failure', ['smtp', 'template', 'queue'])
 @pytest.mark.parametrize('mode', ['single', 'batch'])
 def test_delivery_mail_survives_enqueue_failure_and_sends_once_after_recovery(
@@ -170,6 +183,38 @@ def test_delivery_mail_survives_enqueue_failure_and_sends_once_after_recovery(
     assert notify_order_delivered(db, order).id == jobs[0].id
     assert db.get(DeliveryNotice, notice.id).status == 'ACCEPTED'
     assert recover_delivery_notices(db) == 0
+
+
+def test_admin_can_retry_delivery_mail_after_enqueue_failure(
+        db, api, admin_client, client_factory, staff_factory, account_factory,
+        smtp_server, settings_allow_local):
+    from app.jobs import claim_next_job, process_claim
+
+    order, account = complete_delivery(
+        db, api, admin_client, client_factory, staff_factory, account_factory)
+    response = api(admin_client, f'/admin/orders/{order.id}', method='GET')
+    assert response.status_code == 200, response.text
+    notice, = response.json()['data']['deliveryNotices']
+    assert (notice['kind'], notice['status'], notice['lastError'], notice['emailJobId']) == (
+        'ORDER_DELIVERED', 'PENDING', 'EMAIL_SERVICE_UNAVAILABLE', None)
+
+    seed_mail_config(db, smtp_server[1])
+    db.commit()
+    response = api(admin_client, f'/admin/delivery-notices/{notice["id"]}/retry', {
+        'expectedVersion': notice['version'], 'reason': '邮件服务已恢复',
+    })
+    assert response.status_code == 200, response.text
+    retried = response.json()['data']
+    assert retried['id'] == notice['id'] and retried['emailJobId']
+    assert (retried['status'], retried['lastError']) == ('PENDING', '')
+    claim = claim_next_job(['EMAIL'])
+    assert claim is not None and process_claim(*claim)
+
+    response = api(admin_client, f'/admin/orders/{order.id}', method='GET')
+    assert response.status_code == 200, response.text
+    assert response.json()['data']['deliveryNotices'][0]['status'] == 'ACCEPTED'
+    assert len(smtp_server[0].messages) == 1
+    assert account.email in smtp_server[0].messages[0]['to']
 
 
 def test_unknown_delivery_mail_cannot_be_replayed_or_retried(
