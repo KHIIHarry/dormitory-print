@@ -11,7 +11,7 @@ Design boundaries:
 """
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import ipaddress
 import os
 import hashlib
@@ -26,7 +26,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import object_session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -40,7 +40,7 @@ from .mail_html import template_html
 from .mail_schemas import (
     MailConfigDTO, MailConfigInput, MailConnectionResult, MailOutboxStatus, MailQueuedResult,
     MailConfigClear, MailConfigUpdate, MailReasonInput, MailTemplateDTO,
-    MailTestResult, TemplateInput, TemplateList, TemplatePreview,
+    MailTestResult, OrderEmailView, TemplateInput, TemplateList, TemplatePreview,
     TemplatePreviewInput, TestMailInput,
 )
 from .models import AuditLog, ConfigSection, EmailJob, MailTemplate, utcnow
@@ -1453,6 +1453,78 @@ def test_send_template(key: str, payload: TestMailInput, db=Depends(get_db),
                'message': '测试邮件已入队；SMTP 服务器接受不代表已送达收件箱'})
 
 
+def _mail_display_status(status: str | None, data: dict) -> str:
+    if status in ('FAILED', 'EXPIRED') and (
+        data.get('ambiguousSend') or data.get('lastErrorClass') in _AMBIGUOUS_SEND_ERRORS
+    ):
+        return 'UNKNOWN'
+    return status or 'QUEUED'
+
+
+def mail_status_message(status: str) -> str:
+    messages = {
+        'SMTP_ACCEPTED': 'SMTP 服务器已接受，不代表已送达收件箱',
+        'UNKNOWN': '发送结果未知，请先人工核实，不能直接补发',
+        'FAILED': '发送失败，请按错误类别检查 SMTP 配置或收件地址',
+        'RETRY': '发送失败，后台将按退避策略重试',
+        'RETRY_PENDING': '发送失败，后台将按退避策略重试',
+        'EXPIRED': '邮件载荷已过期，未发送',
+        'CANCELLED': '发送已取消',
+    }
+    return messages.get(status, '等待后台 worker 处理；请确认 Celery worker 正在运行')
+
+
+_ORDER_MAIL_TEMPLATES = (
+    'PAYMENT_SUCCESS', 'ORDER_DELIVERED', 'DELIVERY_UPDATED',
+    'ORDER_CREATED', 'ORDER_STATUS_UPDATED',
+)
+
+
+def order_email_jobs(db, order_id: str, limit: int = 20) -> list[OrderEmailView]:
+    # Each prefix anchors the order in its exact business-key slot. A delivery
+    # change ID or courier batch ID cannot match an order by coincidence.
+    order_keys = [
+        and_(EmailJob.template_key == template,
+             EmailJob.business_key.startswith(f'order-email:{template}:{order_id}:', autoescape=True))
+        for template in _ORDER_MAIL_TEMPLATES
+    ]
+    order_keys.append(and_(
+        EmailJob.template_key == 'ADMIN_ORDER_CREATED',
+        EmailJob.business_key.startswith(f'admin-order-email:{order_id}:', autoescape=True),
+    ))
+    rows = db.execute(
+        select(EmailJob.id, EmailJob.template_key, EmailJob.status, EmailJob.attempts,
+               EmailJob.created_at, EmailJob.data)
+        .where(or_(*order_keys))
+        .order_by(EmailJob.created_at.desc(), EmailJob.id.desc())
+        .limit(limit)
+    )
+    emails = []
+    for job in rows:
+        data = job.data or {}
+        recipient = data.get('recipientMasked')
+        error = data.get('lastErrorClass')
+        accepted_at = data.get('smtpAcceptedAt')
+        if isinstance(accepted_at, str):
+            try:
+                datetime.fromisoformat(accepted_at)
+            except ValueError:
+                accepted_at = None
+        else:
+            accepted_at = None
+        status = _mail_display_status(job.status, data)
+        emails.append(OrderEmailView(
+            id=job.id, template_key=job.template_key, status=status,
+            attempts=int(job.attempts or 0), created_at=job.created_at,
+            recipient_masked=recipient if isinstance(recipient, str)
+            and re.fullmatch(r'[^@\s]\*{3}@[\w.-]+', recipient) else None,
+            error_class=error if isinstance(error, str)
+            and re.fullmatch(r'[A-Z][A-Z0-9_]{0,79}', error) else None,
+            accepted_at=accepted_at, message=mail_status_message(status),
+        ))
+    return emails
+
+
 @router.get('/admin/mail/outbox/{job_id}', response_model=Envelope[MailOutboxStatus])
 def mail_outbox_status(job_id: str, db=Depends(get_db), actor: Actor = Depends(actor_dep)):
     require_admin(actor, 'mail.manage')
@@ -1460,26 +1532,14 @@ def mail_outbox_status(job_id: str, db=Depends(get_db), actor: Actor = Depends(a
     if job is None:
         raise DomainError('NOT_FOUND', '邮件作业不存在', 404)
     data = dict(job.data or {})
-    status = str(job.status or 'QUEUED')
-    if status == 'SMTP_ACCEPTED':
-        message = 'SMTP 服务器已接受，不代表已送达收件箱'
-    elif status == 'UNKNOWN':
-        message = '发送结果未知，请先人工核实，不能直接补发'
-    elif status == 'FAILED':
-        message = '发送失败，请按错误类别检查 SMTP 配置或收件地址'
-    elif status in ('RETRY', 'RETRY_PENDING'):
-        message = '发送失败，后台将按退避策略重试'
-    elif status == 'EXPIRED':
-        message = '邮件载荷已过期，未发送'
-    else:
-        message = '等待后台 worker 处理；请确认 Celery worker 正在运行'
+    status = _mail_display_status(job.status, data)
     return ok(MailOutboxStatus(
         email_job_id=job.id,
         status=status,
         attempts=int(job.attempts or 0),
         error_class=data.get('lastErrorClass'),
         accepted_at=data.get('smtpAcceptedAt'),
-        message=message,
+        message=mail_status_message(status),
     ))
 
 

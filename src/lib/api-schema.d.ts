@@ -3995,6 +3995,130 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** AdminOrderDetailView */
+        AdminOrderDetailView: {
+            /** Accesskind */
+            accessKind: string;
+            /**
+             * Accountowned
+             * @default false
+             */
+            accountOwned: boolean;
+            /** Actualstartedat */
+            actualStartedAt?: string | null;
+            /** Addressreview */
+            addressReview: boolean;
+            adminPickup?: components["schemas"]["AdminOrderPickup"] | null;
+            /** Allowedactions */
+            allowedActions: string[];
+            /** Arrangement */
+            arrangement?: {
+                [key: string]: unknown;
+            } | null;
+            /** Batchid */
+            batchId?: string | null;
+            /** Blockers */
+            blockers: components["schemas"]["Blocker"][];
+            /** Checkoutaccountid */
+            checkoutAccountId?: string | null;
+            /** Checkoutauthkind */
+            checkoutAuthKind: string;
+            /** Closeat */
+            closeAt: string;
+            /** Confirmedslotid */
+            confirmedSlotId?: string | null;
+            /** Contentrevision */
+            contentRevision: number;
+            /** Createdat */
+            createdAt: string;
+            /** Currentquoteid */
+            currentQuoteId: string;
+            /**
+             * Customernote
+             * @default
+             */
+            customerNote: string;
+            /** Customersummary */
+            customerSummary?: {
+                [key: string]: unknown;
+            } | null;
+            /** Deliveryassignmentid */
+            deliveryAssignmentId?: string | null;
+            /** Deliverynotices */
+            deliveryNotices?: {
+                [key: string]: unknown;
+            }[];
+            /** Emails */
+            emails?: components["schemas"]["OrderEmailView"][];
+            /** Files */
+            files: components["schemas"]["FileView"][];
+            /** History */
+            history: components["schemas"]["HistoryView"][];
+            /** Id */
+            id: string;
+            /** Identificationprogress */
+            identificationProgress?: {
+                [key: string]: unknown;
+            } | null;
+            /** Locationid */
+            locationId: string;
+            locationSnapshot?: components["schemas"]["OrderLocationSnapshot"] | null;
+            /** Nickname */
+            nickname: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Owneraccountid */
+            ownerAccountId?: string | null;
+            /** Ownerprincipalid */
+            ownerPrincipalId?: string | null;
+            /** Packingchecklistversion */
+            packingChecklistVersion: number;
+            /** Packingstatus */
+            packingStatus: string;
+            /** Packingversion */
+            packingVersion?: number | null;
+            /** Phone */
+            phone: string;
+            /** Pickupcode */
+            pickupCode: string;
+            /** Priority */
+            priority: boolean;
+            proof?: components["schemas"]["app__commerce__ProofView"] | null;
+            quote: components["schemas"]["QuoteDTO"];
+            /** Refundlocked */
+            refundLocked: boolean;
+            /** Refundedcents */
+            refundedCents: number;
+            /** Requestedslotid */
+            requestedSlotId: string;
+            settlement?: components["schemas"]["SettlementView"] | null;
+            /** Slotid */
+            slotId: string;
+            /** Slotproposal */
+            slotProposal?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Slotstatus
+             * @enum {string}
+             */
+            slotStatus: "REQUESTED" | "CONFIRMED";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "PENDING_CONFIRMATION" | "PENDING_PRINT" | "READY_FOR_DELIVERY" | "DELIVERING" | "DELIVERED" | "CANCELLED" | "DELIVERY_EXCEPTION";
+            supplementary?: components["schemas"]["SupplementarySummaryDTO"] | null;
+            /** Totalcents */
+            totalCents: number;
+            /** Unmatchedreceipts */
+            unmatchedReceipts?: components["schemas"]["ReceiptView"][];
+            /** Version */
+            version: number;
+        };
         /** AdminOrderPatch */
         AdminOrderPatch: {
             /** Expectedversion */
@@ -6036,6 +6160,12 @@ export interface components {
             /** Requestid */
             requestId: string;
         };
+        /** Envelope[AdminOrderDetailView] */
+        Envelope_AdminOrderDetailView_: {
+            data: components["schemas"]["AdminOrderDetailView"];
+            /** Requestid */
+            requestId: string;
+        };
         /** Envelope[AdminSlotListView] */
         Envelope_AdminSlotListView_: {
             data: components["schemas"]["AdminSlotListView"];
@@ -7717,6 +7847,33 @@ export interface components {
             scopes: string[];
             /** Sourcegrantid */
             sourceGrantId: string;
+        };
+        /** OrderEmailView */
+        OrderEmailView: {
+            /** Acceptedat */
+            acceptedAt?: string | null;
+            /**
+             * Attempts
+             * @default 0
+             */
+            attempts: number;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Errorclass */
+            errorClass?: string | null;
+            /** Id */
+            id: string;
+            /** Message */
+            message: string;
+            /** Recipientmasked */
+            recipientMasked?: string | null;
+            /** Status */
+            status: string;
+            /** Templatekey */
+            templateKey: string;
         };
         /** OrderExportFilters */
         OrderExportFilters: {
@@ -15017,7 +15174,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Envelope_OrderView_"];
+                    "application/json": components["schemas"]["Envelope_AdminOrderDetailView_"];
                 };
             };
             /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */

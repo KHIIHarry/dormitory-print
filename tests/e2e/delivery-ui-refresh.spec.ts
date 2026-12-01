@@ -13,6 +13,8 @@ test("successive direct changes reuse the returned order version", async ({
   const domUrl = main.match(
     /from "([^\"]*\/react-dom_client\.js\?[^\"]*)"/,
   )![1];
+  const logistics = await (await page.request.get("/src/admin/logistics.tsx")).text();
+  const routerUrl = logistics.match(/from "([^"]*\/react-router-dom\.js\?[^"]*)"/)![1];
   await page.route("**/src/growth/client.ts*", (route) =>
     route.fulfill({
       contentType: "text/javascript",
@@ -42,10 +44,11 @@ test("successive direct changes reuse the returned order version", async ({
     window.$RefreshReg$=()=>{}; window.$RefreshSig$=()=>type=>type; window.__vite_plugin_react_preamble_installed__=true;
     </script><script type="module">
     import React from '${reactUrl}'; import ReactDOM from '${domUrl}';
+    import {MemoryRouter} from '${routerUrl}';
     import {SlotProposals} from '/src/admin/logistics.tsx';
     import '/src/styles.css';
     window.deliveryFixture={versions:[],order:{id:'pending',pickupCode:'P0001',version:1,status:'PENDING_CONFIRMATION',campusId:'campus-east'}};
-    ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(SlotProposals,{slots:[{id:'next',campusId:'campus-east',date:'2030-11-01',name:'下个时段',start:'12:00',end:'13:00',enabled:true,capacity:30},{id:'later',campusId:'campus-east',date:'2030-11-02',name:'稍后时段',start:'12:00',end:'13:00',enabled:true,capacity:30}]}));
+    ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,null,React.createElement(SlotProposals,{slots:[{id:'next',campusId:'campus-east',date:'2030-11-01',name:'下个时段',start:'12:00',end:'13:00',enabled:true,capacity:30},{id:'later',campusId:'campus-east',date:'2030-11-02',name:'稍后时段',start:'12:00',end:'13:00',enabled:true,capacity:30}]})));
     </script></body></html>
   `,
     }),
@@ -102,10 +105,10 @@ test("legacy inspection loads only on demand and failed notification retry requi
     </script><script type="module">
     import React from '${reactUrl}'; import ReactDOM from '${domUrl}';
     import {DeliveryRepairPanel} from '/src/admin/logistics.tsx';
-    import {DeliveryNoticePanel} from '/src/admin/orders.tsx';
+    import {OrderEmailPanel} from '/src/admin/order-emails.tsx';
     import {growthRequest} from '/src/growth/client.ts'; import '/src/styles.css';
     window.deliveryFixture={calls:[],notice:{id:'notice-1',version:1,status:'FAILED',attempts:3,lastError:'SMTPUnavailable',createdAt:'2026-11-01T04:00:00Z'}};
-    function Fixture(){const [notice,setNotice]=React.useState(window.deliveryFixture.notice);return React.createElement(React.Fragment,null,React.createElement(DeliveryRepairPanel),React.createElement(DeliveryNoticePanel,{notices:[notice],canRetry:true,onRetry:async(n,reason)=>setNotice(await growthRequest('/admin/delivery-notices/'+n.id+'/retry',{method:'POST',body:{expectedVersion:n.version,reason}}))}));}
+    function Fixture(){const [notice,setNotice]=React.useState(window.deliveryFixture.notice);return React.createElement(React.Fragment,null,React.createElement(DeliveryRepairPanel),React.createElement(OrderEmailPanel,{notices:[notice],canRetry:true,onRetry:async(n,reason)=>setNotice(await growthRequest('/admin/delivery-notices/'+n.id+'/retry',{method:'POST',body:{expectedVersion:n.version,reason}}))}));}
     ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Fixture));
     </script></body></html>
   `,

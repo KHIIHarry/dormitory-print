@@ -83,7 +83,9 @@ export type AdminOrderPickup = {
   placedWithAccount: boolean;
   customerDetailId: string | null;
 };
+export type OrderEmail = import("./api-schema").components["schemas"]["OrderEmailView"];
 export type Order = {
+  emails?: OrderEmail[];
   accountOwned?: boolean;
   identificationProgress?: { enabled: boolean; completed: number; total: number; status: string } | null;
   adminPickup?: AdminOrderPickup | null;

@@ -545,6 +545,402 @@
         "title": "AdminMapView",
         "type": "object"
       },
+      "AdminOrderDetailView": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKind": {
+            "title": "Accesskind",
+            "type": "string"
+          },
+          "accountOwned": {
+            "default": false,
+            "title": "Accountowned",
+            "type": "boolean"
+          },
+          "actualStartedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actualstartedat"
+          },
+          "addressReview": {
+            "title": "Addressreview",
+            "type": "boolean"
+          },
+          "adminPickup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminOrderPickup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allowedActions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowedactions",
+            "type": "array"
+          },
+          "arrangement": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrangement"
+          },
+          "batchId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batchid"
+          },
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/Blocker"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "checkoutAccountId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkoutaccountid"
+          },
+          "checkoutAuthKind": {
+            "title": "Checkoutauthkind",
+            "type": "string"
+          },
+          "closeAt": {
+            "title": "Closeat",
+            "type": "string"
+          },
+          "confirmedSlotId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmedslotid"
+          },
+          "contentRevision": {
+            "title": "Contentrevision",
+            "type": "integer"
+          },
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "currentQuoteId": {
+            "title": "Currentquoteid",
+            "type": "string"
+          },
+          "customerNote": {
+            "default": "",
+            "title": "Customernote",
+            "type": "string"
+          },
+          "customerSummary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customersummary"
+          },
+          "deliveryAssignmentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deliveryassignmentid"
+          },
+          "deliveryNotices": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Deliverynotices",
+            "type": "array"
+          },
+          "emails": {
+            "items": {
+              "$ref": "#/components/schemas/OrderEmailView"
+            },
+            "title": "Emails",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileView"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryView"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "identificationProgress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identificationprogress"
+          },
+          "locationId": {
+            "title": "Locationid",
+            "type": "string"
+          },
+          "locationSnapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderLocationSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nickname": {
+            "title": "Nickname",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "ownerAccountId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owneraccountid"
+          },
+          "ownerPrincipalId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ownerprincipalid"
+          },
+          "packingChecklistVersion": {
+            "title": "Packingchecklistversion",
+            "type": "integer"
+          },
+          "packingStatus": {
+            "title": "Packingstatus",
+            "type": "string"
+          },
+          "packingVersion": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packingversion"
+          },
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          },
+          "pickupCode": {
+            "title": "Pickupcode",
+            "type": "string"
+          },
+          "priority": {
+            "title": "Priority",
+            "type": "boolean"
+          },
+          "proof": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__commerce__ProofView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quote": {
+            "$ref": "#/components/schemas/QuoteDTO"
+          },
+          "refundLocked": {
+            "title": "Refundlocked",
+            "type": "boolean"
+          },
+          "refundedCents": {
+            "title": "Refundedcents",
+            "type": "integer"
+          },
+          "requestedSlotId": {
+            "title": "Requestedslotid",
+            "type": "string"
+          },
+          "settlement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettlementView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slotId": {
+            "title": "Slotid",
+            "type": "string"
+          },
+          "slotProposal": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slotproposal"
+          },
+          "slotStatus": {
+            "enum": [
+              "REQUESTED",
+              "CONFIRMED"
+            ],
+            "title": "Slotstatus",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PENDING_CONFIRMATION",
+              "PENDING_PRINT",
+              "READY_FOR_DELIVERY",
+              "DELIVERING",
+              "DELIVERED",
+              "CANCELLED",
+              "DELIVERY_EXCEPTION"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "supplementary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SupplementarySummaryDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalCents": {
+            "title": "Totalcents",
+            "type": "integer"
+          },
+          "unmatchedReceipts": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptView"
+            },
+            "title": "Unmatchedreceipts",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "pickupCode",
+          "version",
+          "contentRevision",
+          "status",
+          "nickname",
+          "phone",
+          "locationId",
+          "slotId",
+          "requestedSlotId",
+          "slotStatus",
+          "createdAt",
+          "closeAt",
+          "totalCents",
+          "refundedCents",
+          "currentQuoteId",
+          "quote",
+          "checkoutAuthKind",
+          "accessKind",
+          "files",
+          "packingStatus",
+          "packingChecklistVersion",
+          "addressReview",
+          "refundLocked",
+          "priority",
+          "history",
+          "allowedActions",
+          "blockers"
+        ],
+        "title": "AdminOrderDetailView",
+        "type": "object"
+      },
       "AdminOrderPatch": {
         "additionalProperties": false,
         "properties": {
@@ -6476,6 +6872,24 @@
         "title": "Envelope[AdminMapView]",
         "type": "object"
       },
+      "Envelope_AdminOrderDetailView_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AdminOrderDetailView"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[AdminOrderDetailView]",
+        "type": "object"
+      },
       "Envelope_AdminSlotListView_": {
         "additionalProperties": false,
         "properties": {
@@ -11114,6 +11528,79 @@
           "allowedActions"
         ],
         "title": "OrderAccessView",
+        "type": "object"
+      },
+      "OrderEmailView": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptedat"
+          },
+          "attempts": {
+            "default": 0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "errorClass": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errorclass"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "recipientMasked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipientmasked"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "templateKey": {
+            "title": "Templatekey",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "templateKey",
+          "status",
+          "createdAt",
+          "message"
+        ],
+        "title": "OrderEmailView",
         "type": "object"
       },
       "OrderExportFilters": {
@@ -26896,7 +27383,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope_OrderView_"
+                  "$ref": "#/components/schemas/Envelope_AdminOrderDetailView_"
                 }
               }
             },

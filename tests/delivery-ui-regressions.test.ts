@@ -109,9 +109,9 @@ it("stops offering a stale slot exactly at cutoff without waiting for polling", 
   ).toBe(false);
 });
 
-import * as adminOrders from "../src/admin/orders";
+import { OrderEmailPanel } from "../src/admin/order-emails";
 it("shows failed and unknown delivery notices without claiming email delivery", () => {
-  const Panel = (adminOrders as any).DeliveryNoticePanel;
+  const Panel = OrderEmailPanel;
   expect(Panel).toBeTypeOf("function");
   const notices = [
     {
@@ -142,7 +142,7 @@ it("shows failed and unknown delivery notices without claiming email delivery", 
   );
   expect(html).toContain("SMTPUnavailable");
   expect(html).toContain("结果未知");
-  expect(html).toContain("SMTP 已接受");
+  expect(html).toContain("SMTP 已接收");
   expect(html).not.toContain("邮件已送达");
   expect((html.match(/重试通知/g) || []).length).toBe(1);
   const readonlyHtml = renderToStaticMarkup(

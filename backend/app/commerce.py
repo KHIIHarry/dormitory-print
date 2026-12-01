@@ -18,6 +18,7 @@ from .models import (AccessGrant, Account, Artifact, Asset, AuditLog, BindingTas
     DeliveryProof, DeliverySlot, Location, Order, OrderFile, OrderRevision, PackingTask, Payment, Preparation,
     Principal, PrintAttempt, PrintTask, Quote, Receipt, ReceiptAdjustment, utcnow)
 from .growth_schemas import QuoteDTO
+from .mail_schemas import OrderEmailView
 from .supplementary_schemas import SupplementarySummaryDTO
 
 router=APIRouter()
@@ -343,6 +344,10 @@ class OrderView(DTO):
     supplementary:SupplementarySummaryDTO|None=None
 
 
+class AdminOrderDetailView(OrderView):
+    emails: list[OrderEmailView] = Field(default_factory=list)
+
+
 class OrderList(DTO):
     items:list[OrderView]
     next_cursor:str|None=None
@@ -478,6 +483,10 @@ def _scope_actions(db,order,actor,assignment):
     return sorted(allowed)
 
 
+def _can_view_order_emails(actor):
+    return actor.staff_role == 'ADMIN' and bool({'*', 'delivery.manage', 'mail.manage'} & actor.capabilities)
+
+
 def order_view(db,order,actor):
     authorize_order(db,actor,order)
     assignment=_active_delivery_assignment(db,order)
@@ -555,7 +564,7 @@ def order_view(db,order,actor):
                 'refundedCents':refunded,'refundableCents':receipt.amount_cents-refunded,
                 'status':receipt.status,'version':receipt.version,'createdAt':receipt.created_at.isoformat()})
     notices=[]
-    if actor.staff_role=='ADMIN' and ({'*','delivery.manage','mail.manage'} & actor.capabilities):
+    if _can_view_order_emails(actor):
         from .growth import delivery_notice_summary
         notices=delivery_notice_summary(db,order.id)
     proposal=data.get('slotProposal')
@@ -830,10 +839,14 @@ def admin_orders(q:str|None=None,status:str|None=None,building:str|None=None,slo
     return ok(_order_list(db,actor,True,cursor,limit,q=q,status=status,building=building,slot=slot,batch=batch))
 
 
-@router.get('/admin/orders/{order_id}',response_model=Envelope[OrderView])
-def admin_order(order_id:str,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
+@router.get('/admin/orders/{order_id}', response_model=Envelope[AdminOrderDetailView])
+def admin_order(order_id: str, db=Depends(get_db), actor: Actor=Depends(actor_dep)):
     require_order_admin(actor)
-    return ok(order_view(db,db.get(Order,order_id),actor))
+    result = order_view(db, db.get(Order, order_id), actor)
+    if _can_view_order_emails(actor):
+        from .mail import order_email_jobs
+        result['emails'] = order_email_jobs(db, order_id)
+    return ok(result)
 
 
 VOID_TERMINAL_STATUSES=('DELIVERED','COMPLETED','CLOSED','CANCELLED','CANCELED','REFUNDED')

@@ -3224,6 +3224,45 @@ input[type="date"],
 .detail-dl.vertical > div:last-child {
   padding-bottom: 0;
 }
+.order-email-group + .order-email-group {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.order-email-group h3 {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: #67574a;
+}
+.order-email-row-heading,
+.order-email-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 10px;
+}
+.order-email-meta {
+  font-size: 12px;
+}
+.order-email-state {
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: #f1eee9;
+  color: #645749;
+  font-size: 11px;
+}
+.order-email-state[data-status="SMTP_ACCEPTED"] {
+  background: #e9f2ed;
+  color: #38654e;
+}
+.order-email-state:is([data-status="FAILED"], [data-status="ENQUEUE_FAILED"]) {
+  background: #fff0ed;
+  color: #a4443b;
+}
+.order-email-state:is([data-status="UNKNOWN"], [data-status="RETRY"], [data-status="RETRY_PENDING"]) {
+  background: #fff3e3;
+  color: #825321;
+}
 .delivery-mail-notice {
   display: grid;
   gap: 8px;

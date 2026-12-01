@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 type Surface = "admin" | "courier";
-type Scenario = "photo" | "photos" | "exceptions" | "missing" | "pending" | "unconfirmed" | "notice-error";
+type Scenario = "photo" | "photos" | "exceptions" | "missing" | "pending" | "unconfirmed" | "notice-error" | "mail-paid" | "mail-delivered";
 
 const orderFileNames = [
   "报告.docx",
@@ -78,6 +78,20 @@ async function mount(
         {id:'notice-1',kind:'ORDER_DELIVERED',version:1,status:'PENDING',attempts:0,lastError:'EMAIL_SERVICE_UNAVAILABLE',createdAt:'2026-11-05T05:10:38Z'},
         {id:'notice-2',kind:'ORDER_DELIVERED',version:1,status:'UNKNOWN',attempts:1,createdAt:'2026-11-05T05:11:38Z'},
       ]});
+      if(scenario==='mail-paid'||scenario==='mail-delivered') {
+        const job=(id,templateKey,status,recipientMasked,createdAt,message)=>({id,templateKey,status,recipientMasked,createdAt,message,attempts:status==='QUEUED'?0:1});
+        const accepted='SMTP 服务器已接受，不代表已送达收件箱';
+        order.emails=[
+          job('paid-mail','PAYMENT_SUCCESS','SMTP_ACCEPTED','z***@qq.com','2026-11-05T05:10:38Z',accepted),
+          job('admin-mail','ADMIN_ORDER_CREATED','SMTP_ACCEPTED','o***@qq.com','2026-11-05T05:00:00Z',accepted),
+        ];
+        if(scenario==='mail-paid')order.status='READY_FOR_DELIVERY';
+        else {
+          order.emails.unshift(job('delivered-mail','ORDER_DELIVERED','SMTP_ACCEPTED','z***@qq.com','2026-11-05T06:00:00Z',accepted));
+          order.emails.unshift({...job('failed-change','DELIVERY_UPDATED','FAILED','z***@example.com','2026-11-05T07:00:00Z','发送失败，请按错误类别检查 SMTP 配置或收件地址'),errorClass:'MAIL_CONNECTION_FAILED'});
+          order.deliveryNotices=[{id:'delivery-notice',kind:'ORDER_DELIVERED',status:'ACCEPTED',emailJobId:'delivered-mail',attempts:1,createdAt:'2026-11-05T06:00:00Z'}];
+        }
+      }
       if(scenario==='pending')order.allowedActions=['SUBMIT_PROOF','REPORT_EXCEPTION'];
       if(scenario==='unconfirmed')Object.assign(order,{status:'PENDING_CONFIRMATION',packingStatus:'PENDING',files:${JSON.stringify(orderFileNames)}.map(name=>makeFile(name,19))});
       const proof={placementNote:'资料放在一楼收发台左侧，请及时领取。'+ '长备注与连续标识'.repeat(12)+'ABCDE'.repeat(20),deliveredAt:'2026-11-05T05:10:38Z',position:{latitude:31.490191,longitude:121.829420,accuracyMeters:12,capturedAt:'2026-11-05T05:10:20Z',coordinateSystem:'WGS84'}};
@@ -87,7 +101,7 @@ async function mount(
         else proof.photoAssetIds=['proof-photo','proof-photo-2'];
       }
       if(scenario==='exceptions'){delete proof.photoUrl;delete proof.photoAssetId;delete proof.position;proof.skipPhotoReason='收件人已当面领取，明确要求不拍照';proof.skipLocationReason='楼内无信号，管理员已核对交付位置';}
-      order.proof=['missing','pending','unconfirmed'].includes(scenario)?undefined:proof;
+      order.proof=['missing','pending','unconfirmed','mail-paid'].includes(scenario)?undefined:proof;
       data.orders=[order];data.batches=[{id:'proof-batch',date:'2026-11-05',time:'11:30 – 13:30',orderIds:[order.id],courierId:'staff-2',status:scenario==='pending'?'DELIVERING':'COMPLETED',version:1}];
       window.proofFixture={generation:0,store:{data,role:surface==='admin'?'ADMIN':'COURIER',resources:{},toast:()=>{},act:async()=>true,updateOrder:async()=>{},refresh:async()=>{},actionIssues:{}}};
       const component=surface==='admin'?AdminOrderDetail:CourierOrder,path=surface==='admin'?'/manage/orders/proof-order':'/courier/orders/proof-order';
@@ -108,17 +122,61 @@ async function mount(
   return errors;
 }
 
+test("待配送订单详情显示支付成功与后台下单邮件", async ({ page }) => {
+  await mount(page, "admin", "mail-paid");
+  const panel = page.getByRole("heading", { name: "订单邮件状态" }).locator("xpath=ancestor::section[1]");
+  const customer = panel.getByRole("region", { name: "客户邮件" });
+  const staff = panel.getByRole("region", { name: "后台邮件" });
+  await expect(customer.getByText("支付成功", { exact: true })).toBeVisible();
+  await expect(customer.getByText("z***@qq.com", { exact: true })).toBeVisible();
+  await expect(staff.getByText("后台下单通知", { exact: true })).toBeVisible();
+  await expect(staff.getByText("o***@qq.com", { exact: true })).toBeVisible();
+  await expect(panel.getByText("SMTP 已接收", { exact: true })).toHaveCount(2);
+  await expect(panel.getByText("SMTP 服务器已接受，不代表已送达收件箱", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: /重试|重发|补发/ })).toHaveCount(0);
+});
+
+test("订单邮件合并同一次送达，出站失败记录只有状态", async ({ page }, info) => {
+  await mount(page, "admin", "mail-delivered");
+  const panel = page.getByRole("heading", { name: "订单邮件状态" }).locator("xpath=ancestor::section[1]");
+  const customer = panel.getByRole("region", { name: "客户邮件" });
+  await expect(customer.getByText("送达通知", { exact: true })).toHaveCount(1);
+  await expect(customer.getByText("配送变更通知", { exact: true })).toBeVisible();
+  await expect(customer.getByText("发送失败", { exact: true })).toBeVisible();
+  await expect(customer.getByText(/MAIL_CONNECTION_FAILED/)).toBeVisible();
+  await expect(panel.getByRole("button", { name: /重试|重发|补发/ })).toHaveCount(0);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await panel.evaluate((section) => {
+      const card = section.getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        offset: scrollX,
+        allRowsInside: [...section.querySelectorAll(".delivery-mail-notice")].every((row) => {
+          const rect = row.getBoundingClientRect();
+          return rect.left >= card.left && rect.right <= card.right + 1 && row.scrollWidth <= rect.width + 1;
+        }),
+      };
+    });
+    expect(bounds.overflow).toBeLessThanOrEqual(1);
+    expect(bounds.offset).toBe(0);
+    expect(bounds.allRowsInside).toBe(true);
+    if (width === 390 || width === 1440)
+      await panel.screenshot({ path: info.outputPath(`order-outbox-${width}.png`), scale: "css" });
+  }
+});
+
 test("已送达订单显示配送邮件状态，即使没有发送记录", async ({ page }) => {
   await mount(page, "admin", "missing");
-  await expect(page.getByRole("heading", { name: "配送邮件状态" })).toBeVisible();
-  await expect(page.getByText("暂无配送邮件记录", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "订单邮件状态" })).toBeVisible();
+  await expect(page.getByText("暂无邮件记录", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "重试通知" })).toHaveCount(0);
 });
 
 test("配送邮件入队失败可在订单详情重试，结果未知没有入口", async ({ page }, info) => {
   await mount(page, "admin", "notice-error");
   const panel = page.locator(".panel").filter({
-    has: page.getByRole("heading", { name: "配送邮件状态" }),
+    has: page.getByRole("heading", { name: "订单邮件状态" }),
   });
   const retry = panel.getByRole("button", { name: "重试通知", exact: true });
   await expect(panel.getByText("入队失败", { exact: true })).toBeVisible();

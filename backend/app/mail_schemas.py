@@ -177,3 +177,15 @@ class MailOutboxStatus(DTO):
     error_class: str | None = None
     accepted_at: str | None = None
     message: str = ''
+
+
+class OrderEmailView(DTO):
+    id: str
+    template_key: str
+    status: str
+    attempts: int = 0
+    recipient_masked: str | None = None
+    error_class: str | None = None
+    accepted_at: str | None = None
+    created_at: datetime
+    message: str

@@ -12,6 +12,7 @@ import {
 } from "../growth/pricing";
 import { AdminOrderAccess } from "./order-access";
 import { OrderFeeSnapshot } from "./order-fees";
+import { OrderEmailPanel } from "./order-emails";
 import { OrderCustomerIdentity, OrderPickupCode, adminPickupOf } from "./order-pickup-code";
 import { useIdentity } from "../growth/identity";
 import { useEffect, useState } from "react";
@@ -407,13 +408,9 @@ export function AdminOrderDetail() {
   const canReviewAddress = staff?.capabilities?.some(
     (capability) => capability === "*" || capability === "delivery.manage",
   );
-  const showDeliveryNotices =
-    staff?.capabilities?.some((capability) =>
-      ["*", "delivery.manage", "mail.manage"].includes(capability),
-    ) &&
-    (order.status === "DELIVERED" ||
-      !!order.proof ||
-      !!order.deliveryNotices?.length);
+  const canSeeOrderEmails = staff?.capabilities?.some((capability) =>
+    ["*", "delivery.manage", "mail.manage"].includes(capability),
+  );
   const canReopen =
     order.status === "CANCELLED" &&
     order.allowedActions?.includes("ADMIN_REOPEN_TIMED_OUT_ORDER");
@@ -945,9 +942,10 @@ export function AdminOrderDetail() {
           </div>
           <div className="order-detail-column">
             <AdminSupplementaryPanel orderId={order.id} />
-            {showDeliveryNotices && (
-              <DeliveryNoticePanel
+            {canSeeOrderEmails && (
+              <OrderEmailPanel
                 key={order.id}
+                emails={order.emails}
                 notices={order.deliveryNotices ?? []}
                 canRetry
                 canRetryWithoutEmail={!!order.checkoutAccountId}
@@ -1276,118 +1274,5 @@ export function AdminOrderDetail() {
         </Modal>
       )}
     </>
-  );
-}
-
-type DeliveryNoticeView = NonNullable<Order["deliveryNotices"]>[number];
-export function DeliveryNoticePanel({
-  notices,
-  canRetry,
-  canRetryWithoutEmail = true,
-  onRetry,
-}: {
-  notices: DeliveryNoticeView[];
-  canRetry: boolean;
-  canRetryWithoutEmail?: boolean;
-  onRetry: (notice: DeliveryNoticeView, reason: string) => Promise<void>;
-}) {
-  const [target, setTarget] = useState<DeliveryNoticeView | null>(null);
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const labels: Record<string, string> = {
-    PENDING: "等待发送",
-    FAILED: "发送失败",
-    UNKNOWN: "发送结果未知，请人工核实",
-    ACCEPTED: "SMTP 已接受",
-    NO_EMAIL: "无有效邮箱，需人工联系",
-    CANCELLED: "旧通知已取消",
-    EXPIRED: "发送任务已过期",
-  };
-  const retry = async () => {
-    if (!target || busy) return;
-    if (!reason.trim()) {
-      setError("请填写重试原因");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await onRetry(target, reason.trim());
-      setTarget(null);
-    } catch (cause) {
-      setError((cause as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Panel title="配送邮件状态">
-      {notices.length === 0 ? (
-        <p className="muted">暂无配送邮件记录</p>
-      ) : (
-        <p className="form-hint">
-          SMTP 接受表示邮件服务器已接收，实际收件情况需另行核实。
-        </p>
-      )}
-      {notices.map((notice) => {
-        const enqueueFailed =
-          notice.status === "PENDING" && !notice.emailJobId && !!notice.lastError;
-        const retryable =
-          enqueueFailed ||
-          ["FAILED", "EXPIRED"].includes(notice.status) ||
-          (canRetryWithoutEmail && notice.status === "NO_EMAIL");
-        return (
-          <div key={notice.id} className="delivery-mail-notice">
-            <p>
-              {notice.kind === "ORDER_DELIVERED" ? "送达通知" : "配送变更通知"} ·{" "}
-              <strong>
-                {enqueueFailed
-                  ? "入队失败"
-                  : labels[notice.status] || notice.status}
-              </strong>
-            </p>
-            <p className="muted">
-              {formatDisplayTime(notice.createdAt)} · 尝试 {notice.attempts} 次
-              {notice.lastError ? ` · 原因：${notice.lastError}` : ""}
-            </p>
-            {canRetry && retryable && (
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setTarget(notice);
-                  setReason("");
-                  setError("");
-                }}
-              >
-                重试通知
-              </Button>
-            )}
-          </div>
-        );
-      })}
-      {target && (
-        <Modal
-          title="重试配送通知"
-          onClose={() => {
-            if (!busy) setTarget(null);
-          }}
-        >
-          <Notice>
-            重试会复用原邮件记录。结果未知的邮件需先人工核实。
-          </Notice>
-          {error && <Notice type="error">{error}</Notice>}
-          <Field label="重试原因">
-            <textarea
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </Field>
-          <Button busy={busy} onClick={() => void retry()}>
-            确认重试
-          </Button>
-        </Modal>
-      )}
-    </Panel>
   );
 }
