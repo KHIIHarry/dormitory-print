@@ -1,6 +1,6 @@
 import { OrderPickupCode, adminPickupOf } from "./order-pickup-code";
 import { formatDisplayTime } from "../lib/display-format";
-import { slotBlockLabel } from "../v1/customer";
+import { slotBlockParts } from "../v1/customer";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
@@ -2365,7 +2365,7 @@ function SlotChangeList({
           <span role="alert">{error}</span>
         </Notice>
       )}
-      <div className="button-row">
+      <div className="button-row order-slot-refresh">
         <Button variant="secondary" busy={loading} onClick={() => void load()}>
           {settled ? "刷新已结算订单" : "刷新待结算订单"}
         </Button>
@@ -2374,49 +2374,52 @@ function SlotChangeList({
         <Empty title={settled ? "暂无可调整的已结算订单" : "暂无待结算订单"} />
       ) : (
         !!orders.length && (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>订单</th>
-                  <th>当前时段</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orders.map((order) => {
-                  const id =
-                    order.confirmedSlotId ||
-                    (order.slotProposal?.confirmed
-                      ? order.slotProposal.slotId
-                      : order.requestedSlotId || order.slotId);
-                  const slot = slots.find((item) => item.id === id);
-                  const legacy =
-                    order.slotProposal || order.arrangement?.pendingProposal;
-                  return (
-                    <tr key={order.id}>
-                      <td>
-                        <OrderPickupCode pickup={adminPickupOf(order)} href={`${ADMIN}/orders/${order.id}`} />
-                      </td>
-                      <td>
-                        {slotBlockLabel(order.arrangement?.effective || slot) ||
-                          "—"}
-                        {legacy && <div className="muted">有旧改期建议</div>}
-                      </td>
-                      <td>
-                        <Button
-                          variant="secondary"
-                          onClick={() => setTarget(order)}
-                        >
-                          调整配送时段
-                        </Button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <ul className="order-slot-list" role="list">
+            {orders.map((order) => {
+              const id =
+                order.confirmedSlotId ||
+                (order.slotProposal?.confirmed
+                  ? order.slotProposal.slotId
+                  : order.requestedSlotId || order.slotId);
+              const slot = slots.find((item) => item.id === id);
+              const parts = slotBlockParts(order.arrangement?.effective || slot);
+              const legacy =
+                order.slotProposal || order.arrangement?.pendingProposal;
+              return (
+                <li className="order-slot-row" key={order.id}>
+                  <OrderPickupCode
+                    pickup={adminPickupOf(order)}
+                    href={`${ADMIN}/orders/${order.id}`}
+                  />
+                  <div className="order-slot-window">
+                    {parts && (parts.name || parts.context || parts.time) ? (
+                      <>
+                        {parts.name && <strong>{parts.name}</strong>}
+                        {(parts.context || parts.time) && (
+                          <div className="order-slot-window-meta">
+                            {parts.context && <span>{parts.context}</span>}
+                            {parts.time && (
+                              <span className="order-slot-time">{parts.time}</span>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <span>待安排</span>
+                    )}
+                    {legacy && <div className="muted">有旧改期建议</div>}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setTarget(order)}
+                  >
+                    调整配送时段
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
         )
       )}
       {target && (

@@ -8,6 +8,7 @@ async function fixture(
     | "proposals"
     | "paid"
     | "paid-late"
+    | "order-slot-lists"
     | "detail"
     | "packing"
     | "binding",
@@ -87,8 +88,17 @@ async function fixture(
         {...slots[0],id:'started',name:'已经出发',selectable:false,lateRescheduleSelectable:false},
         {...slots[1],id:'other-campus',selectable:false,lateRescheduleSelectable:true},
       );
+      if ('${view}' === 'order-slot-lists') {
+        const effective = {campusName:'崇明校区',name:'12.2 周三早间配送（图书馆与各宿舍楼集中交付）',startsAt:'2026-12-02T01:30:00Z',endsAt:'2026-12-02T01:50:00Z'};
+        window.fixture.orders = [
+          {id:'unpaid',pickupCode:'HCALU',status:'PENDING_CONFIRMATION',arrangement:{effective}},
+          {id:'guest',pickupCode:'WCXDL',status:'PENDING_PRINT',confirmedSlotId:'e1',arrangement:{effective}},
+          {id:'account',pickupCode:'W66AB',status:'PENDING_PRINT',confirmedSlotId:'e1',arrangement:{effective},
+            adminPickup:{pickupCode:'W66AB',placedWithAccount:true,customerDetailId:'customer'}},
+        ];
+      }
       if ('${view}' === 'detail') {window.fixture.data.batches=[{id:'source',name:'测试批次',campusId:'east',campusName:'东校区',status:'PLANNED',date:'2030-11-01',time:'12:00 – 13:00',orderIds:['o1'],version:1,allowedActions:['ASSIGN_COURIER']}];window.fixture.data.orders=[{id:'o1',pickupCode:'P1',locationId:'building',status:'PAID',packingStatus:'PACKED'}];window.fixture.data.buildings=[{id:'building',name:'楼栋',campusId:'east'}];}
-      const component=${view === "slots" ? "React.createElement(Slots)" : view === "batches" ? "React.createElement(Batches)" : view.startsWith("paid") ? "React.createElement(PaidArrangementProposals,{slots,buildings:[{id:'building',campusId:'east'}]})" : view === "packing" ? "React.createElement(PackingCenter)" : view === "binding" ? "React.createElement(BindingCenter)" : view === "detail" ? "React.createElement(MemoryRouter,{initialEntries:['/admin/batches/source']},React.createElement(Routes,null,React.createElement(Route,{path:'/admin/batches/:id',element:React.createElement(BatchDetail)})))" : "React.createElement(SlotProposals,{slots:[{...slots[0],cutoffAt:new Date(Date.now()+60000).toISOString()}],buildings:[{id:'building',campusId:'east'}]})"};
+      const component=${view === "order-slot-lists" ? "React.createElement(React.Fragment,null,React.createElement(SlotProposals,{slots}),React.createElement(PaidArrangementProposals,{slots}))" : view === "slots" ? "React.createElement(Slots)" : view === "batches" ? "React.createElement(Batches)" : view.startsWith("paid") ? "React.createElement(PaidArrangementProposals,{slots,buildings:[{id:'building',campusId:'east'}]})" : view === "packing" ? "React.createElement(PackingCenter)" : view === "binding" ? "React.createElement(BindingCenter)" : view === "detail" ? "React.createElement(MemoryRouter,{initialEntries:['/admin/batches/source']},React.createElement(Routes,null,React.createElement(Route,{path:'/admin/batches/:id',element:React.createElement(BatchDetail)})))" : "React.createElement(SlotProposals,{slots:[{...slots[0],cutoffAt:new Date(Date.now()+60000).toISOString()}],buildings:[{id:'building',campusId:'east'}]})"};
       ReactDOM.createRoot(document.getElementById('root')).render('${view}'==='detail' ? component : React.createElement(BrowserRouter,null,component));
     </script>`,
     }),
@@ -105,9 +115,60 @@ test("current delivery time uses the effective batch window", async ({
   page,
 }) => {
   await fixture(page, "paid");
-  const row = page.getByRole("row").filter({ hasText: "PAID1" });
+  const row = page.getByRole("listitem").filter({ hasText: "PAID1" });
   await expect(row).toContainText("13:30–14:30");
   await expect(row).not.toContainText("12:00–13:00");
+});
+
+test("订单配送时段在窄屏完整显示提取码、时间和操作", async ({ page }, info) => {
+  await fixture(page, "order-slot-lists");
+  await page.locator("#root").evaluate((root) => root.classList.add("admin-content"));
+  const panels = page.locator("section.panel");
+  await expect(page.getByRole("link", { name: "查看 W66AB 的客户详情" })).toBeVisible();
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const code of ["HCALU", "WCXDL", "W66AB"]) {
+      const layout = await page.getByRole("link", { name: code, exact: true }).evaluate((link) => {
+        const row = link.closest("tr, li")!;
+        const panel = row.closest(".panel")!;
+        const content = panel.getBoundingClientRect();
+        const style = getComputedStyle(panel);
+        const name = link.querySelector("strong")!.getBoundingClientRect();
+        const timeCell = row.children[1];
+        const time = document.createRange();
+        time.selectNodeContents(timeCell);
+        const slot = time.getBoundingClientRect();
+        const action = row.querySelector("button")!.getBoundingClientRect();
+        return {
+          overlap: name.right > slot.left + 1 && name.bottom > slot.top + 1 && name.top < slot.bottom - 1,
+          contentLeft: content.left + parseFloat(style.paddingLeft),
+          contentRight: content.right - parseFloat(style.paddingRight),
+          left: Math.min(name.left, slot.left, action.left),
+          right: Math.max(name.right, slot.right, action.right),
+          target: action.height,
+          pageWidth: document.documentElement.scrollWidth,
+        };
+      });
+      expect(layout.overlap, `${width}px ${code} 提取码不能和时段重叠`).toBe(false);
+      expect(layout.left).toBeGreaterThanOrEqual(layout.contentLeft - 1);
+      expect(layout.right).toBeLessThanOrEqual(layout.contentRight + 1);
+      expect(layout.target).toBeGreaterThanOrEqual(44);
+      expect(layout.pageWidth).toBeLessThanOrEqual(width + 1);
+    }
+    for (const refresh of await page.getByRole("button", { name: /^刷新.*订单$/ }).all()) {
+      expect((await refresh.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    if (width === 390 || width === 1440) {
+      for (const [index, panel] of (await panels.all()).entries()) {
+        await panel.evaluate((element) => element.scrollIntoView({ block: "center" }));
+        await panel.screenshot({ path: info.outputPath(`order-slot-list-${index}-${width}.png`), scale: "css" });
+      }
+    }
+  }
+  await expect(panels.first()).toContainText("09:30–09:50");
+  await expect(panels.last()).toContainText("09:30–09:50");
+  await panels.last().getByRole("button", { name: "调整配送时段" }).last().click();
+  await expect(page.getByRole("dialog")).toBeVisible();
 });
 
 test("campus filter has a usable control and clear spacing above compact slot rows", async ({
@@ -577,7 +638,7 @@ test("a rejected slot change preserves the form and a successful retry closes it
   });
   await save.click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("row").filter({ hasText: "P1" })).toContainText(
+  await expect(page.getByRole("listitem").filter({ hasText: "P1" })).toContainText(
     "东时段",
   );
 });

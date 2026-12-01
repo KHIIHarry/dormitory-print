@@ -8776,6 +8776,66 @@ button.session-action svg { stroke-width: 1.7; }
   min-height: 1.25em;
   text-align: start;
 }
+.order-slot-refresh > .btn {
+  min-height: 44px;
+}
+.order-slot-list {
+  container-type: inline-size;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.order-slot-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding-block: 12px;
+}
+.order-slot-row + .order-slot-row {
+  border-top: 1px solid var(--line);
+}
+.order-slot-window {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.order-slot-window strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.order-slot-window-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: #756657;
+}
+.order-slot-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ink);
+}
+.order-slot-row > .btn {
+  justify-self: start;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+@container (min-width: 34rem) {
+  .order-slot-row {
+    grid-template-columns: minmax(8.5rem, max-content) minmax(0, 1fr) max-content;
+    gap: 16px;
+  }
+  .order-slot-row > .btn {
+    justify-self: end;
+  }
+}
 .order-slot-change-actions {
   display: flex;
   flex-wrap: wrap;
