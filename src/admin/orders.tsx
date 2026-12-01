@@ -11,6 +11,7 @@ import {
   settlementWithReceipt,
 } from "../growth/pricing";
 import { AdminOrderAccess } from "./order-access";
+import { OrderFeeSnapshot } from "./order-fees";
 import { OrderCustomerIdentity, OrderPickupCode, adminPickupOf } from "./order-pickup-code";
 import { useIdentity } from "../growth/identity";
 import { useEffect, useState } from "react";
@@ -60,7 +61,6 @@ import {
   Notice,
   PageHeading,
   Panel,
-  PriceRows,
 } from "../components/ui";
 import { ResourceSkeleton, RefreshStatus } from "../components/feedback";
 import { ErrorState } from "../components/ui";
@@ -397,6 +397,8 @@ export function AdminOrderDetail() {
         action={<Link to={`${ADMIN}/orders`}>返回订单列表</Link>}
       />
     );
+  const receivedCents = order.settlement?.cashReceivedCents;
+  const hasActualCash = receivedCents != null;
   const orderForChange = order as Order & AdminOrderView;
   const assignment = orderForChange.arrangement?.assignment;
   const reviewAddressPath = assignment
@@ -582,76 +584,85 @@ export function AdminOrderDetail() {
         返回订单列表
       </Link>
       <PageHeading
+        className={hasActualCash ? "order-detail-heading" : undefined}
         title={`订单 ${order.pickupCode}`}
         description={`下单 ${formatDisplayTime(order.createdAt)} · 内容版本 v${order.contentRevision}`}
         action={
-          <div className="button-row order-detail-actions">
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setNote(order.note);
-                setInternal(true);
-              }}
-            >
-              内部备注
-            </Button>
-            {(staff?.capabilities?.includes("*") ||
-              staff?.capabilities?.includes("orders.manage")) && (
+          <>
+            {hasActualCash && (
+              <dl className="order-detail-cash">
+                <dt>实际收款</dt>
+                <dd>{money(receivedCents)}</dd>
+              </dl>
+            )}
+            <div className="button-row order-detail-actions">
               <Button
                 variant="secondary"
-                aria-pressed={!!order.priority}
-                onClick={() =>
-                  updateOrder(order.id, { priority: !order.priority }, "priority")
-                }
-              >
-                <Star
-                  size={16}
-                  className={order.priority ? "order-priority-star" : undefined}
-                  aria-hidden="true"
-                />
-                {order.priority ? "取消优先" : "设为优先"}
-              </Button>
-            )}
-            {canReopen && (
-              <Button
                 onClick={() => {
-                  setReopenIssue("");
-                  setReopening(true);
+                  setNote(order.note);
+                  setInternal(true);
                 }}
               >
-                <RotateCcw size={16} aria-hidden="true" />
-                恢复订单
+                内部备注
               </Button>
-            )}
-            {order.status === "DELIVERING" && (
-              <Link
-                className="btn secondary"
-                to={`/courier/orders/${order.id}/proof`}
-              >
-                <Truck size={16} />
-                处理配送交付
-              </Link>
-            )}
-            {order.status === "PENDING_CONFIRMATION" &&
-              (staff?.capabilities?.includes("*") ||
-                staff?.capabilities?.includes("payment.manage")) && (
+              {(staff?.capabilities?.includes("*") ||
+                staff?.capabilities?.includes("orders.manage")) && (
                 <Button
-                  disabled={!!paymentBlockers.length || !order.currentQuoteId}
-                  onClick={() => {
-                    setZeroConfirmed(false);
-                    setPaymentDifferenceAccepted(false);
-                    setNote("");
-                    setReceived("");
-                    setReceiptId("");
-                    setReceiptNotice("");
-                    setPayment(true);
-                  }}
+                  variant="secondary"
+                  aria-pressed={!!order.priority}
+                  onClick={() =>
+                    updateOrder(order.id, { priority: !order.priority }, "priority")
+                  }
                 >
-                  <Receipt size={17} />
-                  {order.totalCents === 0 ? "确认零元结算" : "确认线下收款"}
+                  <Star
+                    size={16}
+                    className={order.priority ? "order-priority-star" : undefined}
+                    aria-hidden="true"
+                  />
+                  {order.priority ? "取消优先" : "设为优先"}
                 </Button>
               )}
-          </div>
+              {canReopen && (
+                <Button
+                  onClick={() => {
+                    setReopenIssue("");
+                    setReopening(true);
+                  }}
+                >
+                  <RotateCcw size={16} aria-hidden="true" />
+                  恢复订单
+                </Button>
+              )}
+              {order.status === "DELIVERING" && (
+                <Link
+                  className="btn secondary"
+                  to={`/courier/orders/${order.id}/proof`}
+                >
+                  <Truck size={16} />
+                  处理配送交付
+                </Link>
+              )}
+              {order.status === "PENDING_CONFIRMATION" &&
+                (staff?.capabilities?.includes("*") ||
+                  staff?.capabilities?.includes("payment.manage")) && (
+                  <Button
+                    disabled={!!paymentBlockers.length || !order.currentQuoteId}
+                    onClick={() => {
+                      setZeroConfirmed(false);
+                      setPaymentDifferenceAccepted(false);
+                      setNote("");
+                      setReceived("");
+                      setReceiptId("");
+                      setReceiptNotice("");
+                      setPayment(true);
+                    }}
+                  >
+                    <Receipt size={17} />
+                    {order.totalCents === 0 ? "确认零元结算" : "确认线下收款"}
+                  </Button>
+                )}
+            </div>
+          </>
         }
       />
       <OrderCustomerIdentity order={order} />
@@ -953,58 +964,7 @@ export function AdminOrderDetail() {
                 }}
               />
             )}
-            <Panel title="费用快照">
-              <PriceRows total={order.totalCents} quote={order.quote} />
-              <p className="form-hint">历史订单金额不会随新价目修改。</p>
-              {order.settlement && (
-                <dl className="detail-dl">
-                  <div>
-                    <dt>实际收款</dt>
-                    <dd className="amount">
-                      {money(order.settlement.cashReceivedCents)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>差额</dt>
-                    <dd>
-                      <span
-                        className={
-                          order.settlement.cashReceivedCents > order.totalCents
-                            ? "green-text"
-                            : order.settlement.cashReceivedCents <
-                                order.totalCents
-                              ? "red-text"
-                              : ""
-                        }
-                      >
-                        {order.settlement.cashReceivedCents > order.totalCents
-                          ? "+"
-                          : order.settlement.cashReceivedCents <
-                              order.totalCents
-                            ? "-"
-                            : ""}
-                        {money(
-                          Math.abs(
-                            order.settlement.cashReceivedCents -
-                              order.totalCents,
-                          ),
-                        )}
-                      </span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>收款确认时间</dt>
-                    <dd>{formatDisplayTime(order.settlement.confirmedAt)}</dd>
-                  </div>
-                  {order.settlement.note && (
-                    <div>
-                      <dt>收款备注</dt>
-                      <dd>{order.settlement.note}</dd>
-                    </div>
-                  )}
-                </dl>
-              )}
-            </Panel>
+            <OrderFeeSnapshot key={order.id} order={order} />
           </div>
         </aside>
       </div>

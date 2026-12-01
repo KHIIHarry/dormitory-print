@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import type { PrintFile } from "../lib/types";
+import { DisclosureContent } from "./disclosure-content";
 import { FileIcon, Panel } from "./ui";
 import "./order-files-panel.css";
 
@@ -108,19 +109,21 @@ export function OrderFilesPanel({
             aria-controls={contentId}
             onClick={() => setExpanded((open) => !open)}
           >
-            <ChevronDown size={20} aria-hidden="true" />
+            <ChevronDown
+              className="disclosure-chevron"
+              size={20}
+              aria-hidden="true"
+            />
           </button>
         </div>
       )}
-      <div
-        className="order-files-details"
+      <DisclosureContent
         id={contentId}
-        data-expanded={expanded}
-        aria-hidden={!expanded}
-        inert={!expanded}
+        expanded={expanded}
+        className="order-files-details"
       >
-        <div>{children}</div>
-      </div>
+        {children}
+      </DisclosureContent>
     </Panel>
   );
 }

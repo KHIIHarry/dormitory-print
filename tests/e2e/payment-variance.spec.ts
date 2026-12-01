@@ -4,7 +4,12 @@ import { expect, test, type Page } from "@playwright/test";
 // persistence, permissions and transaction behavior are covered in PostgreSQL.
 async function fixture(
   page: Page,
-  { legacyReceipt = false, exports = false, timedOut = false } = {},
+  { legacyReceipt = false, exports = false, timedOut = false, settledCash }: {
+    legacyReceipt?: boolean;
+    exports?: boolean;
+    timedOut?: boolean;
+    settledCash?: number;
+  } = {},
 ) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   if (exports)
@@ -70,6 +75,8 @@ async function fixture(
         const legacy=${JSON.stringify(legacyReceipt)};
         const order={id:'order',pickupCode:'P1001',version:1,contentRevision:1,status:'PENDING_CONFIRMATION',currentQuoteId:quote.id,quote,totalCents:1000,files:[],history:[],packingStatus:'WAITING_PRINT',nickname:'测试同学',phone:'13800000000',createdAt:'2026-11-05T01:00:00Z',locationId:'building',slotId:'slot',blockers:legacy?[{code:'PAYMENT_MISMATCH',message:'历史收款待核对'}]:[],unmatchedReceipts:legacy?[{id:'receipt',amountCents:980,status:'UNMATCHED',createdAt:'2026-11-05T02:00:00Z'}]:[]};
         if(${JSON.stringify(timedOut)})Object.assign(order,{status:'CANCELLED',priority:true,allowedActions:['ADMIN_REOPEN_TIMED_OUT_ORDER']});
+        const cash = ${JSON.stringify(settledCash ?? null)};
+        if (cash !== null) Object.assign(order,{status:'PENDING_PRINT',settlement:{settlementKind:'CASH_MANUAL',cashReceivedCents:cash,confirmedAt:'2026-11-05T02:00:00Z',note:'已核对线下款项'}});
         window.fixture={calls:[],data:{orders:[order],campuses:[],buildings:[],slots:[],batches:[],staff:[]}};
         ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,{initialEntries:['/manage/orders/order']},React.createElement(Routes,null,React.createElement(Route,{path:'/manage/orders/:id',element:React.createElement(${exports ? "AdminDataOperationsPage" : "AdminOrderDetail"})}))));
       </script>`,
@@ -78,10 +85,71 @@ async function fixture(
   await page.goto("/payment-variance-fixture");
 }
 
+test("订单页头显示已确认的实际收款，原位置费用快照默认折叠", async ({ page }, info) => {
+  await fixture(page, { settledCash: 980 });
+  const header = page.locator(".page-heading");
+  const cash = header.locator(".order-detail-cash");
+  const snapshot = page.locator("aside .panel").filter({
+    has: page.getByRole("heading", { name: "费用快照", exact: true }),
+  });
+  const toggle = snapshot.getByRole("button", { name: /费用快照.*合计应付/ });
+  const breakdown = snapshot.getByText("费用小计", { exact: true });
+  await expect(cash).toHaveText(/实际收款\s*¥9\.80/);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toContainText("¥10.00");
+  await expect(breakdown).toBeHidden();
+  await expect(snapshot.getByText("收款确认时间", { exact: true })).toBeHidden();
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await toggle.evaluate((button) => {
+      const card = button.closest(".panel")!;
+      const box = card.getBoundingClientRect();
+      const control = button.getBoundingClientRect();
+      const header = document.querySelector(".page-heading")!.getBoundingClientRect();
+      const amount = document.querySelector(".order-detail-cash")!.getBoundingClientRect();
+      const title = document.querySelector(".page-heading h1")!.getBoundingClientRect();
+      const actions = document.querySelector(".order-detail-actions")!.getBoundingClientRect();
+      const total = button.querySelector("strong")!.getBoundingClientRect();
+      const arrow = button.querySelector("svg")!.getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        offset: scrollX,
+        hit: control.height,
+        fitsCard: Math.abs(control.left - box.left - card.clientLeft) <= 1 &&
+          Math.abs(box.right - control.right - card.clientLeft) <= 1,
+        fitsHeader: amount.right <= header.right + 1 && actions.right <= header.right + 1,
+        separate: amount.left >= title.right || amount.top >= title.bottom,
+        actionsSeparated: actions.top >= amount.bottom || actions.left >= amount.right,
+        totalBeforeArrow: total.right < arrow.left,
+      };
+    });
+    expect(bounds.overflow).toBeLessThanOrEqual(1);
+    expect(bounds.offset).toBe(0);
+    expect(bounds.hit).toBeGreaterThanOrEqual(44);
+    expect(bounds).toMatchObject({ fitsCard: true, fitsHeader: true, separate: true, actionsSeparated: true, totalBeforeArrow: true });
+    if (width === 390 || width === 1440) {
+      await header.screenshot({ path: info.outputPath(`order-cash-${width}.png`), scale: "css" });
+      await snapshot.screenshot({ path: info.outputPath(`fee-snapshot-closed-${width}.png`), scale: "css" });
+    }
+  }
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(breakdown).toBeVisible();
+  await expect(snapshot.getByText("收款确认时间", { exact: true })).toBeVisible();
+  await expect(snapshot.getByText("已核对线下款项", { exact: true })).toBeVisible();
+  await expect(snapshot.getByText("¥10.00", { exact: true }).first()).toBeVisible();
+  await snapshot.screenshot({ path: info.outputPath("fee-snapshot-open-1440.png"), scale: "css" });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(breakdown).toBeHidden();
+  expect(await page.evaluate(() => (window as any).fixture.calls)).toEqual([]);
+});
+
 test("requires acknowledgement of each cash amount and submits actual money", async ({
   page,
 }, info) => {
   await fixture(page);
+  await expect(page.locator(".order-detail-cash")).toHaveCount(0);
   await page.getByRole("button", { name: "确认线下收款", exact: true }).click();
   const dialog = page.getByRole("dialog");
   const cash = dialog.getByLabel("实际收到金额（元）");
@@ -125,8 +193,10 @@ test("requires acknowledgement of each cash amount and submits actual money", as
   const snapshot = page
     .getByRole("heading", { name: "费用快照" })
     .locator("xpath=ancestor::section[1]");
-  await expect(snapshot).toContainText("¥10.50");
-  await expect(snapshot).toContainText("+¥0.50");
+  await expect(page.locator(".page-heading .order-detail-cash")).toHaveText(/实际收款\s*¥10\.50/);
+  await snapshot.getByRole("button", { name: /费用快照.*合计应付/ }).click();
+  await expect(snapshot.getByText("¥10.50", { exact: true })).toBeVisible();
+  await expect(snapshot.getByText("+¥0.50", { exact: true })).toBeVisible();
 });
 
 test("resets acknowledgement and optional note on reopening, keeps equal cash simple", async ({
@@ -255,6 +325,7 @@ test("shows a distinct confirmation for a zero receipt on a positive quote", asy
     paymentDifferenceAccepted: true,
   });
   await expect(page.getByText("免单已确认", { exact: true })).toBeVisible();
+  await expect(page.locator(".page-heading .order-detail-cash")).toHaveText(/实际收款\s*¥0\.00/);
 });
 
 test("shows a filled priority star and asks again before reopening a timed-out order", async ({
