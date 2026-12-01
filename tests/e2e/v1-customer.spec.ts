@@ -220,6 +220,65 @@ function orderFixture(overrides: Record<string, unknown> = {}) {
   };
 }
 
+for (const guest of [false, true]) {
+  test(`${guest ? "游客" : "账号用户"}订单默认折叠打印文件，展开可查看最终 PDF`, async ({ page }, info) => {
+    const names = ["课堂笔记.pdf", "实验数据.xlsx", "参考资料.docx", "课堂展示.pptx", "阅读材料.pdf", "复习提纲.pdf"];
+    const files = names.map((name, index) => ({
+      id: `file-${index}`, kind: "DOCUMENT", name, size: 48100, pages: 2,
+      pdfUrl: "/api/v1/assets/dummy/content", printStatus: "COMPLETED", bindingType: "NONE", bindingStatus: "NOT_REQUIRED",
+      segments: [{ id: "segment", range: "1–2", copies: 1, colorMode: "BW", sides: "DUPLEX", flip: "LONG_EDGE" }],
+    }));
+    await installApi(page, {
+      guest,
+      order: orderFixture({
+        files,
+        ...(guest ? { ownerAccountId: null, checkoutAccountId: null, accessKind: "GUEST_OWNER", checkoutAuthKind: "ANONYMOUS" } : {}),
+      }),
+    });
+    await page.goto(appUrl("/u/orders/ORD-1"));
+    const panel = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "打印文件", exact: true }) });
+    const toggle = panel.getByRole("button", { name: "展开打印文件", exact: true });
+    const strip = panel.locator(".order-file-strip");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(panel.getByRole("button", { name: "查看最终 PDF" })).toHaveCount(0);
+    await expect(strip.locator("li")).toHaveText(["PDF", "XLSX", "DOCX", "PPTX", "PDF", "PDF"]);
+    for (const width of [320, 375, 390, 430, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const bounds = await toggle.evaluate((control) => {
+        const rect = control.getBoundingClientRect();
+        const panel = control.closest(".panel")!;
+        const box = panel.getBoundingClientRect();
+        const strip = panel.querySelector(".order-file-strip")!.getBoundingClientRect();
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          offset: scrollX,
+          hitWidth: rect.width, hitHeight: rect.height, gap: rect.left - strip.right,
+          rowDifference: Math.abs((rect.top + rect.bottom - strip.top - strip.bottom) / 2),
+          rightOverflow: rect.right - box.right + parseFloat(getComputedStyle(panel).paddingRight),
+        };
+      });
+      expect(bounds.scrollWidth).toBeLessThanOrEqual(width + 1);
+      expect(bounds.offset).toBe(0);
+      expect(bounds.hitWidth).toBeGreaterThanOrEqual(44);
+      expect(bounds.hitHeight).toBeGreaterThanOrEqual(44);
+      expect(bounds.gap).toBeGreaterThanOrEqual(8);
+      expect(bounds.rowDifference).toBeLessThanOrEqual(1);
+      expect(bounds.rightOverflow).toBeLessThanOrEqual(1);
+      if (!guest && (width === 390 || width === 1440))
+        await panel.screenshot({ path: info.outputPath(`customer-files-collapsed-${width}.png`) });
+    }
+    await toggle.click();
+    await expect(panel.locator(".file-info strong")).toHaveText(names);
+    await expect(panel.getByText("第 1–2 页 · 黑白 · 双面 · 1 份").first()).toBeVisible();
+    await panel.getByRole("button", { name: "查看最终 PDF" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "订单最终 PDF" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+    await panel.getByRole("button", { name: "收起打印文件", exact: true }).click();
+    await expect(panel.getByRole("button", { name: "查看最终 PDF" })).toHaveCount(0);
+  });
+}
+
 type ApiState = {
   calls: Call[];
   order: Record<string, unknown>;

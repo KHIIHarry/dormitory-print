@@ -830,6 +830,34 @@ function DemoBindingCenter() {
     </>
   );
 }
+function PackingChecklistToolbar({
+  count,
+  packed,
+  allSelectableChecked,
+  onSelectAll,
+}: {
+  count: number;
+  packed: boolean;
+  allSelectableChecked: boolean;
+  onSelectAll: () => void;
+}) {
+  return (
+    <div className="packing-checklist-toolbar">
+      <p className="muted">共 {count} 个文件</p>
+      {!packed && (
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={allSelectableChecked}
+          onClick={onSelectAll}
+        >
+          全选
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function DemoPackingCenter() {
   const { data, act, toast, pendingActions } = useStore();
   const [checked, setChecked] = useState<string[]>([]);
@@ -868,8 +896,14 @@ function DemoPackingCenter() {
       </Notice>
       <div className="packing-grid">
         {orders.map(({ order: o, ready }) => {
-          const allChecked = o.files.every((f) =>
-            checked.includes(`${o.id}-${f.id}`),
+          const packed = o.packingStatus === "PACKED";
+          const selectable = new Set(
+            o.files
+              .filter((file) => canPack([file]))
+              .map((file) => `${o.id}-${file.id}`),
+          );
+          const allChecked = o.files.every((file) =>
+            checked.includes(`${o.id}-${file.id}`),
           );
           return (
             <Panel key={o.id} className="packing-card">
@@ -896,15 +930,23 @@ function DemoPackingCenter() {
                 />
                 <span>{o.nickname}</span>
               </p>
+              <PackingChecklistToolbar
+                count={o.files.length}
+                packed={packed}
+                allSelectableChecked={[...selectable].every((id) => checked.includes(id))}
+                onSelectAll={() =>
+                  setChecked((current) => [...new Set([...current, ...selectable])])
+                }
+              />
               <div className="packing-checks">
                 {o.files.map((f) => (
                   <label key={f.id} className="packing-check">
                     <input
                       type="checkbox"
-                      disabled={!ready || o.packingStatus === "PACKED"}
+                      disabled={packed || !selectable.has(`${o.id}-${f.id}`)}
                       checked={
-                        o.packingStatus === "PACKED" ||
-                        checked.includes(`${o.id}-${f.id}`)
+                        packed ||
+                        (selectable.has(`${o.id}-${f.id}`) && checked.includes(`${o.id}-${f.id}`))
                       }
                       onChange={(e) =>
                         setChecked((s) =>
@@ -2182,10 +2224,12 @@ function ServerPackingCenter() {
   const { refresh, data, resources } = useStore();
   const queue = useRemote<{ tasks: PackingTaskView[] }>("/admin/packing-tasks");
   const [campus, setCampus] = useState("");
-  const [checked, setChecked] = useState<Record<string, string[]>>({});
+  const [checked, setChecked] = useState<
+    Record<string, { checklistVersion: number; fileIds: string[] }>
+  >({});
   const [busyId, setBusyId] = useState("");
   const [issue, setIssue] = useState("");
-  const pack = async (task: PackingTaskView) => {
+  const pack = async (task: PackingTaskView, selected: string[]) => {
     setBusyId(task.id);
     setIssue("");
     try {
@@ -2194,7 +2238,7 @@ function ServerPackingCenter() {
       );
       await growthRequest(`/admin/orders/${encodeURIComponent(task.orderId)}/pack`, {
         method: "POST",
-        body: packPayload(task, order.version, checked[task.id] || []),
+        body: packPayload(task, order.version, selected),
       });
       await refresh();
       queue.reload();
@@ -2254,11 +2298,32 @@ function ServerPackingCenter() {
       <div className="packing-grid">
         {visibleTasks.map((task) => {
           const order = orders.get(task.orderId);
-          const selected = checked[task.id] || [];
-          const allChecked = task.checklist.items.every((item) =>
-            selected.includes(item.fileId),
+          const { items, blockers } = task.checklist;
+          const packed = task.status === "PACKED";
+          const blocked = blockers.length > 0;
+          const blockedFiles = new Set(blockers.map((blocker) => blocker.fileId));
+          const selectable = new Set(
+            items
+              .filter((item) =>
+                item.complete &&
+                !item.openAttemptIds?.length &&
+                !blockedFiles.has(item.fileId),
+              )
+              .map((item) => item.fileId),
           );
-          const blocked = task.checklist.blockers.length > 0;
+          const saved = checked[task.id];
+          const selected = new Set(
+            saved?.checklistVersion === task.checklistVersion
+              ? saved.fileIds.filter((id) => selectable.has(id))
+              : [],
+          );
+          const allChecked = items.length > 0 && selected.size === items.length;
+          const ready = task.status === "READY" && !blocked;
+          const setSelection = (fileIds: string[]) =>
+            setChecked((current) => ({
+              ...current,
+              [task.id]: { checklistVersion: task.checklistVersion, fileIds },
+            }));
           return (
             <Panel key={task.id} className="packing-card">
               <div className="packing-code">
@@ -2266,7 +2331,7 @@ function ServerPackingCenter() {
                   <small>提取码</small>
                   <OrderPickupCode pickup={adminPickupOf(task)} href={`${ADMIN}/orders/${task.orderId}`} />
                 </div>
-                <Badge status={task.status === "PACKED" ? "PACKED" : blocked ? "BLOCKED" : "READY"} />
+                <Badge status={packed ? "PACKED" : ready ? "READY" : "BLOCKED"} />
               </div>
               <p className="packing-location">
                 <CampusTag
@@ -2283,27 +2348,24 @@ function ServerPackingCenter() {
                   )?.name || "未分校区"}
                 </span>
               </p>
-              <p className="muted">
-                共 {task.checklist.items.length} 个文件
-              </p>
+              <PackingChecklistToolbar
+                count={items.length}
+                packed={packed}
+                allSelectableChecked={selected.size === selectable.size}
+                onSelectAll={() => setSelection([...selectable])}
+              />
               <div className="packing-checks">
-                {task.checklist.items.map((item, index) => (
+                {items.map((item, index) => (
                   <label className="packing-check" key={item.fileId}>
                     <input
                       type="checkbox"
-                      disabled={task.status === "PACKED" || blocked}
-                      checked={task.status === "PACKED" || selected.includes(item.fileId)}
-                      onChange={(event) =>
-                        setChecked((current) => {
-                          const ids = current[task.id] || [];
-                          return {
-                            ...current,
-                            [task.id]: event.target.checked
-                              ? [...ids, item.fileId]
-                              : ids.filter((value) => value !== item.fileId),
-                          };
-                        })
-                      }
+                      disabled={packed || !selectable.has(item.fileId)}
+                      checked={packed || selected.has(item.fileId)}
+                      onChange={(event) => {
+                        if (event.currentTarget.checked) selected.add(item.fileId);
+                        else selected.delete(item.fileId);
+                        setSelection([...selected]);
+                      }}
                     />
                     <div>
                       <b>{item.name?.trim() || `文件 ${index + 1}`}</b>
@@ -2335,8 +2397,8 @@ function ServerPackingCenter() {
               <Button
                 className="full"
                 busy={busyId === task.id}
-                disabled={task.status === "PACKED" || blocked || !allChecked}
-                onClick={() => pack(task)}
+                disabled={!ready || !allChecked}
+                onClick={() => pack(task, [...selected])}
               >
                 确认资料齐全并已装袋
               </Button>

@@ -1,0 +1,134 @@
+.order-files-panel .panel-heading {
+  margin-bottom: 0;
+}
+
+.order-files-panel .panel-heading > .text-link {
+  flex: 0 0 auto;
+  min-height: 44px;
+}
+
+.order-files-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.order-file-strip {
+  --file-fade-start: 0px;
+  --file-fade-end: 0px;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  list-style: none;
+  scrollbar-width: none;
+  user-select: none;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--file-fade-start),
+    #000 calc(100% - var(--file-fade-end)),
+    transparent
+  );
+}
+
+.order-file-strip:focus-visible {
+  outline-offset: -2px;
+}
+
+.order-file-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.order-file-strip[data-fade-start="true"] {
+  --file-fade-start: 24px;
+}
+
+.order-file-strip[data-fade-end="true"] {
+  --file-fade-end: 32px;
+}
+
+.order-file-strip:is([data-fade-start="true"], [data-fade-end="true"]) {
+  cursor: grab;
+}
+
+.order-file-strip[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.order-file-strip li {
+  flex: 0 0 auto;
+}
+
+.order-file-strip .file-icon {
+  width: 48px;
+  border-radius: 9px;
+}
+
+.order-file-strip .file-icon small {
+  font-size: 9px;
+}
+
+.order-files-toggle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--primary-dark);
+  background: #fff;
+}
+
+.order-files-toggle:hover {
+  background: var(--cream);
+}
+
+.order-files-toggle svg {
+  transition: transform 220ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+.order-files-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.order-files-details {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 240ms cubic-bezier(0.2, 0.75, 0.25, 1),
+    opacity 150ms ease,
+    visibility 0s linear 240ms;
+}
+
+.order-files-details[data-expanded="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.order-files-details > div {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.order-files-details > div > :first-child {
+  margin-top: 18px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .order-files-toggle svg,
+  .order-files-details {
+    transition: none;
+  }
+}

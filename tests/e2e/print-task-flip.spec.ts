@@ -477,6 +477,7 @@ test("用户订单在实际开印后自动显示打印中并可筛选", async ({
   await card.click();
   const status = page.locator(".detail-status");
   await expect(status.getByText("待打印", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "展开打印文件", exact: true }).click();
   await expect(page.getByText("等待打印结果确认", { exact: true })).toHaveCount(0);
   order.actualStartedAt = "2026-11-12T02:00:00+00:00";
   await page.clock.fastForward(10_000);
@@ -551,8 +552,10 @@ test("客户详情的文件说明对齐，长配送名称可换行且时间完�
     return route.fulfill({ json: { data } });
   });
   await page.goto(`${baseURL}/u/orders/${order.id}`);
+  await page.getByRole("button", { name: "展开打印文件", exact: true }).click();
   const rows = page.locator(".detail-file");
   await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toBeVisible();
   const delivery = page.locator("section.panel").filter({
     has: page.getByRole("heading", { name: "配送时段", exact: true }),
   });

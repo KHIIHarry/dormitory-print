@@ -7,6 +7,9 @@ const orderFileNames = [
   "报告.docx",
   "免费_PDF打印版_AIGC检测报告_[商务数据分析期中课程论文+示例24111].pdf",
   `${"ResearchReport2026".repeat(12)}.pdf`,
+  ...["xlsx", "pdf", "jpg", "pptx", "png", "docx", "pdf", "xls", "pptx"].map(
+    (kind, i) => `资料 ${i + 1}.${kind}`,
+  ),
 ];
 
 async function mount(
@@ -180,6 +183,61 @@ test("后台订单详情的长文件名完整换行，六档宽度不溢出", as
   const panel = page.locator(".detail-grid > div > .panel").filter({
     has: page.getByRole("heading", { name: "打印文件与任务", exact: true }),
   });
+  const toggle = panel.getByRole("button", { name: "展开打印文件与任务" });
+  const strip = panel.locator(".order-file-strip");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(panel.locator(".admin-file").first()).toBeHidden();
+  await expect(strip.locator("li")).toHaveText(orderFileNames.map((name) => name.split(".").at(-1)!.toUpperCase()));
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await panel.evaluate((element) => {
+      const strip = element.querySelector(".order-file-strip")!.getBoundingClientRect();
+      const toggle = element.querySelector(".order-files-toggle")!.getBoundingClientRect();
+      const center = element.querySelector(".panel-heading a")!.getBoundingClientRect();
+      const card = element.getBoundingClientRect();
+      const css = getComputedStyle(element);
+      return {
+        pageWidth: document.documentElement.scrollWidth,
+        gap: toggle.left - strip.right,
+        height: toggle.height,
+        rowDifference: Math.abs(toggle.top + toggle.height / 2 - strip.top - strip.height / 2),
+        centerDifference: Math.abs(center.right - toggle.right),
+        contentRight: card.right - parseFloat(css.paddingRight) - element.clientLeft,
+        right: toggle.right,
+      };
+    });
+    expect(bounds.pageWidth).toBeLessThanOrEqual(width + 1);
+    expect(bounds.gap).toBeGreaterThanOrEqual(8);
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(bounds.rowDifference).toBeLessThanOrEqual(1);
+    expect(bounds.centerDifference).toBeLessThanOrEqual(1);
+    expect(bounds.right).toBeLessThanOrEqual(bounds.contentRight + 1);
+    if (width === 390 || width === 1440)
+      await panel.screenshot({ path: info.outputPath(`admin-files-collapsed-${width}.png`) });
+  }
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expect(strip).toHaveAttribute("data-fade-end", "true");
+  await strip.scrollIntoViewIfNeeded();
+  const stripBounds = (await strip.boundingBox())!;
+  const y = stripBounds.y + stripBounds.height / 2;
+  await page.mouse.move(stripBounds.x + stripBounds.width - 24, y);
+  await page.mouse.down();
+  await page.mouse.move(stripBounds.x + 30, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(strip).toHaveAttribute("data-fade-start", "true");
+  const draggedOffset = await strip.evaluate((element) => element.scrollLeft);
+  await strip.press("ArrowLeft");
+  await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBeLessThan(draggedOffset);
+  await strip.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+  await expect(strip).toHaveAttribute("data-fade-end", "false");
+  await expect(strip).toHaveAttribute("data-fade-start", "true");
+  const arrow = await toggle.boundingBox();
+  await toggle.click();
+  const close = panel.getByRole("button", { name: "收起打印文件与任务" });
+  await expect(close).toHaveAttribute("aria-expanded", "true");
+  await expect(strip).toBeVisible();
+  expect(await close.boundingBox()).toEqual(arrow);
   await expect(panel.locator(".file-info strong")).toHaveText(orderFileNames);
   await page.evaluate(() => document.fonts.ready);
 

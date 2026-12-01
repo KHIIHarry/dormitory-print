@@ -1,3 +1,4 @@
+import { OrderFilesPanel } from "../components/order-files-panel";
 import { SearchSuggestions } from "../components/search-suggestions";
 import { formatDisplayTime } from "../lib/display-format";
 import {
@@ -787,7 +788,7 @@ function OrderDetailContent() {
       <div ref={setAfterSalesPriorityTarget} />
       <div className="detail-grid">
         <div>
-          <Panel title="打印文件">
+          <OrderFilesPanel key={order.id} title="打印文件" files={order.files}>
             {order.files.map((f) => (
               <div className="detail-file" key={f.id}>
                 <FileRow
@@ -843,7 +844,7 @@ function OrderDetailContent() {
                 />
               </div>
             ))}
-          </Panel>
+          </OrderFilesPanel>
           {!showDeliveryPriority && (
             <ArrangementPanel order={order} fallback={slot} />
           )}

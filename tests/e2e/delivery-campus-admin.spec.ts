@@ -11,6 +11,7 @@ async function fixture(
     | "order-slot-lists"
     | "detail"
     | "packing"
+    | "packing-select"
     | "binding",
 ) {
   if (view === "slots")
@@ -36,7 +37,7 @@ async function fixture(
       body: `
     import React from '${reactUrl}';
     export const ADMIN='/admin', DEMO=false;
-    export function useStore(){const [,setTick]=React.useState(0);React.useEffect(()=>{window.fixture.refresh=()=>setTick(v=>v+1)},[]);return {data:window.fixture.data, pendingActions:{}, toast:(message)=>window.fixture.toast=message, act:async(path,body,_update,_method,_success,onError)=>{window.fixture.calls.push({path,body});if(window.fixture.saveError){onError(new Error(window.fixture.saveError),window.fixture.saveError);return false}return true}}}
+    export function useStore(){const [,setTick]=React.useState(0);React.useEffect(()=>{window.fixture.refresh=()=>setTick(v=>v+1)},[]);return {data:window.fixture.data, pendingActions:{}, refresh:async()=>{}, toast:(message)=>window.fixture.toast=message, act:async(path,body,_update,_method,_success,onError)=>{window.fixture.calls.push({path,body});if(window.fixture.saveError){onError(new Error(window.fixture.saveError),window.fixture.saveError);return false}return true}}}
   `,
     }),
   );
@@ -55,6 +56,14 @@ async function fixture(
         if (window.fixture.changeError) throw new Error(window.fixture.changeError);
         const order = window.fixture.orders[0];
         return {...order, version: order.version + 1, requestedSlotId: options.body.slotId};
+      }
+      if (window.fixture.packingTasks) {
+        if (path === '/admin/packing-tasks') return {tasks:window.fixture.packingTasks};
+        if (path === '/admin/orders/ready-order') return {id:'ready-order',version:7};
+        if (path.endsWith('/pack')) {
+          window.fixture.calls.push({path,body:options.body});
+          return {};
+        }
       }
       if(window.fixture.orderDetails && path.startsWith('/admin/orders/')) {
         const id=path.split('/').at(-1);
@@ -98,6 +107,20 @@ async function fixture(
         window.fixture.orderDetails={'older-order':{id:'older-order',files:[documentFile('file-2',12,[{pages:8,sheets:4}]),documentFile('file-3',0,[])]}};
       }
       if ('${view}' === 'packing') window.fixture.data.orders=[{id:'o1',files:[counted('internal-file-id'),documentFile('long-file',14,[{pages:14,sheets:7}]),{id:'missing-file-name',kind:'PHOTO',pages:1,finalArtifacts:[{pages:2,sheets:2}]}]}];
+      if ('${view}' === 'packing-select') {
+        const completed=(id,name)=>({fileId:id,name,kind:'DOCUMENT',printStatus:'COMPLETED',bindingStatus:'NOT_REQUIRED',openAttemptIds:[],complete:true});
+        const items=[completed('checked-1','已打印无需装订.pdf'),
+          {...completed('waiting-bind','待装订.docx'),bindingStatus:'READY',complete:false},
+          {...completed('open-attempt','待核实结果.pdf'),openAttemptIds:['attempt']},
+          {...completed('waiting-print','待打印.xlsx'),printStatus:'PENDING',complete:false}];
+        const makeTask=(id,pickupCode,status,items,blockers)=>({id,orderId:id,pickupCode,status,checklistVersion:2,checklist:{items,blockers}});
+        window.fixture.packingTasks=[
+          makeTask('mixed-order','MIX01','BLOCKED',items,[{code:'BINDING_INCOMPLETE',fileId:'waiting-bind',message:'文件尚未完成装订'}]),
+          makeTask('ready-order','OK001','READY',[completed('ready-1','核对文件 A.pdf'),completed('ready-2','核对文件 B.pdf')],[]),
+          makeTask('waiting-order','WAIT1','BLOCKED',[items[3]],[{code:'PRINT_INCOMPLETE',fileId:'waiting-print',message:'文件尚未完成打印'}]),
+        ];
+        window.fixture.data.orders=window.fixture.packingTasks.map(task=>({id:task.id,files:task.checklist.items.map(item=>documentFile(item.fileId,2,[{pages:2,sheets:2}]))}));
+      }
       if ('${view}'.startsWith('paid')) window.fixture.orders=[{id:'paid-order',pickupCode:'PAID1',locationId:'building',status:'PENDING_PRINT',version:1,confirmedSlotId:'e1',arrangement:{effective:{id:'e1',name:'东时段',startsAt:'2030-11-01T05:30:00Z',endsAt:'2030-11-01T06:30:00Z'}}}];
       if ('${view}' === 'paid-late') slots.push(
         {...slots[0],id:'earlier',name:'午间配送',start:'11:15',end:'11:35',selectable:false,lateRescheduleSelectable:true},
@@ -114,7 +137,7 @@ async function fixture(
         ];
       }
       if ('${view}' === 'detail') {window.fixture.data.batches=[{id:'source',name:'测试批次',campusId:'east',campusName:'东校区',status:'PLANNED',date:'2030-11-01',time:'12:00 – 13:00',orderIds:['o1'],version:1,allowedActions:['ASSIGN_COURIER']}];window.fixture.data.orders=[{id:'o1',pickupCode:'P1',locationId:'building',status:'PAID',packingStatus:'PACKED'}];window.fixture.data.buildings=[{id:'building',name:'楼栋',campusId:'east'}];}
-      const component=${view === "order-slot-lists" ? "React.createElement(React.Fragment,null,React.createElement(SlotProposals,{slots}),React.createElement(PaidArrangementProposals,{slots}))" : view === "slots" ? "React.createElement(Slots)" : view === "batches" ? "React.createElement(Batches)" : view.startsWith("paid") ? "React.createElement(PaidArrangementProposals,{slots,buildings:[{id:'building',campusId:'east'}]})" : view === "packing" ? "React.createElement(PackingCenter)" : view === "binding" ? "React.createElement(BindingCenter)" : view === "detail" ? "React.createElement(MemoryRouter,{initialEntries:['/admin/batches/source']},React.createElement(Routes,null,React.createElement(Route,{path:'/admin/batches/:id',element:React.createElement(BatchDetail)})))" : "React.createElement(SlotProposals,{slots:[{...slots[0],cutoffAt:new Date(Date.now()+60000).toISOString()}],buildings:[{id:'building',campusId:'east'}]})"};
+      const component=${view === "order-slot-lists" ? "React.createElement(React.Fragment,null,React.createElement(SlotProposals,{slots}),React.createElement(PaidArrangementProposals,{slots}))" : view === "slots" ? "React.createElement(Slots)" : view === "batches" ? "React.createElement(Batches)" : view.startsWith("paid") ? "React.createElement(PaidArrangementProposals,{slots,buildings:[{id:'building',campusId:'east'}]})" : view.startsWith("packing") ? "React.createElement(PackingCenter)" : view === "binding" ? "React.createElement(BindingCenter)" : view === "detail" ? "React.createElement(MemoryRouter,{initialEntries:['/admin/batches/source']},React.createElement(Routes,null,React.createElement(Route,{path:'/admin/batches/:id',element:React.createElement(BatchDetail)})))" : "React.createElement(SlotProposals,{slots:[{...slots[0],cutoffAt:new Date(Date.now()+60000).toISOString()}],buildings:[{id:'building',campusId:'east'}]})"};
       const routed='${view}'==='detail' ? component : React.createElement(BrowserRouter,null,component);
       ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(QueryClientProvider,{client:new QueryClient()},routed));
     </script>`,
@@ -846,6 +869,62 @@ test("first courier assignment omits the reason unless other fields change", asy
       path: "/admin/batches/source",
       body: { courierId: "c1", expectedVersion: 1 },
     });
+});
+
+test("装袋全选只核对可选文件，整单准备好才提交", async ({ page }, info) => {
+  await fixture(page, "packing-select");
+  const cards = page.locator(".packing-card");
+  const mixed = cards.filter({ hasText: "MIX01" });
+  const ready = cards.filter({ hasText: "OK001" });
+  const waiting = cards.filter({ hasText: "WAIT1" });
+  const all = mixed.getByRole("button", { name: "全选", exact: true });
+  await expect(waiting.getByRole("button", { name: "全选", exact: true })).toBeDisabled();
+  await expect(mixed.getByRole("checkbox", { name: /待装订|待核实结果|待打印/ })).toHaveCount(3);
+  await all.click();
+  await expect(mixed.getByRole("checkbox", { name: /已打印无需装订/ })).toBeChecked();
+  for (const name of [/待装订/, /待核实结果/, /待打印/]) {
+    const item = mixed.getByRole("checkbox", { name });
+    await expect(item).toBeDisabled();
+    await expect(item).not.toBeChecked();
+  }
+  await expect(mixed.getByRole("button", { name: "确认资料齐全并已装袋" })).toBeDisabled();
+  await expect(ready.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await all.evaluate((button) => {
+      const card = button.closest(".packing-card")!;
+      const rect = button.getBoundingClientRect();
+      const box = card.getBoundingClientRect();
+      const style = getComputedStyle(card);
+      return {
+        scrollWidth: document.documentElement.scrollWidth,
+        offset: scrollX,
+        height: rect.height,
+        leftGap: rect.left - box.left - parseFloat(style.paddingLeft),
+        rightGap: box.right - rect.right - parseFloat(style.paddingRight),
+      };
+    });
+    expect(bounds.scrollWidth).toBeLessThanOrEqual(width + 1);
+    expect(bounds.offset).toBe(0);
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(bounds.leftGap).toBeGreaterThanOrEqual(-1);
+    expect(bounds.rightGap).toBeGreaterThanOrEqual(-1);
+    if (width === 390 || width === 1440)
+      await mixed.screenshot({ path: info.outputPath(`packing-select-${width}.png`) });
+  }
+  expect(await page.evaluate(() => (window as any).fixture.calls)).toEqual([]);
+  await ready.getByRole("button", { name: "全选", exact: true }).click();
+  await expect(ready.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await ready.getByRole("button", { name: "确认资料齐全并已装袋" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).fixture.calls)).toEqual([
+    {
+      path: "/admin/orders/ready-order/pack",
+      body: {
+        expectedVersion: 7, checklistVersion: 2,
+        checks: [{ fileId: "ready-1", confirmed: true }, { fileId: "ready-2", confirmed: true }],
+      },
+    },
+  ]);
 });
 
 test("packing checklist shows names and file counts inside the card", async ({

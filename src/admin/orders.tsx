@@ -1,3 +1,4 @@
+import { OrderFilesPanel } from "../components/order-files-panel";
 import { AmountInput } from "../components/amount-input";
 import { SearchSuggestions } from "../components/search-suggestions";
 import { growthRequest } from "../growth/client";
@@ -678,8 +679,10 @@ export function AdminOrderDetail() {
       )}
       <div className="detail-grid">
         <div>
-          <Panel
+          <OrderFilesPanel
+            key={order.id}
             title="打印文件与任务"
+            files={order.files}
             action={
               <Link className="text-link" to={`${ADMIN}/print?order=${id}`}>
                 去打印中心
@@ -734,7 +737,7 @@ export function AdminOrderDetail() {
                 </div>
               </div>
             ))}
-          </Panel>
+          </OrderFilesPanel>
           <DeliveryProofPanel
             key={`${order.id}:${generation}:${order.proof?.deliveredAt || ""}`}
             proof={order.proof}
