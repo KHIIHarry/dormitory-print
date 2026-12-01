@@ -3279,6 +3279,14 @@ input[type="date"],
   width: 100%;
   margin-bottom: 15px;
 }
+.order-proof-gallery {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+.order-proof-gallery:has(> :nth-child(2)) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+}
 .order-delivery-proof .proof-image {
   display: block;
   width: auto;

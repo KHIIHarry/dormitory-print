@@ -52,6 +52,7 @@ from .core import (
     touch,
 )
 from .db import get_db
+from .proof_photos import proof_uses_photo
 from .models import (
     AccessGrant,
     Account,
@@ -635,7 +636,7 @@ def _asset_proof_orders(db, asset_id: str) -> list[Order]:
     """
     return list(db.scalars(
         select(Order).join(DeliveryProof, DeliveryProof.order_id == Order.id)
-        .where(DeliveryProof.photo_asset_id == asset_id,
+        .where(proof_uses_photo(asset_id),
                DeliveryProof.active.is_(True))
         .order_by(DeliveryProof.created_at, DeliveryProof.id)))
 

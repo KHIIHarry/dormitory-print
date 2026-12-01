@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
-  Image,
   LocateFixed,
   LogOut,
   MapPin,
@@ -20,9 +19,7 @@ import {
   ShieldCheck,
   TriangleAlert,
   Truck,
-  Upload,
   User,
-  X,
 } from "lucide-react";
 import { DEMO, useStore } from "../lib/store";
 import { isUncertainSubmission, mutation, now, request } from "../lib/api";
@@ -41,7 +38,7 @@ import {
   PageHeading,
   Panel,
 } from "../components/ui";
-import { Progress, RefreshStatus, ResourceSkeleton } from "../components/feedback";
+import { RefreshStatus, ResourceSkeleton } from "../components/feedback";
 import { OrderOriginIndicator } from "../components/order-origin-icon";
 import { DeliveryDateField } from "../components/delivery-date-field";
 import { useIdentity } from "../growth/identity";
@@ -53,12 +50,12 @@ import {
   canAdminDeliver,
   locationLimits,
   parseProofResponse,
-  photoTransfer,
   proofScope,
   singleProofErrors,
   submissionErrorText,
 } from "./task-state";
 import { BatchProof, LocationExceptionRequest } from "./batch-proof";
+import { DeliveryPhotoPicker, useDeliveryPhotos } from "./delivery-photos";
 import { DeliveryProofPanel } from "../components/delivery-proof";
 import "./batch-proof.css";
 
@@ -570,9 +567,6 @@ function DeliveryProofForm() {
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState("");
   const [useApprovedLocation, setUseApprovedLocation] = useState(false);
-  const [photo, setPhoto] = useState<{ id: string; url: string } | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [photoError, setPhotoError] = useState("");
   const [skipPhoto, setSkipPhoto] = useState(false);
   const [photoReason, setPhotoReason] = useState("");
   const [skipLocation, setSkipLocation] = useState(false);
@@ -583,38 +577,29 @@ function DeliveryProofForm() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
-  const input = useRef<HTMLInputElement>(null);
   const { generation, staff } = useIdentity();
   const locationTask = useRef(new DeviceTask());
-  const photoTask = useRef(new DeviceTask());
   const submitTask = useRef(new DeviceTask());
-  const [transfer, setTransfer] = useState<{
-    value?: number;
-    label: string;
-  } | null>(null);
-  const [uploadHint, setUploadHint] = useState(false);
-  useEffect(() => {
-    if (!uploading) {
-      setUploadHint(false);
-      return;
-    }
-    const timer = setTimeout(() => setUploadHint(true), 350);
-    return () => clearTimeout(timer);
-  }, [uploading]);
   useEffect(
     () => () => {
       locationTask.current.cancel();
-      photoTask.current.cancel();
       submitTask.current.cancel();
     },
     [order?.id, role, generation],
   );
+  const assignmentId =
+    order?.deliveryAssignmentId ||
+    order?.assignment?.id ||
+    (DEMO && order ? `demo-assignment-${order.id}` : "");
+  const identity = staff?.id || (DEMO ? "demo" : null);
+  const photoDraft = useDeliveryPhotos(
+    assignmentId && assignmentId !== batch?.id && identity && order
+      ? JSON.stringify([identity, "single", assignmentId, batch?.publicationWithdrawnAt])
+      : null,
+    assignmentId === batch?.id ? "" : assignmentId,
+  );
   if (!order) return <UnavailableCourierTask />;
   const delivery = order;
-  const assignmentId =
-    delivery.deliveryAssignmentId ||
-    delivery.assignment?.id ||
-    (DEMO ? `demo-assignment-${order.id}` : "");
   const approval = approvedLocationException(delivery);
   const usingApprovedLocation = useApprovedLocation && !!approval;
   const adminCapable = canAdminDeliver(role, staff?.capabilities);
@@ -661,61 +646,11 @@ function DeliveryProofForm() {
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
     );
   };
-  const upload = async (file: File) => {
-    if (!assignmentId || assignmentId === batch?.id) {
-      setPhotoError("服务端未返回真实配送执行ID，请刷新后重试");
-      return;
-    }
-    const token = photoTask.current.start();
-    if (token === undefined) return;
-    setTransfer(null);
-    setUploading(true);
-    setPhotoError("");
-    try {
-      if (!file.type.startsWith("image/"))
-        throw new Error("请选择图片格式的交付照片");
-      if (DEMO)
-        setPhoto({ id: crypto.randomUUID(), url: URL.createObjectURL(file) });
-      else {
-        const fd = new FormData();
-        fd.append("file", file);
-        fd.append("purpose", "DELIVERY_PROOF");
-        fd.append("deliveryAssignmentId", assignmentId);
-        const result = await request<{ assetId: string; url: string }>(
-          "/assets",
-          {
-            method: "POST",
-            body: fd,
-            onUploadProgress: ({ loaded, total }) => {
-              if (photoTask.current.current(token))
-                setTransfer(photoTransfer(loaded, total));
-            },
-            onUploadComplete: () => {
-              if (photoTask.current.current(token))
-                setTransfer({
-                  value: 100,
-                  label: "照片已传输，等待服务端确认…",
-                });
-            },
-          },
-        );
-        if (!photoTask.current.current(token)) return;
-        setPhoto({ id: result.assetId, url: result.url });
-      }
-      if (photoTask.current.current(token)) setSkipPhoto(false);
-    } catch (e) {
-      if (!photoTask.current.current(token)) return;
-      setPhotoError(submissionErrorText(e));
-    } finally {
-      if (photoTask.current.finish(token)) {
-        setUploading(false);
-        setTransfer(null);
-      }
-    }
-  };
   const submit = async () => {
+    if (photoDraft.pending) return;
+    const photoIds = photoDraft.ready.map((photo) => photo.assetId);
     const issues = singleProofErrors(role || "COURIER", {
-      photo: !!photo,
+      photo: photoIds.length > 0,
       skipPhotoReason: skipPhoto ? photoReason : "",
       position: usingApprovedLocation ? null : position,
       skipLocationReason: adminCapable && skipLocation ? locationReason : "",
@@ -738,7 +673,8 @@ function DeliveryProofForm() {
     const payload = {
       expectedVersion: order.version,
       deliveryAssignmentId: assignmentId,
-      photoAssetId: photo?.id || null,
+      photoAssetId: photoIds[0] || null,
+      ...(photoIds.length > 1 ? { photoAssetIds: photoIds } : {}),
       skipPhotoReason: skipPhoto ? photoReason : null,
       position: usingApprovedLocation ? null : position,
       locationFailureCode: adminCapable && skipLocation ? adminCode : null,
@@ -746,8 +682,10 @@ function DeliveryProofForm() {
       placementNote: note,
     };
     if (DEMO) {
+      const photoUrls = photoDraft.ready.map((photo) => URL.createObjectURL(photo.file));
       const proof: Proof = {
-        photoUrl: photo?.url,
+        photoUrl: photoUrls[0],
+        photoUrls,
         skipPhotoReason: skipPhoto ? photoReason : undefined,
         position: usingApprovedLocation ? undefined : position || undefined,
         skipLocationReason:
@@ -779,6 +717,7 @@ function DeliveryProofForm() {
         }))
       ) {
         if (!submitTask.current.current(token)) return;
+        photoDraft.clear();
         toast("交付已确认，凭证已更新");
         nav(`/courier/orders/${order.id}`);
       }
@@ -796,10 +735,11 @@ function DeliveryProofForm() {
         ...state,
         orders: state.orders.map((item) =>
           item.id === order.id
-            ? applyConfirmedOrder(item, confirmed, photo?.url)
+            ? applyConfirmedOrder(item, confirmed, photoDraft.ready[0]?.url)
             : item,
         ),
       }));
+      photoDraft.clear();
       toast("服务端已确认交付，凭证已更新");
       nav(`/courier/orders/${order.id}`);
     } catch (error) {
@@ -988,76 +928,14 @@ function DeliveryProofForm() {
         )}
       </Panel>
       <Panel title="记录交付照片">
-        <input
-          ref={input}
-          type="file"
-          hidden
-          accept="image/*"
-          capture="environment"
-          onChange={(e) =>
-            e.target.files?.[0] && void upload(e.target.files[0])
-          }
-        />
-        {photo ? (
-          <div className="delivery-photo-preview">
-            <img src={photo.url} alt="已上传的交付照片" />
-            <span>
-              <CheckCircle2 size={15} />
-              照片已就绪
-            </span>
-            <button
-              className="icon-btn"
-              aria-label="移除交付照片"
-              onClick={() => {
-                if (photo.url.startsWith("blob:"))
-                  URL.revokeObjectURL(photo.url);
-                setPhoto(null);
-              }}
-            >
-              <X size={17} />
-            </button>
-          </div>
-        ) : (
-          <button
-            className="capture-area"
-            disabled={uploading || !available}
-            onClick={() => input.current?.click()}
-          >
-            <span
-              style={{
-                width: 35,
-                height: 35,
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              {uploading && uploadHint ? (
-                <Progress
-                  ring
-                  value={transfer?.value}
-                  label={transfer?.label || "正在准备照片…"}
-                />
-              ) : (
-                <Camera size={35} />
-              )}
-            </span>
-            <strong>拍照记录资料放置位置</strong>
-            <span>优先调用相机，也可以从相册选择</span>
-          </button>
-        )}
-        {photoError && <Notice type="error" reveal>{photoError}</Notice>}
+        <DeliveryPhotoPicker draft={photoDraft} disabled={busy || !available} skip={skipPhoto} />
         <label className="checkbox-label">
           <input
             type="checkbox"
             checked={skipPhoto}
             onChange={(e) => {
               setSkipPhoto(e.target.checked);
-              if (e.target.checked) {
-                photoTask.current.cancel();
-                setUploading(false);
-                setPhoto(null);
-              }
+              if (e.target.checked) photoDraft.clear();
             }}
           />
           因特殊情况无法拍照，填写免拍照原因
@@ -1093,7 +971,7 @@ function DeliveryProofForm() {
       <div className="courier-action-stack">
         <Button
           busy={busy}
-          disabled={busy || uploading || !available}
+          disabled={busy || photoDraft.pending || !available}
           onClick={submit}
         >
           <CheckCircle2 size={18} />

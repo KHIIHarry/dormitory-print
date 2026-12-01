@@ -5,7 +5,8 @@ import type { Proof } from "../lib/types";
 import { Button, Modal, Panel } from "./ui";
 import "./delivery-proof.css";
 
-function ProofPhoto({ src }: { src: string }) {
+function ProofPhoto({ src, line }: { src: string; line?: number }) {
+  const previewLabel = line ? `查看第 ${line} 张交付照片大图` : "查看交付照片大图";
   const [status, setStatus] = useState<"loading" | "ready" | "failed">(
     "loading",
   );
@@ -24,7 +25,7 @@ function ProofPhoto({ src }: { src: string }) {
         <button
           type="button"
           className="delivery-proof-photo-button"
-          aria-label="查看交付照片大图"
+          aria-label={previewLabel}
           disabled={status !== "ready"}
           hidden={status === "failed"}
           onClick={(event) => {
@@ -95,6 +96,16 @@ function ProofPhoto({ src }: { src: string }) {
   );
 }
 
+const proofAssetUrl = (assetId: string) =>
+  `${(import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(/\/$/, "")}/assets/${encodeURIComponent(assetId)}/content`;
+
+export function proofPhotoSources(proof?: Proof): string[] {
+  if (proof?.photoUrls?.length) return proof.photoUrls;
+  if (proof?.photoAssetIds?.length) return proof.photoAssetIds.map(proofAssetUrl);
+  if (proof?.photoUrl) return [proof.photoUrl];
+  return proof?.photoAssetId ? [proofAssetUrl(proof.photoAssetId)] : [];
+}
+
 /** Read-only view of server facts, shared by the existing staff order details. */
 export function DeliveryProofPanel({
   proof,
@@ -104,11 +115,7 @@ export function DeliveryProofPanel({
   delivered?: boolean;
 }) {
   if (!proof && !delivered) return null;
-  const src =
-    proof?.photoUrl ||
-    (proof?.photoAssetId
-      ? `${(import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(/\/$/, "")}/assets/${encodeURIComponent(proof.photoAssetId)}/content`
-      : "");
+  const photos = proofPhotoSources(proof);
   const position = proof?.position;
   const hasPosition =
     position &&
@@ -123,8 +130,12 @@ export function DeliveryProofPanel({
         </div>
       ) : (
         <div className="delivery-proof-layout">
-          {src ? (
-            <ProofPhoto key={src} src={src} />
+          {photos.length ? (
+            <div className="delivery-proof-gallery">
+              {photos.map((src, index) => (
+                <ProofPhoto key={src} src={src} line={photos.length > 1 ? index + 1 : undefined} />
+              ))}
+            </div>
           ) : (
             <div className="delivery-proof-photo-exception">
               <ImageOff size={24} aria-hidden="true" />

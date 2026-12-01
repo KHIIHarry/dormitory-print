@@ -69,6 +69,8 @@ export type Position = {
 };
 export type Proof = {
   photoUrl?: string;
+  photoUrls?: string[];
+  photoAssetIds?: string[];
   photoAssetId?: string | null;
   skipPhotoReason?: string;
   position?: Position;

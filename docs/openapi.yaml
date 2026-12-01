@@ -1580,7 +1580,7 @@
       },
       "BatchDeliveryProofInput": {
         "additionalProperties": false,
-        "description": "One courier-owned photo and placement note shared by selected assignments.",
+        "description": "Courier-owned photos and a placement note shared by selected assignments.",
         "properties": {
           "items": {
             "items": {
@@ -1594,6 +1594,8 @@
           "photoAssetId": {
             "anyOf": [
               {
+                "maxLength": 64,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -1601,6 +1603,16 @@
               }
             ],
             "title": "Photoassetid"
+          },
+          "photoAssetIds": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Photoassetids",
+            "type": "array"
           },
           "placementNote": {
             "anyOf": [
@@ -6020,6 +6032,8 @@
           "photoAssetId": {
             "anyOf": [
               {
+                "maxLength": 64,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -6027,6 +6041,16 @@
               }
             ],
             "title": "Photoassetid"
+          },
+          "photoAssetIds": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Photoassetids",
+            "type": "array"
           },
           "placementNote": {
             "anyOf": [
@@ -19581,6 +19605,13 @@
             ],
             "title": "Photourl"
           },
+          "photoUrls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Photourls",
+            "type": "array"
+          },
           "placementNote": {
             "default": "",
             "title": "Placementnote",
@@ -19692,6 +19723,13 @@
               }
             ],
             "title": "Photoassetid"
+          },
+          "photoAssetIds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Photoassetids",
+            "type": "array"
           },
           "placementNote": {
             "anyOf": [
@@ -34372,7 +34410,7 @@
     },
     "/courier/batches/{batch_id}/delivery-proofs/batch": {
       "post": {
-        "description": "Submit one shared photo for many assignments in one all-or-nothing commit.\n\nThe lock order matches every other delivery write path: orders sorted by\nid, assignments sorted by id, then the batch row.  Every input is validated\nbefore the first proof fact is emitted; one stale version, guard, photo or\nlocation therefore rolls the whole selection back.",
+        "description": "Submit shared photos for many assignments in one all-or-nothing commit.\n\nThe lock order matches every other delivery write path: orders sorted by\nid, assignments sorted by id, then the batch row.  Every input is validated\nbefore the first proof fact is emitted; one stale version, guard, photo or\nlocation therefore rolls the whole selection back.",
         "operationId": "courier_batch_proofs_api_v1_courier_batches__batch_id__delivery_proofs_batch_post",
         "parameters": [
           {

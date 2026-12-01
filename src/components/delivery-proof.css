@@ -184,3 +184,13 @@
     gap: 28px;
   }
 }
+
+
+.delivery-proof-gallery {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+.delivery-proof-gallery:has(> :nth-child(2)) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+}

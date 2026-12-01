@@ -122,6 +122,7 @@ from .delivery_schemas import (
     to_shanghai_hhmm,
     to_shanghai_window,
 )
+from .proof_photos import proof_photo_ids
 from .models import (
     Account,
     Asset,
@@ -134,6 +135,7 @@ from .models import (
     DeliveryChange,
     DeliveryGroup,
     DeliveryProof,
+    DeliveryProofPhoto,
     DeliverySlot,
     Location,
     Order,
@@ -553,6 +555,7 @@ def _proof_view(db, proof: DeliveryProof) -> dict:
         'orderId': proof.order_id,
         'assignmentId': proof.assignment_id,
         'photoAssetId': proof.photo_asset_id,
+        'photoAssetIds': proof_photo_ids(db, proof),
         'skipPhotoReason': data.get('skipPhotoReason'),
         'position': data.get('position'),
         'skipLocationReason': data.get('skipLocationReason'),
@@ -2680,7 +2683,7 @@ def _record_delivery_proof(
     assignment: DeliveryAssignment,
     batch: DeliveryBatch,
     actor: Actor,
-    photo_asset_id: str | None,
+    photo_ids: list[str],
     photo_reason: str,
     placement_note: str,
     position,
@@ -2697,6 +2700,7 @@ def _record_delivery_proof(
     now = utcnow()
     position_data = (position.model_dump(by_alias=True, mode='json')
                      if position is not None else None)
+    photo_asset_id = photo_ids[0] if photo_ids else None
     proof = DeliveryProof(
         order_id=order.id, assignment_id=assignment.id,
         photo_asset_id=photo_asset_id, active=True,
@@ -2717,6 +2721,10 @@ def _record_delivery_proof(
         })
     db.add(proof)
     db.flush()
+    db.add_all(
+        DeliveryProofPhoto(proof_id=proof.id, position=position, asset_id=asset_id)
+        for position, asset_id in enumerate(photo_ids[1:], start=2)
+    )
 
     if not (batch.data or {}).get('firstDeliveredAt'):
         batch.data = {**(batch.data or {}), 'firstDeliveredAt': now.isoformat()}
@@ -2777,12 +2785,13 @@ def courier_proof(order_id: str, payload: DeliveryProofInput, db=Depends(get_db)
         raise DomainError('PROOF_ALREADY_SUBMITTED', '该配送执行已有有效交付凭证', 409,
                           {'proofId': existing.id})
 
+    photo_ids = payload.photo_ids
     photo_reason = (payload.skip_photo_reason or '').strip()
     location_reason = (payload.skip_location_reason or '').strip()
     approved = _approved_location_exception(db, assignment)
     shape_errors = proof_shape_errors(
         role='ADMIN' if _is_admin(actor) else 'COURIER',
-        has_photo=bool(payload.photo_asset_id),
+        has_photo=bool(photo_ids),
         skip_photo_reason=photo_reason,
         has_position=payload.position is not None,
         skip_location_reason=location_reason,
@@ -2792,8 +2801,8 @@ def courier_proof(order_id: str, payload: DeliveryProofInput, db=Depends(get_db)
     if shape_errors:
         raise DomainError('PROOF_INVALID', '交付凭证不符合要求', 422,
                           {'blockers': shape_errors})
-    if payload.photo_asset_id:
-        asset = db.scalar(select(Asset).where(Asset.id == payload.photo_asset_id).with_for_update())
+    for asset_id in sorted(photo_ids):
+        asset = db.scalar(select(Asset).where(Asset.id == asset_id).with_for_update())
         if (asset is None or asset.deleted_at is not None or asset.status != 'READY'
                 or not (asset.mime or '').startswith('image/')):
             raise DomainError('PHOTO_INVALID', '交付照片尚未就绪或不是图片', 422)
@@ -2815,7 +2824,7 @@ def courier_proof(order_id: str, payload: DeliveryProofInput, db=Depends(get_db)
                               {'blockers': errors})
     proof, now = _record_delivery_proof(
         db, order=order, assignment=assignment, batch=batch, actor=actor,
-        photo_asset_id=payload.photo_asset_id, photo_reason=photo_reason,
+        photo_ids=photo_ids, photo_reason=photo_reason,
         placement_note=(payload.placement_note or '').strip(),
         position=payload.position, location_reason=location_reason,
         location_failure_code=payload.location_failure_code, approved=approved)
@@ -2830,7 +2839,7 @@ def courier_proof(order_id: str, payload: DeliveryProofInput, db=Depends(get_db)
             touch(refreshed)
     audit(db, actor, 'DELIVERY_PROOF_SUBMITTED', 'ORDER', order.id,
           data={'assignmentId': assignment.id, 'proofId': proof.id,
-                'hasPhoto': bool(payload.photo_asset_id),
+                'hasPhoto': bool(photo_ids),
                 'hasPosition': payload.position is not None,
                 'locationExceptionId': approved.id if approved else None})
     return ok({'order': _delivery_order_view(db, order, actor),
@@ -2896,7 +2905,7 @@ def _validate_batch_photo(db, actor: Actor, batch: DeliveryBatch, photo_asset_id
              response_model=Envelope[BatchDeliveryProofResultView])
 def courier_batch_proofs(batch_id: str, payload: BatchDeliveryProofInput,
                          db=Depends(get_db), actor: Actor = Depends(actor_dep)):
-    """Submit one shared photo for many assignments in one all-or-nothing commit.
+    """Submit shared photos for many assignments in one all-or-nothing commit.
 
     The lock order matches every other delivery write path: orders sorted by
     id, assignments sorted by id, then the batch row.  Every input is validated
@@ -2972,6 +2981,7 @@ def courier_batch_proofs(batch_id: str, payload: BatchDeliveryProofInput,
         raise DomainError('BUILDING_MISMATCH', '一次批量交付只能选择同一楼栋的订单', 409,
                           {'buildings': sorted(building_keys)})
 
+    photo_ids = payload.photo_ids
     photo_reason = (payload.skip_photo_reason or '').strip()
     placement_note = (payload.placement_note or '').strip()
     max_age, max_accuracy = _workflow_limits(db)
@@ -2982,7 +2992,7 @@ def courier_batch_proofs(batch_id: str, payload: BatchDeliveryProofInput,
         approved_by_order[order.id] = approved
         shape_errors = proof_shape_errors(
             role='ADMIN' if _is_admin(actor) else 'COURIER',
-            has_photo=bool(payload.photo_asset_id),
+            has_photo=bool(photo_ids),
             skip_photo_reason=photo_reason,
             has_position=item.position is not None,
             skip_location_reason=(item.skip_location_reason or '').strip(),
@@ -2999,15 +3009,16 @@ def courier_batch_proofs(batch_id: str, payload: BatchDeliveryProofInput,
                 raise DomainError('LOCATION_INVALID', '设备定位不符合新鲜度或精度要求', 422,
                                   {'orderId': order.id, 'blockers': errors})
 
-    _validate_batch_photo(db, actor, batch, payload.photo_asset_id,
-                          [assignment for _, assignment in selected])
+    selected_assignments = [assignment for _, assignment in selected]
+    for asset_id in sorted(photo_ids):
+        _validate_batch_photo(db, actor, batch, asset_id, selected_assignments)
 
     proofs: list[DeliveryProof] = []
     delivered_at = now
     for item, (order, assignment) in zip(payload.items, selected):
         proof, delivered_at = _record_delivery_proof(
             db, order=order, assignment=assignment, batch=batch, actor=actor,
-            photo_asset_id=payload.photo_asset_id, photo_reason=photo_reason,
+            photo_ids=photo_ids, photo_reason=photo_reason,
             placement_note=placement_note, position=item.position,
             location_reason=(item.skip_location_reason or '').strip(),
             location_failure_code=item.location_failure_code,
@@ -3023,7 +3034,7 @@ def courier_batch_proofs(batch_id: str, payload: BatchDeliveryProofInput,
         audit(db, actor, 'DELIVERY_PROOF_SUBMITTED', 'ORDER', order.id,
               data={'assignmentId': assignment.id, 'proofId': proof.id,
                     'batchId': batch.id, 'batchProof': True,
-                    'hasPhoto': bool(payload.photo_asset_id),
+                    'hasPhoto': bool(photo_ids),
                     'hasPosition': any(item.position is not None
                                        for item in payload.items
                                        if item.order_id == order.id),

@@ -64,6 +64,7 @@ import {
   PriceRows,
   SectionLink,
 } from "../components/ui";
+import { proofPhotoSources } from "../components/delivery-proof";
 import { RefreshStatus, ResourceSkeleton } from "../components/feedback";
 import type { Order } from "../lib/types";
 import {
@@ -1078,18 +1079,20 @@ const ARRANGEMENT_LABELS: Record<string, string> = {
 };
 
 function OrderDeliveryProof({ proof }: { proof: NonNullable<Order["proof"]> }) {
+  const photos = proofPhotoSources(proof);
   return (
     <Panel title="交付凭证" className="order-delivery-proof">
       <p className="order-proof-placement">
         <strong>摆放说明</strong>
         <span>{proof.placementNote || "无补充说明"}</span>
       </p>
-      {proof.photoUrl ? (
-        <img
-          className="proof-image"
-          src={proof.photoUrl}
-          alt="资料实际交付照片"
-        />
+      {photos.length ? (
+        <div className="order-proof-gallery">
+          {photos.map((src, index) => (
+            <img key={src} className="proof-image" src={src}
+              alt={photos.length > 1 ? `资料实际交付照片 ${index + 1}` : "资料实际交付照片"} />
+          ))}
+        </div>
       ) : (
         <Notice>
           {proof.skipPhotoReason

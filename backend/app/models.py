@@ -448,6 +448,20 @@ class DeliveryProof(Entity, Base):
     __table_args__ = (Index('uq_current_delivery_proof','assignment_id',unique=True,postgresql_where=text('active = true'),sqlite_where=text('active = 1')),)
 
 
+class DeliveryProofPhoto(Base):
+    """Additional ordered photos. The first stays in DeliveryProof.photo_asset_id."""
+
+    __tablename__ = 'delivery_proof_photos'
+    proof_id: Mapped[str] = mapped_column(
+        ForeignKey('delivery_proofs.id', ondelete='CASCADE'), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[str] = mapped_column(ForeignKey('assets.id'), index=True)
+    __table_args__ = (
+        CheckConstraint('position BETWEEN 2 AND 5', name='ck_delivery_proof_photo_position'),
+        UniqueConstraint('proof_id', 'asset_id', name='uq_delivery_proof_photo_asset'),
+    )
+
+
 class DeliveryChange(Entity, Base):
     """Durable public-facing delivery arrangement change/event history.
 

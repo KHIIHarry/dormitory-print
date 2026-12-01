@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date as date_type
 from datetime import datetime, time, timedelta, timezone
-from typing import Literal
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import Field, field_validator, model_validator
@@ -496,10 +496,28 @@ class CampusMapPublishInput(DTO):
     expected_version: int = Field(ge=1)
 
 
-class DeliveryProofInput(DTO):
+class ProofPhotoInput(DTO):
+    photo_asset_id: str | None = Field(default=None, min_length=1, max_length=64)
+    photo_asset_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        default_factory=list, max_length=5,
+    )
+
+    @model_validator(mode='after')
+    def _consistent_photos(self):
+        if len(set(self.photo_asset_ids)) != len(self.photo_asset_ids):
+            raise ValueError('交付照片不能重复')
+        if self.photo_asset_id and self.photo_asset_ids and self.photo_asset_id != self.photo_asset_ids[0]:
+            raise ValueError('第一张照片与 photoAssetId 不一致')
+        return self
+
+    @property
+    def photo_ids(self) -> list[str]:
+        return self.photo_asset_ids or ([self.photo_asset_id] if self.photo_asset_id else [])
+
+
+class DeliveryProofInput(ProofPhotoInput):
     expected_version: int = Field(ge=1)
     delivery_assignment_id: str = Field(min_length=1, max_length=64)
-    photo_asset_id: str | None = None
     skip_photo_reason: str | None = Field(default=None, max_length=1000)
     position: PositionInput | None = None
     location_failure_code: str | None = Field(default=None, max_length=48)
@@ -517,10 +535,9 @@ class BatchDeliveryProofItem(DTO):
     skip_location_reason: str | None = Field(default=None, max_length=1000)
 
 
-class BatchDeliveryProofInput(DTO):
-    """One courier-owned photo and placement note shared by selected assignments."""
+class BatchDeliveryProofInput(ProofPhotoInput):
+    """Courier-owned photos and a placement note shared by selected assignments."""
 
-    photo_asset_id: str | None = None
     skip_photo_reason: str | None = Field(default=None, max_length=1000)
     placement_note: str | None = Field(default=None, max_length=500)
     items: list[BatchDeliveryProofItem] = Field(min_length=1, max_length=100)
@@ -791,6 +808,7 @@ class ProofView(DTO):
     order_id: str
     assignment_id: str
     photo_asset_id: str | None = None
+    photo_asset_ids: list[str] = Field(default_factory=list)
     skip_photo_reason: str | None = None
     position: dict | None = None
     skip_location_reason: str | None = None

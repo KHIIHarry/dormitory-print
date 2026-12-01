@@ -2677,7 +2677,7 @@ export interface paths {
         put?: never;
         /**
          * Courier Batch Proofs
-         * @description Submit one shared photo for many assignments in one all-or-nothing commit.
+         * @description Submit shared photos for many assignments in one all-or-nothing commit.
          *
          *     The lock order matches every other delivery write path: orders sorted by
          *     id, assignments sorted by id, then the batch row.  Every input is validated
@@ -4346,13 +4346,15 @@ export interface components {
         };
         /**
          * BatchDeliveryProofInput
-         * @description One courier-owned photo and placement note shared by selected assignments.
+         * @description Courier-owned photos and a placement note shared by selected assignments.
          */
         BatchDeliveryProofInput: {
             /** Items */
             items: components["schemas"]["BatchDeliveryProofItem"][];
             /** Photoassetid */
             photoAssetId?: string | null;
+            /** Photoassetids */
+            photoAssetIds?: string[];
             /** Placementnote */
             placementNote?: string | null;
             /** Skipphotoreason */
@@ -5894,6 +5896,8 @@ export interface components {
             locationFailureCode?: string | null;
             /** Photoassetid */
             photoAssetId?: string | null;
+            /** Photoassetids */
+            photoAssetIds?: string[];
             /** Placementnote */
             placementNote?: string | null;
             position?: components["schemas"]["PositionInput"] | null;
@@ -10610,6 +10614,8 @@ export interface components {
             locationFailureCode?: string | null;
             /** Photourl */
             photoUrl?: string | null;
+            /** Photourls */
+            photoUrls?: string[];
             /**
              * Placementnote
              * @default
@@ -10647,6 +10653,8 @@ export interface components {
             orderId: string;
             /** Photoassetid */
             photoAssetId?: string | null;
+            /** Photoassetids */
+            photoAssetIds?: string[];
             /** Placementnote */
             placementNote?: string | null;
             /** Position */

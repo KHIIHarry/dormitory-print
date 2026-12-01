@@ -12,12 +12,12 @@ import {
   batchProofPath,
   buildBatchProofPayload,
   canAdminDeliver,
-  photoTransfer,
   submissionErrorText,
   type CourierBatchView,
   type DeliveryOrderView,
   type LocationLimits,
 } from "./task-state";
+import { DeliveryPhotoPicker, useDeliveryPhotos } from "./delivery-photos";
 import "./batch-proof.css";
 
 type BatchDetail = { batch: CourierBatchView; orders: DeliveryOrderView[] };
@@ -33,7 +33,7 @@ type BatchProofProps = {
 };
 
 /**
- * One shared photo + one atomic batch request. The component never loops
+ * Shared photos and one atomic batch request. The component never loops
  * single-order proof calls and never substitutes a batch id for an assignment.
  */
 export function BatchProof({
@@ -52,11 +52,6 @@ export function BatchProof({
   const [position, setPosition] = useState<Position | null>(null);
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState("");
-  const [photo, setPhoto] = useState<{ id: string; url: string } | null>(null);
-  const [photoAnchor, setPhotoAnchor] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [transferLabel, setTransferLabel] = useState("");
-  const [photoError, setPhotoError] = useState("");
   const [skipPhoto, setSkipPhoto] = useState(false);
   const [photoReason, setPhotoReason] = useState("");
   const [note, setNote] = useState("");
@@ -69,10 +64,7 @@ export function BatchProof({
   const [success, setSuccess] = useState("");
   const { staff } = useIdentity();
   const adminCapable = canAdminDeliver(role, staff?.capabilities);
-  const photoTask = useRef(new DeviceTask());
   const submitTask = useRef(new DeviceTask());
-  const fileInput = useRef<HTMLInputElement>(null);
-  const objectUrl = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     const next = await request<BatchDetail>(`/courier/batches/${batchId}`);
@@ -95,9 +87,7 @@ export function BatchProof({
       });
     return () => {
       alive = false;
-      photoTask.current.cancel();
       submitTask.current.cancel();
-      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
     };
   }, [load]);
 
@@ -128,24 +118,13 @@ export function BatchProof({
   const firstSelected = selectedOrders[0];
   const anchorAssignment = firstSelected ? assignmentIdFor(firstSelected) : "";
 
-  // The shared photo is anchored to the first selected real assignment. Server
-  // scope checks reject an anchor outside the submitted selection, so a
-  // selection change that moves the anchor requires a fresh upload.
-  useEffect(() => {
-    if (
-      !photo ||
-      !photoAnchor ||
-      !anchorAssignment ||
-      photoAnchor === anchorAssignment
-    )
-      return;
-    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-    objectUrl.current = null;
-    setPhoto(null);
-    setPhotoAnchor("");
-    setTransferLabel("");
-    setPhotoError("共享照片按首个订单的配送执行登记；订单顺序变化后请重新上传");
-  }, [anchorAssignment, photo, photoAnchor]);
+  const identity = staff?.id || (DEMO ? "demo" : null);
+  const photoDraft = useDeliveryPhotos(
+    identity && detail
+      ? JSON.stringify([identity, "batch", batchId, buildingId, detail.batch.publicationWithdrawnAt])
+      : null,
+    anchorAssignment === batchId ? "" : anchorAssignment,
+  );
   const approvedSelected = selectedOrders.filter(
     (order) => approvedLocationException(order) !== null,
   ).length;
@@ -188,75 +167,8 @@ export function BatchProof({
     );
   };
 
-  const pickPhoto = async (file: File | undefined) => {
-    if (!file) return;
-    setPhotoError("");
-    if (!file.type.startsWith("image/")) {
-      setPhotoError("请选择照片文件");
-      return;
-    }
-    if (!firstSelected || !anchorAssignment) {
-      setPhotoError("请先选择至少一个可交付订单，再上传共享照片");
-      return;
-    }
-    if (anchorAssignment === batchId) {
-      setPhotoError("缺少真实配送执行ID，请刷新后重试");
-      return;
-    }
-    if (DEMO) {
-      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-      objectUrl.current = URL.createObjectURL(file);
-      setPhoto({ id: `demo-asset-${file.name}`, url: objectUrl.current });
-      setPhotoAnchor(anchorAssignment);
-      return;
-    }
-    const token = photoTask.current.start();
-    if (token === undefined) return;
-    setUploading(true);
-    setTransferLabel("正在上传照片…");
-    const form = new FormData();
-    form.append("file", file);
-    form.append("purpose", "DELIVERY_PROOF");
-    form.append("deliveryAssignmentId", anchorAssignment);
-    try {
-      const asset = await request<{ assetId: string; url?: string }>(
-        "/assets",
-        {
-          method: "POST",
-          body: form,
-          onUploadProgress: (progress) => {
-            if (!photoTask.current.current(token)) return;
-            setTransferLabel(
-              photoTransfer(progress.loaded, progress.total).label,
-            );
-          },
-        },
-      );
-      if (!photoTask.current.current(token)) return;
-      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-      objectUrl.current = URL.createObjectURL(file);
-      setPhoto({ id: asset.assetId, url: asset.url || objectUrl.current });
-      setPhotoAnchor(anchorAssignment);
-      setTransferLabel("照片已上传，提交后由服务端确认");
-    } catch (error) {
-      if (!photoTask.current.current(token)) return;
-      setPhotoError(submissionErrorText(error));
-    } finally {
-      if (photoTask.current.finish(token)) setUploading(false);
-    }
-  };
-
-  const removePhoto = () => {
-    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-    objectUrl.current = null;
-    setPhoto(null);
-    setPhotoAnchor("");
-    setTransferLabel("");
-    if (fileInput.current) fileInput.current.value = "";
-  };
-
   const submit = async () => {
-    if (busy) return;
+    if (busy || photoDraft.pending) return;
     setErrors([]);
     setSuccess("");
     setBusy(true);
@@ -272,7 +184,7 @@ export function BatchProof({
       (fresh.batch.publicationWithdrawnAt ?? null) !==
       (detail?.batch.publicationWithdrawnAt ?? null)
     ) {
-      removePhoto();
+      photoDraft.clear();
       setPosition(null);
       setNote("");
       setSkipPhoto(false);
@@ -292,7 +204,7 @@ export function BatchProof({
       buildingId,
       orders: freshOrders,
       selectedIds: chosen,
-      photoAssetId: photo?.id,
+      photoAssetIds: photoDraft.ready.map(({ assetId }) => assetId),
       skipPhotoReason: skipPhoto ? photoReason : "",
       placementNote: note,
       position,
@@ -330,7 +242,7 @@ export function BatchProof({
           : "服务端已确认批量送达，状态刷新失败，请返回后重新加载",
       );
       setSelected([]);
-      removePhoto();
+      photoDraft.clear();
       setSkipPhoto(false);
       setPhotoReason("");
       setNote("");
@@ -358,7 +270,7 @@ export function BatchProof({
   return (
     <Panel className="batch-proof" title={`${buildingName} · 批量送达`}>
       <p className="batch-proof-hint">
-        同一进行中批次、同一楼栋：勾选订单，共用一张交付照片，一次提交由服务端逐单校验并整批原子确认。
+        同一进行中批次、同一楼栋：勾选订单，共用 1–5 张交付照片，一次提交由服务端逐单校验并整批原子确认。
       </p>
       {loading ? (
         <p className="batch-proof-muted">正在获取最新订单状态…</p>
@@ -442,49 +354,15 @@ export function BatchProof({
           </ul>
 
           <section className="batch-proof-section">
-            <h3>交付照片（共用一张）</h3>
-            {photo ? (
-              <figure className="batch-proof-photo">
-                <img src={photo.url} alt="批量交付照片预览" />
-                <figcaption>{transferLabel || "已上传"}</figcaption>
-                <Button variant="text" onClick={removePhoto}>
-                  移除照片
-                </Button>
-              </figure>
-            ) : (
-              <>
-                <input
-                  ref={fileInput}
-                  className="batch-proof-file"
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={(event) => void pickPhoto(event.target.files?.[0])}
-                />
-                <Button
-                  variant="secondary"
-                  busy={uploading}
-                  busyLabel="正在上传…"
-                  onClick={() => fileInput.current?.click()}
-                >
-                  拍照或选择照片
-                </Button>
-                <p className="batch-proof-muted">
-                  照片只存储一次，并以首个勾选订单的真实配送执行ID登记；服务端会校验其与批次的关系。
-                </p>
-              </>
-            )}
-            {uploading ? (
-              <p className="batch-proof-muted">{transferLabel}</p>
-            ) : null}
-            {photoError ? <Notice type="error" reveal>{photoError}</Notice> : null}
+            <h3>共享交付照片</h3>
+            <DeliveryPhotoPicker draft={photoDraft} batch disabled={busy} skip={skipPhoto} />
             <label className="checkbox-label">
               <input
                 type="checkbox"
                 checked={skipPhoto}
                 onChange={(event) => {
                   setSkipPhoto(event.target.checked);
-                  if (event.target.checked) removePhoto();
+                  if (event.target.checked) photoDraft.clear();
                 }}
               />
               <span>本次无法拍照，填写免拍照原因</span>
@@ -594,9 +472,9 @@ export function BatchProof({
           <div className="button-row batch-proof-actions">
             <Button
               onClick={() => void submit()}
-              busy={busy || uploading}
+              busy={busy}
               busyLabel="正在提交…"
-              disabled={!selectedOrders.length}
+              disabled={!selectedOrders.length || photoDraft.pending}
             >
               确认批量送达（{selectedOrders.length} 单）
             </Button>

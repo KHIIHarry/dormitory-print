@@ -13,6 +13,7 @@ from .core import (Actor, AdminOrderPickup, DTO, DomainError, Envelope, actor_de
 from .db import get_db
 from .campuses import campus_is_open
 from .delivery_scope import ensure_slot_campus, location_campus_snapshot, order_campus_id
+from .proof_photos import proof_photo_ids
 from .models import (AccessGrant, Account, Artifact, Asset, AuditLog, BindingTask, BusinessException, DeliveryAssignment, DeliveryBatch,
     DeliveryProof, DeliverySlot, Location, Order, OrderFile, OrderRevision, PackingTask, Payment, Preparation,
     Principal, PrintAttempt, PrintTask, Quote, Receipt, ReceiptAdjustment, utcnow)
@@ -272,6 +273,7 @@ class PositionView(DTO):
 
 class ProofView(DTO):
     photo_url:str|None=None
+    photo_urls:list[str]=Field(default_factory=list)
     skip_photo_reason:str|None=None
     position:PositionView|None=None
     skip_location_reason:str|None=None
@@ -521,7 +523,8 @@ def order_view(db,order,actor):
     proof_view=None
     if proof and ('DELIVERY_PROOF_VIEW' in actions or actor.staff_role=='ADMIN'):
         p=proof.data or {}
-        proof_view={'photoUrl':f'/api/v1/assets/{proof.photo_asset_id}/content' if proof.photo_asset_id else None,
+        photo_urls=[f'/api/v1/assets/{asset_id}/content' for asset_id in proof_photo_ids(db, proof)]
+        proof_view={'photoUrl':photo_urls[0] if photo_urls else None,'photoUrls':photo_urls,
             'skipPhotoReason':p.get('skipPhotoReason'),'position':p.get('position'),'skipLocationReason':p.get('skipLocationReason'),
             'locationFailureCode':p.get('locationFailureCode'),'placementNote':p.get('placementNote') or '',
             'deliveredAt':p.get('serverDeliveredAt') or p.get('deliveredAt') or proof.created_at.isoformat()}

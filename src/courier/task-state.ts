@@ -128,6 +128,7 @@ export type DeliveryProofView = {
   orderId?: string;
   assignmentId: string;
   photoAssetId?: string | null;
+  photoAssetIds?: string[];
   skipPhotoReason?: string | null;
   position?: {
     latitude: number;
@@ -160,6 +161,7 @@ export type BatchProofItem = {
 export type BatchProofPayload = {
   items: BatchProofItem[];
   photoAssetId: string | null;
+  photoAssetIds?: string[];
   skipPhotoReason: string | null;
   placementNote: string;
 };
@@ -279,6 +281,7 @@ export type BatchProofInput = {
   orders: DeliveryOrderView[];
   selectedIds: string[];
   photoAssetId?: string | null;
+  photoAssetIds?: string[];
   skipPhotoReason?: string;
   placementNote?: string;
   position?: Position | null;
@@ -307,12 +310,16 @@ export function buildBatchProofPayload(input: BatchProofInput): {
   if (selected.length !== requested.size)
     errors.push("部分订单已不可选，请刷新");
 
-  const photoId = text(input.photoAssetId);
+  const photoIds = input.photoAssetIds?.length
+    ? input.photoAssetIds
+    : [text(input.photoAssetId)].filter(Boolean);
   const photoReason = text(input.skipPhotoReason);
   const placementNote = text(input.placementNote);
-  if (photoId && photoReason) errors.push("交付照片与免拍照原因不能同时提交");
-  else if (!photoId && !photoReason)
-    errors.push("请上传一张共享交付照片，或填写明确的免拍照原因");
+  if (photoIds.length && photoReason) errors.push("交付照片与免拍照原因不能同时提交");
+  else if (!photoIds.length && !photoReason)
+    errors.push("请上传 1–5 张共享交付照片，或填写明确的免拍照原因");
+  if (photoIds.length > 5 || new Set(photoIds).size !== photoIds.length)
+    errors.push("交付照片最多 5 张，且不能重复");
   if (photoReason.length > 1000) errors.push("免拍照原因不能超过 1000 字");
   if (placementNote.length > 500) errors.push("摆放说明不能超过 500 字");
 
@@ -391,7 +398,8 @@ export function buildBatchProofPayload(input: BatchProofInput): {
       ? null
       : {
           items,
-          photoAssetId: photoId || null,
+          photoAssetId: photoIds[0] || null,
+          ...(photoIds.length > 1 ? { photoAssetIds: photoIds } : {}),
           skipPhotoReason: photoReason || null,
           placementNote,
         },
@@ -508,6 +516,7 @@ export function normalizeProof(
   return {
     photoUrl,
     photoAssetId: view.photoAssetId || undefined,
+    ...(view.photoAssetIds?.length ? { photoAssetIds: view.photoAssetIds } : {}),
     skipPhotoReason: view.skipPhotoReason || undefined,
     position:
       position && Number.isFinite(position.latitude)

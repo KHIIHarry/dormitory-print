@@ -248,7 +248,8 @@ def test_batch_proof_photo_scope_shared_read_and_cross_courier(
     second = make_ready_order(db)
     third = make_ready_order(db)
     batch, assignments = _batch(db, api, admin_client, courier, [first, second, third])
-    photo = _proof_asset(db, courier, assignments[0])
+    photos = [_proof_asset(db, courier, assignments[0]) for _ in range(5)]
+    photo = photos[0]
 
     owner_a = account_factory()
     owner_b = account_factory()
@@ -266,18 +267,22 @@ def test_batch_proof_photo_scope_shared_read_and_cross_courier(
 
     client = _staff_client(client_factory, db, courier)
     body = _body([first, second], assignments[:2], photo)
+    body['photoAssetIds'] = [photo.id for photo in photos]
     response = _post(api, client, batch, body)
     assert response.status_code == 200, response.text
 
-    # Shared photo is readable by each selected owner through its own proof link.
+    assert all(proof['photoAssetIds'] == body['photoAssetIds']
+               for proof in response.json()['data']['proofs'])
+
+    # Every photo is readable by each selected owner through its own proof link.
     for account in (owner_a, owner_b):
         reader = _customer_client(client_factory, db, account)
-        asset = reader.get(f'/api/v1/assets/{photo.id}')
-        assert asset.status_code == 200, asset.text
-        content = reader.get(f'/api/v1/assets/{photo.id}/content')
-        assert content.status_code == 200, content.text
+        for shared_photo in photos:
+            content = reader.get(f'/api/v1/assets/{shared_photo.id}/content')
+            assert content.status_code == 200, content.text
     stranger = _customer_client(client_factory, db, owner_c)
-    assert stranger.get(f'/api/v1/assets/{photo.id}').status_code == 404
+    for shared_photo in photos:
+        assert stranger.get(f'/api/v1/assets/{shared_photo.id}').status_code == 404
 
     # Negative photo-scope checks need undelivered orders (the first selection is
     # already delivered, so reuse would correctly fail the transition guard first).
@@ -289,7 +294,9 @@ def test_batch_proof_photo_scope_shared_read_and_cross_courier(
 
     # A photo anchored to an assignment outside the selected batch selection is rejected.
     other = _proof_asset(db, courier, neg_assignments[2])
-    outside = _body([neg_first, neg_second], neg_assignments[:2], other)
+    valid = _proof_asset(db, courier, neg_assignments[0])
+    outside = _body([neg_first, neg_second], neg_assignments[:2], valid)
+    outside['photoAssetIds'] = [valid.id, other.id]
     denied = _post(api, client, neg_batch, outside)
     assert denied.status_code == 403, denied.text
     assert denied.json()['error']['code'] == 'PHOTO_NOT_IN_SCOPE'
@@ -386,12 +393,15 @@ def test_shared_proof_asset_stays_in_trash_guard_until_all_proof_refs_close(
     second = make_ready_order(db)
     batch, assignments = _batch(db, api, admin_client, courier, [first, second])
     photo = _proof_asset(db, courier, assignments[0])
+    extra = _proof_asset(db, courier, assignments[0])
     client = _staff_client(client_factory, db, courier)
-    assert _post(api, client, batch, _body([first, second], assignments, photo)).status_code == 200
+    body = _body([first, second], assignments, photo)
+    body['photoAssetIds'] = [photo.id, extra.id]
+    assert _post(api, client, batch, body).status_code == 200
 
     denied = api(admin_client, '/admin/trash', {
-        'targetType': 'ASSET', 'targetId': photo.id,
-        'expectedVersion': photo.version, 'reason': '清理测试照片',
+        'targetType': 'ASSET', 'targetId': extra.id,
+        'expectedVersion': extra.version, 'reason': '清理测试照片',
     })
     assert denied.status_code == 409, denied.text
     assert 'ASSET_IN_USE' in denied.json()['error']['details']['blockers']
@@ -401,8 +411,8 @@ def test_shared_proof_asset_stays_in_trash_guard_until_all_proof_refs_close(
         db.delete(proof)
     db.commit()
     allowed = api(admin_client, '/admin/trash', {
-        'targetType': 'ASSET', 'targetId': photo.id,
-        'expectedVersion': photo.version, 'reason': '引用已关闭',
+        'targetType': 'ASSET', 'targetId': extra.id,
+        'expectedVersion': extra.version, 'reason': '引用已关闭',
     })
     assert allowed.status_code == 200, allowed.text
 

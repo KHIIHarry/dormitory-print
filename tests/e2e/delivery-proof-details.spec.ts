@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 type Surface = "admin" | "courier";
-type Scenario = "photo" | "exceptions" | "missing" | "pending" | "unconfirmed";
+type Scenario = "photo" | "photos" | "exceptions" | "missing" | "pending" | "unconfirmed";
 
 const orderFileNames = [
   "报告.docx",
@@ -43,7 +43,7 @@ async function mount(
       export const useGrowthResource=()=>({data:{items:[]},hasData:true,loading:false,error:'',reload:async()=>{}});`,
     }),
   );
-  await page.route("**/api/v1/assets/proof-photo/content*", async (route) => {
+  await page.route("**/api/v1/assets/proof-photo*/content*", async (route) => {
     // A local, deterministic image stands in for the protected binary endpoint.
     await route.fulfill({
       contentType: "image/svg+xml",
@@ -66,6 +66,10 @@ async function mount(
       if(scenario==='unconfirmed')Object.assign(order,{status:'PENDING_CONFIRMATION',packingStatus:'PENDING',files:${JSON.stringify(orderFileNames)}.map(name=>makeFile(name,19))});
       const proof={placementNote:'资料放在一楼收发台左侧，请及时领取。'+ '长备注与连续标识'.repeat(12)+'ABCDE'.repeat(20),deliveredAt:'2026-11-05T05:10:38Z',position:{latitude:31.490191,longitude:121.829420,accuracyMeters:12,capturedAt:'2026-11-05T05:10:20Z',coordinateSystem:'WGS84'}};
       if(surface==='admin')proof.photoUrl='/api/v1/assets/proof-photo/content';else proof.photoAssetId='proof-photo';
+      if(scenario==='photos'){
+        if(surface==='admin')proof.photoUrls=['/api/v1/assets/proof-photo/content','/api/v1/assets/proof-photo-2/content'];
+        else proof.photoAssetIds=['proof-photo','proof-photo-2'];
+      }
       if(scenario==='exceptions'){delete proof.photoUrl;delete proof.photoAssetId;delete proof.position;proof.skipPhotoReason='收件人已当面领取，明确要求不拍照';proof.skipLocationReason='楼内无信号，管理员已核对交付位置';}
       order.proof=['missing','pending','unconfirmed'].includes(scenario)?undefined:proof;
       data.orders=[order];data.batches=[{id:'proof-batch',date:'2026-11-05',time:'11:30 – 13:30',orderIds:[order.id],courierId:'staff-2',status:scenario==='pending'?'DELIVERING':'COMPLETED',version:1}];
@@ -357,3 +361,21 @@ for (const surface of ["admin", "courier"] as const) {
       ).toBeVisible();
   });
 }
+
+test("第二张交付照片能从凭证列表打开", async ({ page }, info) => {
+  await mount(page, "admin", "photos");
+  const gallery = page.locator(".delivery-proof-gallery");
+  await expect(gallery.getByRole("img", { name: "资料实际交付照片" })).toHaveCount(2);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectContained(page);
+    if (width === 390 || width === 1440) {
+      await gallery.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await gallery.screenshot({ path: info.outputPath(`proof-gallery-${width}.png`), scale: "css" });
+    }
+  }
+  await gallery.getByRole("button", { name: "查看第 2 张交付照片大图" }).click();
+  await expect(page.getByRole("dialog").getByRole("img")).toHaveAttribute(
+    "src", "/api/v1/assets/proof-photo-2/content",
+  );
+});

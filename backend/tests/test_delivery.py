@@ -527,13 +527,17 @@ def test_courier_dto_hides_money_and_files_and_proof_needs_assignment_id(
     photo = Asset(purpose='DELIVERY_PROOF', assignment_id=assignment.id,
                   staff_id=courier.id, name='proof.jpg', mime='image/jpeg', size=10,
                   sha256='d' * 64, storage_key=f'proof/{uuid4()}', status='READY')
-    db.add(photo)
+    alternate = Asset(purpose='DELIVERY_PROOF', assignment_id=assignment.id,
+                      staff_id=courier.id, name='placement.jpg', mime='image/jpeg', size=10,
+                      sha256='e' * 64, storage_key=f'proof/{uuid4()}', status='READY')
+    db.add_all([photo, alternate])
     db.commit()
     position = {'latitude': 31.2304, 'longitude': 121.4737, 'accuracyMeters': 12,
                 'capturedAt': (utcnow() - timedelta(seconds=20)).isoformat(),
                 'coordinateSystem': 'WGS84'}
     base = {'expectedVersion': data['version'], 'deliveryAssignmentId': batch['id'],
-            'photoAssetId': photo.id, 'skipPhotoReason': None,
+            'photoAssetId': photo.id, 'photoAssetIds': [photo.id, alternate.id],
+            'skipPhotoReason': None,
             'position': position, 'locationFailureCode': None,
             'skipLocationReason': None, 'placementNote': '一楼收发台'}
     wrong = api(client, f'/courier/orders/{order.id}/proof', base)
@@ -552,6 +556,8 @@ def test_courier_dto_hides_money_and_files_and_proof_needs_assignment_id(
     assert proof_response.status_code == 200, proof_response.text
     proof_data = proof_response.json()['data']
     assert proof_data['proof']['assignmentId'] == assignment.id
+    assert proof_data['proof']['photoAssetId'] == photo.id
+    assert proof_data['proof']['photoAssetIds'] == [photo.id, alternate.id]
     assert proof_data['order']['status'] == 'DELIVERED'
     assert imported == [order.id]
     db.expire_all()

@@ -63,6 +63,7 @@ from .storage_coordination import (
     staged_file_count,
     storage_gc_guard,
 )
+from .proof_photos import proof_uses_photo
 from .models import (
     AccessGrant,
     Account,
@@ -84,6 +85,7 @@ from .models import (
     DeliveryChange,
     DeliveryNotice,
     DeliveryProof,
+    DeliveryProofPhoto,
     DeletionRequest,
     EmailJob,
     ExportJob,
@@ -357,7 +359,7 @@ def _asset_referenced(db, asset_id: str) -> bool:
     checks = (
         select(OrderFile.id).where(OrderFile.asset_id == asset_id),
         select(Artifact.id).where(Artifact.asset_id == asset_id),
-        select(DeliveryProof.id).where(DeliveryProof.photo_asset_id == asset_id),
+        select(DeliveryProof.id).where(proof_uses_photo(asset_id)),
         select(UploadSession.id).where(UploadSession.asset_id == asset_id),
         select(Asset.id).where(Asset.normalized_asset_id == asset_id),
     )
@@ -1341,6 +1343,10 @@ def _assets_for_order(db, order: Order) -> tuple[set[str], set[str], set[str], s
     asset_ids = set(db.scalars(select(OrderFile.asset_id).where(OrderFile.order_id == order.id)))
     asset_ids.update(row.asset_id for row in artifact_rows)
     asset_ids.update(row.photo_asset_id for row in proofs if row.photo_asset_id)
+    if proof_ids:
+        asset_ids.update(db.scalars(
+            select(DeliveryProofPhoto.asset_id).where(DeliveryProofPhoto.proof_id.in_(proof_ids))
+        ))
     # Normalized/intermediate PDFs are linked through preparation data rather
     # than a relational FK; they still belong to the order's retention graph.
     for asset in db.scalars(select(Asset).where(Asset.purpose == 'PRINT_NORMALIZED')):
@@ -1368,7 +1374,7 @@ def _asset_referenced_outside(db, asset_id: str, *, ignore_order_id: str | None 
         artifact_query = artifact_query.where(Artifact.id.notin_(ignore_artifact_ids))
     if db.scalar(artifact_query.limit(1)):
         return True
-    proof_query = select(DeliveryProof.id).where(DeliveryProof.photo_asset_id == asset_id)
+    proof_query = select(DeliveryProof.id).where(proof_uses_photo(asset_id))
     if ignore_proof_ids:
         proof_query = proof_query.where(DeliveryProof.id.notin_(ignore_proof_ids))
     if db.scalar(proof_query.limit(1)):
