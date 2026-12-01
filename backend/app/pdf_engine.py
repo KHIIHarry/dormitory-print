@@ -302,6 +302,10 @@ def _assert_mime(kind: str, declared_mime: str) -> None:
     declared = (declared_mime or '').split(';')[0].strip().lower()
     if not declared or declared in ('application/octet-stream', 'binary/octet-stream'):
         return
+    # Some clients report the legacy Excel MIME for .xlsx. The container and
+    # filename have already been checked by inspect_upload.
+    if kind == 'XLSX' and declared == KIND_MIME['XLS']:
+        return
     expected = MIME_KINDS.get(declared)
     if expected is not None and expected != kind:
         raise EngineError(

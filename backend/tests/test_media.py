@@ -748,6 +748,50 @@ def test_heic_source_is_really_decoded_for_photo_printing(client, client_factory
     assert document[0].rect.width == pytest.approx(89 / 25.4 * 72, abs=0.4)
 
 
+@pytest.mark.parametrize('resumable', [False, True], ids=['multipart', 'resumable'])
+def test_excel_upload_accepts_legacy_browser_mime_for_xlsx(client, db, resumable):
+    import openpyxl
+
+    seed_config(db)
+    guest(client)
+    workbook = openpyxl.Workbook()
+    workbook.active.append(["Excel upload"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    payload = buffer.getvalue()
+    options = {'orientation': 'LANDSCAPE', 'fitToWidth': 1, 'fitToHeight': 0}
+    mime = 'application/vnd.ms-excel'
+
+    if resumable:
+        digest = hashlib.sha256(payload).hexdigest()
+        create = json_write(client, '/api/v1/upload-sessions', {
+            'name': '现代工作簿.xlsx', 'purpose': 'PRINT_SOURCE',
+            'totalBytes': len(payload), 'sha256': digest, 'mime': mime,
+            'excelOptions': options,
+        })
+        assert create.status_code == 200, create.text
+        session_path = f"/api/v1/upload-sessions/{create.json()['data']['id']}"
+        chunk = client.put(
+            f'{session_path}/chunks', params={'offset': 0}, content=payload,
+            headers={**_headers(client), 'Content-Type': 'application/octet-stream',
+                     'X-Chunk-Sha256': digest},
+        )
+        assert chunk.status_code == 200, chunk.text
+        completed = json_write(client, f'{session_path}/complete', {'sha256': digest})
+    else:
+        completed = upload(client, payload, '现代工作簿.xlsx', mime,
+                           excelOptions=json.dumps(options))
+
+    assert completed.status_code == 200, completed.text
+    result = completed.json()['data']
+    assert result['kind'] == 'XLSX'
+    process_asset(db, result['assetId'])
+    detail = client.get(f"/api/v1/assets/{result['assetId']}").json()['data']
+    assert detail['status'] == 'READY', detail
+    assert detail['pages'] == 1
+
+
 def test_excel_print_area_options_are_applied_and_validated(client, db, tmp_path):
     import openpyxl
 
