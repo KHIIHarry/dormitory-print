@@ -2,6 +2,36 @@
 .print-queue-filters > .field { flex: 1 1 160px; min-width: 0; margin: 0; }
 .print-queue-filters .search-input input { min-height: 44px; }
 .print-queue-filters select { height: 44px; min-height: 44px; }
+
+.binding-task-top > .order-pickup-code {
+  flex-shrink: 0;
+}
+
+.production-file-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 4px 0 6px;
+  line-height: 1.4;
+}
+.production-file-counts > div {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+.production-file-counts dt {
+  color: #6f6155;
+  font-size: 12px;
+}
+.production-file-counts dd {
+  color: var(--ink);
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 540px) {
   .print-queue-filters > .field,
   .print-queue-filters > select.campus-filter { flex: 1 1 100%; width: 100%; }

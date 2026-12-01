@@ -2634,6 +2634,9 @@ def _build_artifact_plan(db, preparation: Preparation, workdir: Path) -> list[di
                     final_path = gray.path
                     if gray.warning:
                         warnings.append(gray.warning)
+                extra = {'warnings': warnings, 'rangeModel': segment['pages'], 'marginsMm': a4_margins}
+                if build.paper_size_mm is not None:
+                    extra['paperWidthMm'], extra['paperHeightMm'] = build.paper_size_mm
                 payload = _artifact_settings(
                     db, preparation, spec,
                     sequence=sequence, segment=segment, pages=segment['pages'],
@@ -2641,9 +2644,7 @@ def _build_artifact_plan(db, preparation: Preparation, workdir: Path) -> list[di
                     blank_backs=build.blank_backs, copies=int(segment['copies']),
                     color_mode=segment['colorMode'], sides=segment['sides'],
                     flip=segment['flip'],
-                    extra={'warnings': warnings, 'rangeModel': segment['pages'],
-                           'paperWidthMm': 210.0, 'paperHeightMm': 297.0,
-                           'marginsMm': a4_margins},
+                    extra=extra,
                 )
                 plan = store(final_path, payload, build.page_map, build.pages,
                              build.sheets, build.blank_backs)
@@ -2963,6 +2964,8 @@ def create_reprint_artifact(db, task: PrintTask, sheet_ids, actor: Actor) -> Art
             'contentRevision': source_settings.get('contentRevision') or 1,
             'createdAt': utcnow().isoformat(),
         }
+        if 'paperWidthMm' not in source_settings and built.paper_size_mm is not None:
+            settings['paperWidthMm'], settings['paperHeightMm'] = built.paper_size_mm
         settings['settingsHash'] = canonical_hash(
             {key: value for key, value in settings.items() if key != 'createdAt'}
         )

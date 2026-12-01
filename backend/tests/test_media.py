@@ -1040,7 +1040,10 @@ def test_create_reprint_artifact_builds_only_selected_physical_sheets(client, db
 
     seed_config(db)
     guest(client)
-    asset_id = upload(client, make_pdf(4), 'reprint.pdf').json()['data']['assetId']
+    with pymupdf.open(stream=make_pdf(4), filetype='pdf') as source:
+        for index in (2, 3):
+            source[index].set_rotation(90)
+        asset_id = upload(client, source.tobytes(), 'reprint.pdf').json()['data']['assetId']
     process_asset(db, asset_id)
     body = {
         'files': [{
@@ -1055,6 +1058,7 @@ def test_create_reprint_artifact_builds_only_selected_physical_sheets(client, db
     process_preparation(db, prep_id)
     view = json_write(client, f'/api/v1/preparations/{prep_id}', None, method='GET').json()['data']
     source_artifact = db.get(Artifact, view['artifacts'][0]['id'])
+    assert 'paperWidthMm' not in source_artifact.settings and 'paperHeightMm' not in source_artifact.settings
     from app.models import Preparation
 
     preparation = db.get(Preparation, prep_id)
@@ -1096,6 +1100,7 @@ def test_create_reprint_artifact_builds_only_selected_physical_sheets(client, db
     assert (reprint.pages, reprint.sheets) == (2, 1)
     assert reprint.settings['nonBillable'] is True
     assert reprint.settings['reprintOfArtifactId'] == source_artifact.id
+    assert (reprint.settings['paperWidthMm'], reprint.settings['paperHeightMm']) == (297, 210)
     new_asset = db.get(__import__('app.models', fromlist=['Asset']).Asset, reprint.asset_id)
     assert new_asset.status == 'READY' and new_asset.purpose == 'PRINT_REPRINT'
     from app.settings import get_settings
@@ -1124,6 +1129,7 @@ def test_create_reprint_artifact_builds_only_selected_physical_sheets(client, db
     assert production_reprint.id not in (source_artifact.id, reprint.id)
     assert production_reprint.preparation_id == source_artifact.preparation_id
     assert production_reprint.pages == 2
+    assert (production_reprint.settings['paperWidthMm'], production_reprint.settings['paperHeightMm']) == (210, 297)
 
 
 def test_openapi_media_contract_is_typed(app):
@@ -1765,6 +1771,55 @@ def test_a4_image_fixture_goes_through_server_normalization(client, db, tmp_path
     document = pymupdf.open(stream=client.get(artifact['url']).content, filetype='pdf')
     assert document[0].rect.width == pytest.approx(A4_WIDTH_PT, abs=0.5)
     assert document[0].rect.height == pytest.approx(A4_HEIGHT_PT, abs=0.5)
+
+
+def test_widescreen_pptx_preparation_publishes_landscape_a4(client, db, tmp_path):
+    from pptx import Presentation
+    from pptx.util import Inches
+    from sqlalchemy import select
+
+    from app.models import Artifact
+    from app.pdf_engine import A4_HEIGHT_PT, A4_WIDTH_PT, resolve_soffice
+
+    if not resolve_soffice():
+        pytest.skip('LibreOffice is not installed in this environment')
+
+    seed_config(db)
+    guest(client)
+    presentation = Presentation()
+    presentation.slide_width = Inches(40 / 3)
+    presentation.slide_height = Inches(7.5)
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    text_box = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(5), Inches(1))
+    text_box.text_frame.text = 'Landscape slide'
+    source = tmp_path / 'widescreen.pptx'
+    presentation.save(source)
+
+    uploaded = upload(client, source.read_bytes(), source.name,
+                      'application/vnd.openxmlformats-officedocument.presentationml.presentation')
+    assert uploaded.status_code == 200, uploaded.text
+    asset_id = uploaded.json()['data']['assetId']
+    process_asset(db, asset_id)
+    created = json_write(client, '/api/v1/preparations', preparation_payload(
+        asset_id, 1,
+        segments=[{'clientSegmentId': 'ppt', 'ranges': [{'from': 1, 'to': 1}],
+                   'colorMode': 'BW', 'sides': 'SINGLE', 'flip': 'NONE', 'copies': 1}],
+    ))
+    assert created.status_code == 200, created.text
+    prep_id = created.json()['data']['id']
+    process_preparation(db, prep_id)
+
+    view = json_write(client, f'/api/v1/preparations/{prep_id}', None, method='GET').json()['data']
+    assert view['status'] == 'READY', view
+    artifact = view['artifacts'][0]
+    assert (artifact['pages'], artifact['sheets'], artifact['color']) == (1, 1, 'BW')
+    content = client.get(artifact['url'])
+    assert content.status_code == 200
+    assert hashlib.sha256(content.content).hexdigest() == artifact['sha256']
+    with pymupdf.open(stream=content.content, filetype='pdf') as pdf:
+        assert (pdf[0].rect.width, pdf[0].rect.height) == pytest.approx((A4_HEIGHT_PT, A4_WIDTH_PT), abs=0.5)
+    stored = db.scalar(select(Artifact).where(Artifact.preparation_id == prep_id))
+    assert (stored.settings['paperWidthMm'], stored.settings['paperHeightMm']) == (297.0, 210.0)
 
 
 def test_guest_order_revision_is_not_silently_upgraded_to_account(client, db):

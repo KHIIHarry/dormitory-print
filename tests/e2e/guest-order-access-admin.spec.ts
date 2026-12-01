@@ -258,6 +258,7 @@ async function mount(
   const main = await (await page.request.get(`${baseURL}/src/main.tsx`)).text();
   const react = main.match(/from "([^"]*\/react\.js\?[^"]*)"/)![1];
   const dom = main.match(/from "([^"]*\/react-dom_client\.js\?[^"]*)"/)![1];
+  const query = main.match(/from "([^"]*\/@tanstack_react-query\.js\?[^"]*)"/)![1];
   const source = await (
     await page.request.get(`${baseURL}/src/admin/orders.tsx`)
   ).text();
@@ -303,12 +304,13 @@ async function mount(
     route.fulfill({
       contentType: "text/html",
       body: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module">import R from '/@react-refresh';R.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script><script type="module">
-import React from '${react}';import ReactDOM from '${dom}';import {MemoryRouter,Routes,Route} from '${router}';
+import React from '${react}';import ReactDOM from '${dom}';import {MemoryRouter,Routes,Route} from '${router}';import {QueryClient,QueryClientProvider} from '${query}';
 import {Dashboard} from '/src/admin/dashboard.tsx';import {AdminOrders,AdminOrderDetail} from '/src/admin/orders.tsx';import {PrintCenter,PrintTask,BindingCenter} from '/src/admin/production.tsx';import {AdminAfterSalesPage,AdminAfterSaleDetail} from '/src/v1/admin.tsx';import {AdminOrderAccess} from '/src/admin/order-access.tsx';import '/src/styles.css';
 const surface=${JSON.stringify(surface)};const components={'dashboard':Dashboard,'orders':AdminOrders,'order-detail':AdminOrderDetail,'guest-detail':AdminOrderDetail,'print':PrintCenter,'print-detail':PrintTask,'guest-print-detail':PrintTask,'binding':BindingCenter,'after-sales':AdminAfterSalesPage,'after-sale-detail':AdminAfterSaleDetail};
 const component=surface==='access'?React.createElement(AdminOrderAccess,{order:${JSON.stringify(data.orders[1])}}):React.createElement(components[surface]);
 function FixturePage(){const [visible,setVisible]=React.useState(true);window.leaveOrder=()=>setVisible(false);return visible?component:null;}
-ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,{initialEntries:[surface==='order-detail'?'/order-1':surface==='guest-detail'?'/order-2':surface==='print-detail'?'/task-1':surface==='guest-print-detail'?'/task-2':surface==='after-sale-detail'?'/case-1':'/']},React.createElement('main',{className:'admin-content',onClick:(event)=>event.currentTarget.setAttribute('data-row-clicked','true')},React.createElement(Routes,null,React.createElement(Route,{path:'/:id?',element:React.createElement(FixturePage)})))));
+const routed=React.createElement(MemoryRouter,{initialEntries:[surface==='order-detail'?'/order-1':surface==='guest-detail'?'/order-2':surface==='print-detail'?'/task-1':surface==='guest-print-detail'?'/task-2':surface==='after-sale-detail'?'/case-1':'/']},React.createElement('main',{className:'admin-content',onClick:(event)=>event.currentTarget.setAttribute('data-row-clicked','true')},React.createElement(Routes,null,React.createElement(Route,{path:'/:id?',element:React.createElement(FixturePage)}))));
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(QueryClientProvider,{client:new QueryClient()},routed));
 </script></html>`,
     }),
   );

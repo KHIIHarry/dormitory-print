@@ -27,6 +27,9 @@ async function fixture(
   const domUrl = main.match(
     /from "([^\"]*\/react-dom_client\.js\?[^\"]*)"/,
   )![1];
+  const queryUrl = main.match(
+    /from "([^\"]*\/@tanstack_react-query\.js\?[^\"]*)"/,
+  )![1];
   await page.route("**/src/lib/store.tsx*", (route) =>
     route.fulfill({
       contentType: "text/javascript",
@@ -53,13 +56,18 @@ async function fixture(
         const order = window.fixture.orders[0];
         return {...order, version: order.version + 1, requestedSlotId: options.body.slotId};
       }
+      if(window.fixture.orderDetails && path.startsWith('/admin/orders/')) {
+        const id=path.split('/').at(-1);
+        window.fixture.orderReads.push(id);
+        return window.fixture.orderDetails[id];
+      }
       if(path.includes('/admin/orders')) return {items:window.fixture.orders || []};
       if(path==='/admin/couriers') return {items:[{id:'c1',name:'配送员甲',role:'COURIER',enabled:true,status:'ACTIVE'}]};
       if(path==='/admin/binding-tasks') return {tasks:[
-        {id:'internal-binding-complete',orderId:'o1',pickupCode:'FIN01',fileName:'已完成装订.pdf',bindingType:'CORNER',status:'COMPLETED',printStatus:'COMPLETED'},
+        {id:'internal-binding-complete',orderId:'o1',pickupCode:'FIN01',fileId:'finished-file',fileName:'已完成装订.pdf',bindingType:'CORNER',status:'COMPLETED',printStatus:'COMPLETED'},
         {id:'internal-binding-id',orderId:'o1',pickupCode:'HV7KR',fileId:'file-1',fileName:'实验报告（终稿）.docx',bindingType:'CORNER',status:'READY',printStatus:'COMPLETED'},
-        {id:'internal-binding-long',orderId:'o1',pickupCode:'HV7KR',fileId:'file-2',fileName:'verylong'.repeat(25)+'.pdf',bindingType:'SIDE',status:'WAITING_PRINT',printStatus:'ATTEMPTED'},
-        {id:'internal-binding-unnamed',orderId:'o1',pickupCode:'HV7KR',fileId:'file-3',fileName:'',bindingType:'CORNER',status:'WAITING_PRINT',printStatus:'PENDING'}
+        {id:'internal-binding-long',orderId:'older-order',pickupCode:'HV8KR',fileId:'file-2',fileName:'verylong'.repeat(25)+'.pdf',bindingType:'SIDE',status:'WAITING_PRINT',printStatus:'ATTEMPTED'},
+        {id:'internal-binding-unnamed',orderId:'older-order',pickupCode:'HV8KR',fileId:'file-3',fileName:'',bindingType:'CORNER',status:'WAITING_PRINT',printStatus:'PENDING'}
       ]};
       if(path==='/admin/packing-tasks') return {tasks:[{id:'internal-packing-id',orderId:'o1',pickupCode:'T8DUW',status:'PACKED',checklistVersion:2,checklist:{blockers:[],items:[{fileId:'internal-file-id',name:'实验报告（终稿）.docx',printStatus:'COMPLETED',bindingStatus:'NOT_REQUIRED'},{fileId:'long-file',name:'verylong'.repeat(23)+'.pdf',printStatus:'COMPLETED',bindingStatus:'NOT_REQUIRED'},{fileId:'missing-file-name',name:'',printStatus:'COMPLETED',bindingStatus:'NOT_REQUIRED'}]}},
         {id:'packing-ready',orderId:'o2',pickupCode:'NEXT1',status:'READY',checklistVersion:1,checklist:{blockers:[],items:[]}}]};
@@ -77,11 +85,19 @@ async function fixture(
       body: `
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module">import RefreshRuntime from '/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script>
     <script type="module">
-      import React from '${reactUrl}'; import ReactDOM from '${domUrl}'; import {BrowserRouter,MemoryRouter,Routes,Route} from '${routerUrl}';
+      import React from '${reactUrl}'; import ReactDOM from '${domUrl}'; import {BrowserRouter,MemoryRouter,Routes,Route} from '${routerUrl}'; import { QueryClient, QueryClientProvider } from '${queryUrl}';
       import {Slots,Batches,SlotProposals,PaidArrangementProposals,BatchDetail} from '/src/admin/logistics.tsx'; import {BindingCenter,PackingCenter} from '/src/admin/production.tsx'; import '/src/styles.css';
       const campuses=[{id:'east',name:'东校区',selectionEnabled:true},{id:'west',name:'西校区',selectionEnabled:true}];
       const slots=[{id:'e1',campusId:'east',campusName:'东校区',name:'东时段',date:'2030-11-01',start:'12:00',end:'13:00',enabled:true,capacity:30,version:1},{id:'w1',campusId:'west',campusName:'西校区',name:'西时段',date:'2030-11-01',start:'12:00',end:'13:00',enabled:true,capacity:30,version:1}];
       window.fixture={calls:[],campuses,slots,orders:[{id:'order',pickupCode:'P1',locationId:'building',status:'PENDING_CONFIRMATION',version:1}],data:{campuses:[],slots,buildings:[],orders:[],staff:[],batches:[{id:'legacy',name:'旧空批次',campusId:'old',campusName:'停用校区',status:'PLANNED',date:'2030-11-01',time:'12:00',orderIds:[],version:1}]}};
+      const documentFile=(id,pages,finalArtifacts)=>({id,kind:'DOCUMENT',pages,finalArtifacts});
+      const counted=(id)=>documentFile(id,9,[{pages:8,sheets:4},{pages:6,sheets:6}]);
+      if ('${view}' === 'binding') {
+        window.fixture.data.orders=[{id:'o1',files:[counted('file-1'),documentFile('finished-file',3,[{pages:3,sheets:3}])]}];
+        window.fixture.orderReads=[];
+        window.fixture.orderDetails={'older-order':{id:'older-order',files:[documentFile('file-2',12,[{pages:8,sheets:4}]),documentFile('file-3',0,[])]}};
+      }
+      if ('${view}' === 'packing') window.fixture.data.orders=[{id:'o1',files:[counted('internal-file-id'),documentFile('long-file',14,[{pages:14,sheets:7}]),{id:'missing-file-name',kind:'PHOTO',pages:1,finalArtifacts:[{pages:2,sheets:2}]}]}];
       if ('${view}'.startsWith('paid')) window.fixture.orders=[{id:'paid-order',pickupCode:'PAID1',locationId:'building',status:'PENDING_PRINT',version:1,confirmedSlotId:'e1',arrangement:{effective:{id:'e1',name:'东时段',startsAt:'2030-11-01T05:30:00Z',endsAt:'2030-11-01T06:30:00Z'}}}];
       if ('${view}' === 'paid-late') slots.push(
         {...slots[0],id:'earlier',name:'午间配送',start:'11:15',end:'11:35',selectable:false,lateRescheduleSelectable:true},
@@ -99,7 +115,8 @@ async function fixture(
       }
       if ('${view}' === 'detail') {window.fixture.data.batches=[{id:'source',name:'测试批次',campusId:'east',campusName:'东校区',status:'PLANNED',date:'2030-11-01',time:'12:00 – 13:00',orderIds:['o1'],version:1,allowedActions:['ASSIGN_COURIER']}];window.fixture.data.orders=[{id:'o1',pickupCode:'P1',locationId:'building',status:'PAID',packingStatus:'PACKED'}];window.fixture.data.buildings=[{id:'building',name:'楼栋',campusId:'east'}];}
       const component=${view === "order-slot-lists" ? "React.createElement(React.Fragment,null,React.createElement(SlotProposals,{slots}),React.createElement(PaidArrangementProposals,{slots}))" : view === "slots" ? "React.createElement(Slots)" : view === "batches" ? "React.createElement(Batches)" : view.startsWith("paid") ? "React.createElement(PaidArrangementProposals,{slots,buildings:[{id:'building',campusId:'east'}]})" : view === "packing" ? "React.createElement(PackingCenter)" : view === "binding" ? "React.createElement(BindingCenter)" : view === "detail" ? "React.createElement(MemoryRouter,{initialEntries:['/admin/batches/source']},React.createElement(Routes,null,React.createElement(Route,{path:'/admin/batches/:id',element:React.createElement(BatchDetail)})))" : "React.createElement(SlotProposals,{slots:[{...slots[0],cutoffAt:new Date(Date.now()+60000).toISOString()}],buildings:[{id:'building',campusId:'east'}]})"};
-      ReactDOM.createRoot(document.getElementById('root')).render('${view}'==='detail' ? component : React.createElement(BrowserRouter,null,component));
+      const routed='${view}'==='detail' ? component : React.createElement(BrowserRouter,null,component);
+      ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(QueryClientProvider,{client:new QueryClient()},routed));
     </script>`,
     }),
   );
@@ -831,7 +848,7 @@ test("first courier assignment omits the reason unless other fields change", asy
     });
 });
 
-test("packing checklist shows names and wraps long files inside the card", async ({
+test("packing checklist shows names and file counts inside the card", async ({
   page,
 }, info) => {
   await fixture(page, "packing");
@@ -841,25 +858,33 @@ test("packing checklist shows names and wraps long files inside the card", async
   await expect(card.getByText("实验报告（终稿）.docx")).toBeVisible();
   await expect(card.getByText("文件 3", { exact: true })).toBeVisible();
   await expect(card).not.toContainText(/internal-packing-id|missing-file-name/);
+  const countedFile = card.locator(".packing-check").filter({ hasText: "实验报告（终稿）.docx" });
+  await expect(countedFile.getByText("10 张", { exact: true })).toBeVisible();
+  await expect(countedFile.getByText("9 页", { exact: true })).toBeVisible();
+  await expect(card.locator(".packing-check").filter({ hasText: "文件 3" })).not.toContainText("A4 张数");
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     const bounds = await card.evaluate((element) => {
       const box = element.getBoundingClientRect();
       const style = getComputedStyle(element);
+      const contentLeft = box.left + parseFloat(style.paddingLeft);
       const contentRight = box.right - parseFloat(style.paddingRight);
-      const names = Array.from(element.querySelectorAll(".packing-check b"));
+      const text = Array.from(element.querySelectorAll(".packing-check b, .production-file-counts > div"));
       return {
         pageWidth: document.documentElement.scrollWidth,
         offset: scrollX,
+        contentLeft,
         contentRight,
-        nameRight: Math.max(
-          ...names.map((name) => name.getBoundingClientRect().right),
-        ),
+        textLeft: Math.min(...text.map((node) => node.getBoundingClientRect().left)),
+        textRight: Math.max(...text.map((node) => node.getBoundingClientRect().right)),
+        hitHeight: Math.min(...Array.from(element.querySelectorAll(".packing-check"), (label) => label.getBoundingClientRect().height)),
       };
     });
     expect(bounds.pageWidth).toBeLessThanOrEqual(width + 1);
     expect(bounds.offset).toBe(0);
-    expect(bounds.nameRight).toBeLessThanOrEqual(bounds.contentRight + 1);
+    expect(bounds.textLeft).toBeGreaterThanOrEqual(bounds.contentLeft - 1);
+    expect(bounds.textRight).toBeLessThanOrEqual(bounds.contentRight + 1);
+    expect(bounds.hitHeight).toBeGreaterThanOrEqual(44);
     if (width === 390 || width === 1440)
       await card.screenshot({
         path: info.outputPath(`packing-names-${width}.png`),
@@ -867,7 +892,7 @@ test("packing checklist shows names and wraps long files inside the card", async
   }
 });
 
-test("binding cards show original filenames and wrap long names", async ({
+test("binding cards show original filenames and file counts without duplicate order reads", async ({
   page,
 }, info) => {
   await fixture(page, "binding");
@@ -880,7 +905,16 @@ test("binding cards show original filenames and wrap long names", async ({
   ).toBeVisible();
   await expect(list).not.toContainText(/internal-binding-|\bCOMPLETED\b/);
   await expect(list.getByText("文件名未记录", { exact: true })).toBeVisible();
-  const name = list.getByText(`${"verylong".repeat(25)}.pdf`, { exact: true });
+  const name = page.getByText(`${"verylong".repeat(25)}.pdf`, { exact: true });
+  const countedCard = list.locator(".panel").filter({ hasText: "实验报告（终稿）.docx" });
+  await expect(countedCard.getByText("10 张", { exact: true })).toBeVisible();
+  await expect(countedCard.getByText("9 页", { exact: true })).toBeVisible();
+  const olderCard = list.locator(".panel").filter({ has: name });
+  await expect(olderCard.getByText("4 张", { exact: true })).toBeVisible();
+  await expect(olderCard.getByText("12 页", { exact: true })).toBeVisible();
+  const missingCounts = list.locator(".panel").filter({ hasText: "文件名未记录" }).locator(".production-file-counts dd");
+  await expect(missingCounts).toHaveText(["未记录", "未记录"]);
+  expect(await page.evaluate(() => (window as any).fixture.orderReads)).toEqual(["older-order"]);
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     const bounds = await name.evaluate((element) => {
@@ -890,19 +924,25 @@ test("binding cards show original filenames and wrap long names", async ({
       const text = document.createRange();
       text.selectNodeContents(element);
       const textBox = text.getBoundingClientRect();
+      const facts = Array.from(card.querySelectorAll(".production-file-counts > div"), (fact) => fact.getBoundingClientRect());
+      const pickup = card.querySelector(".order-pickup-line strong")!.getBoundingClientRect();
       return {
         pageWidth: document.documentElement.scrollWidth,
         offset: scrollX,
         contentLeft: content.left + parseFloat(style.paddingLeft),
         contentRight: content.right - parseFloat(style.paddingRight),
-        textLeft: textBox.left,
-        textRight: textBox.right,
+        textLeft: Math.min(textBox.left, ...facts.map((fact) => fact.left)),
+        textRight: Math.max(textBox.right, ...facts.map((fact) => fact.right)),
+        overlapsPickup: textBox.top < pickup.bottom && textBox.bottom > pickup.top && textBox.left < pickup.right + 4,
+        buttonHeight: card.querySelector(".binding-task-body > .btn")!.getBoundingClientRect().height,
       };
     });
     expect(bounds.pageWidth).toBeLessThanOrEqual(width + 1);
     expect(bounds.offset).toBe(0);
     expect(bounds.textLeft).toBeGreaterThanOrEqual(bounds.contentLeft - 1);
     expect(bounds.textRight).toBeLessThanOrEqual(bounds.contentRight + 1);
+    expect(bounds.overlapsPickup).toBe(false);
+    expect(bounds.buttonHeight).toBeGreaterThanOrEqual(44);
     if (width === 390 || width === 1440)
       await list.screenshot({
         path: info.outputPath(`binding-names-${width}.png`),

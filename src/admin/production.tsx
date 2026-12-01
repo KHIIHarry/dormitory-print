@@ -6,6 +6,7 @@ import {
   adminPickupOf,
 } from "./order-pickup-code";
 import { taskStatus, aggregatePrintStatus } from "../lib/print-state";
+import { useQueries, type QueryFunctionContext } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import {
   Link,
@@ -45,7 +46,11 @@ import {
 } from "../components/ui";
 import { DocPreview } from "../components/doc-preview";
 import { BindingCard } from "../customer/settings";
-import { growthRequest, useGrowthResource } from "../growth/client";
+import {
+  getIdentityGeneration,
+  growthRequest,
+  useGrowthResource,
+} from "../growth/client";
 import { errorText } from "./growth/common";
 import { campusOfOrder } from "../lib/campus";
 import { CampusFilter, CampusTag } from "./campus-filter";
@@ -79,6 +84,80 @@ function taskDescription(f: PrintFile) {
         )
         .join(" / ");
 }
+
+function documentSheetCount(file?: PrintFile) {
+  if (file?.finalArtifacts?.length) {
+    const counts = file.finalArtifacts.map((artifact) => artifact.sheets);
+    if (counts.every((count) => Number.isSafeInteger(count) && count > 0))
+      return counts.reduce((total, count) => total + count, 0);
+  }
+  if (DEMO && file?.segments.length) {
+    try {
+      return file.segments.reduce(
+        (total, segment) =>
+          total + productionCount(
+            expandRanges(segment.range, file.pages).length,
+            segment.copies,
+            segment.sides,
+          ).sheets,
+        0,
+      );
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+function ProductionFileCounts({
+  file,
+  kind = "DOCUMENT",
+}: {
+  file?: PrintFile;
+  kind?: string;
+}) {
+  if ((file?.kind ?? kind) !== "DOCUMENT") return null;
+  const sheets = documentSheetCount(file);
+  const pages = file?.pages ?? 0;
+  return (
+    <dl className="production-file-counts">
+      <div>
+        <dt>A4 张数</dt>
+        <dd>{sheets ? `${sheets} 张` : "未记录"}</dd>
+      </div>
+      <div>
+        <dt>文件实际页数</dt>
+        <dd>{pages > 0 ? `${pages} 页` : "未记录"}</dd>
+      </div>
+    </dl>
+  );
+}
+
+function useProductionOrders(
+  orders: Order[],
+  requiredFiles: { orderId: string; fileId: string }[],
+  loadingOrders: boolean,
+) {
+  const byId = new Map(orders.map((order) => [order.id, order]));
+  const missingOrderIds = new Set<string>();
+  for (const { orderId, fileId } of requiredFiles) {
+    if (!byId.get(orderId)?.files?.some((file) => file.id === fileId))
+      missingOrderIds.add(orderId);
+  }
+  const results = useQueries({
+    queries: Array.from(missingOrderIds, (orderId) => ({
+      queryKey: ["production-order", getIdentityGeneration(), orderId],
+      queryFn: ({ signal }: QueryFunctionContext) =>
+        growthRequest<Order>(`/admin/orders/${encodeURIComponent(orderId)}`, { signal }),
+      enabled: !loadingOrders,
+      staleTime: 30_000,
+    })),
+  });
+  for (const { data: order } of results) {
+    if (order) byId.set(order.id, order);
+  }
+  return byId;
+}
+
 function DemoPrintCenter() {
   const { data } = useStore();
   const [params, setParams] = useSearchParams();
@@ -656,7 +735,7 @@ function DemoBindingCenter() {
       <div className="production-list">
         {items.map(({ o, f }) => (
           <Panel key={f.id}>
-            <div className="print-task-top">
+            <div className="print-task-top binding-task-top">
               <OrderPickupCode pickup={adminPickupOf(o)} href={`${ADMIN}/orders/${o.id}`} />
               <span>{o.nickname}</span>
               <CampusTag
@@ -681,6 +760,7 @@ function DemoBindingCenter() {
               />
               <div>
                 <FileRow file={f} />
+                <ProductionFileCounts file={f} />
                 <p>{taskDescription(f)}</p>
                 <small className="muted">
                   各分段打印：
@@ -836,6 +916,7 @@ function DemoPackingCenter() {
                     />
                     <div>
                       <b>{f.name}</b>
+                      <ProductionFileCounts file={f} />
                       <small>{taskDescription(f)}</small>
                       <span>
                         {f.printStatus === "COMPLETED"
@@ -1936,7 +2017,7 @@ const bindingPrintLabels: Record<string, string> = {
 };
 
 function ServerBindingCenter() {
-  const { data: storeData, refresh } = useStore();
+  const { data: storeData, refresh, resources } = useStore();
   const [params] = useSearchParams();
   const taskId = params.get("task");
   const queue = useRemote<{ tasks: BindingTaskView[] }>(
@@ -1947,11 +2028,17 @@ function ServerBindingCenter() {
   const [busyId, setBusyId] = useState("");
   const [campus, setCampus] = useState("");
   const [issue, setIssue] = useState("");
-  const tasks = (queue.data?.tasks ?? [])
+  const queueTasks = queue.data?.tasks ?? [];
+  const orders = useProductionOrders(
+    storeData.orders,
+    queueTasks.filter((task) => !task.readOnly && (!taskId || task.id === taskId)),
+    !!resources?.orders?.loading,
+  );
+  const tasks = queueTasks
     .filter((task) => {
       if (taskId) return task.id === taskId;
       if (!campus) return true;
-      const order = storeData.orders.find((row) => row.id === task.orderId);
+      const order = orders.get(task.orderId);
       return campusOfOrder(storeData.campuses, storeData.buildings, order)?.id === campus;
     })
     .sort((a, b) =>
@@ -2017,7 +2104,8 @@ function ServerBindingCenter() {
       />
       <div className="production-list">
         {tasks.map((task) => {
-          const order = storeData.orders.find((row) => row.id === task.orderId);
+          const order = orders.get(task.orderId);
+          const file = order?.files?.find((item) => item.id === task.fileId);
           const taskCampus = campusOfOrder(
             storeData.campuses,
             storeData.buildings,
@@ -2025,7 +2113,7 @@ function ServerBindingCenter() {
           );
           return (
             <Panel key={task.id}>
-              <div className="print-task-top">
+              <div className="print-task-top binding-task-top">
                 <OrderPickupCode
                   pickup={adminPickupOf(task)}
                   href={`${ADMIN}/orders/${task.orderId}`}
@@ -2054,6 +2142,7 @@ function ServerBindingCenter() {
                   onClick={() => {}}
                 />
                 <div>
+                  {!task.readOnly && <ProductionFileCounts file={file} />}
                   <p>
                     {bindingPrintLabels[task.printStatus] || "打印尚未完成"}
                   </p>
@@ -2090,7 +2179,7 @@ export function PackingCenter() {
 }
 
 function ServerPackingCenter() {
-  const { refresh, data } = useStore();
+  const { refresh, data, resources } = useStore();
   const queue = useRemote<{ tasks: PackingTaskView[] }>("/admin/packing-tasks");
   const [campus, setCampus] = useState("");
   const [checked, setChecked] = useState<Record<string, string[]>>({});
@@ -2115,10 +2204,19 @@ function ServerPackingCenter() {
       setBusyId("");
     }
   };
-  const visibleTasks = (queue.data?.tasks ?? [])
+  const tasks = queue.data?.tasks ?? [];
+  const orders = useProductionOrders(
+    data.orders,
+    tasks.flatMap((task) => task.checklist.items.map(({ fileId }) => ({
+      orderId: task.orderId,
+      fileId,
+    }))),
+    !!resources?.orders?.loading,
+  );
+  const visibleTasks = tasks
     .filter((task) => {
       if (!campus) return true;
-      const order = data.orders.find((item) => item.id === task.orderId);
+      const order = orders.get(task.orderId);
       return campusOfOrder(data.campuses, data.buildings, order)?.id === campus;
     })
     .sort((a, b) =>
@@ -2155,6 +2253,7 @@ function ServerPackingCenter() {
       />
       <div className="packing-grid">
         {visibleTasks.map((task) => {
+          const order = orders.get(task.orderId);
           const selected = checked[task.id] || [];
           const allChecked = task.checklist.items.every((item) =>
             selected.includes(item.fileId),
@@ -2174,15 +2273,13 @@ function ServerPackingCenter() {
                   campus={campusOfOrder(
                     data.campuses,
                     data.buildings,
-                    data.orders.find((item) => item.id === task.orderId),
+                    order,
                   )}
                 />
                 <span>
                   {data.buildings.find(
                     (building) =>
-                      building.id ===
-                      data.orders.find((item) => item.id === task.orderId)
-                        ?.locationId,
+                      building.id === order?.locationId,
                   )?.name || "未分校区"}
                 </span>
               </p>
@@ -2210,6 +2307,10 @@ function ServerPackingCenter() {
                     />
                     <div>
                       <b>{item.name?.trim() || `文件 ${index + 1}`}</b>
+                      <ProductionFileCounts
+                        file={order?.files?.find((file) => file.id === item.fileId)}
+                        kind={item.kind}
+                      />
                       <small>
                         {item.printStatus === "COMPLETED" ? "打印已完成" : "等待打印"} ·{" "}
                         {item.bindingStatus === "NOT_REQUIRED"

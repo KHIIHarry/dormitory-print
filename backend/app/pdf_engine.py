@@ -11,8 +11,8 @@ Design rules enforced here (see backend/CONTRACT.md and docs/02 G1-G4):
 * Office documents are converted by LibreOffice headless with a private profile
   and no shell interpolation. If the binary is missing we say so; we never fake
   a conversion.
-* Every page of a non-A4 document is proportionally fitted inside A4 without
-  cropping the document.
+* Document pages are proportionally fitted inside A4 in their displayed
+  orientation without cropping the document.
 * Each print task/copy expands independently: single-sided -> one sheet per
   page; duplex -> ceil(n/2) sheets per copy with a real blank back for an odd
   page count (including the last copy).
@@ -1003,15 +1003,46 @@ class NormalizeResult:
     adapted_pages: int
 
 
-def _is_a4(rect) -> bool:
+def _a4_size(rect: pymupdf.Rect) -> tuple[float, float]:
+    if rect.width > rect.height:
+        return A4_HEIGHT_PT, A4_WIDTH_PT
+    return A4_WIDTH_PT, A4_HEIGHT_PT
+
+
+def _matches_page_size(rect: pymupdf.Rect, size: tuple[float, float]) -> bool:
     return (
-        abs(rect.width - A4_WIDTH_PT) <= A4_TOLERANCE_PT
-        and abs(rect.height - A4_HEIGHT_PT) <= A4_TOLERANCE_PT
+        abs(rect.width - size[0]) <= A4_TOLERANCE_PT
+        and abs(rect.height - size[1]) <= A4_TOLERANCE_PT
     )
 
 
+def _matches_media_size(page: pymupdf.Page, size: tuple[float, float]) -> bool:
+    media_size = size[::-1] if page.rotation % 180 else size
+    return _matches_page_size(page.mediabox, media_size)
+
+
+def _uniform_paper_size_mm(sizes: set[tuple[float, float]]) -> tuple[float, float] | None:
+    if len(sizes) == 1:
+        width, height = next(iter(sizes))
+        return round(width / MM_TO_PT, 1), round(height / MM_TO_PT, 1)
+    return None
+
+
+def _place_pdf_page(target: pymupdf.Page, rect: pymupdf.Rect, source: pymupdf.Page) -> None:
+    # The XObject uses the unrotated crop box. Apply the source rotation in
+    # the placement matrix so the content matches the displayed page.
+    rotation = source.rotation
+    if rotation:
+        source.set_rotation(0)
+    try:
+        target.show_pdf_page(rect, source.parent, source.number, rotate=-rotation, keep_proportion=True)
+    finally:
+        if rotation:
+            source.set_rotation(rotation)
+
+
 def normalize_pdf(source: str | Path, destination: str | Path, *, max_pages: int = 1000) -> NormalizeResult:
-    """Normalize every page into portrait A4, fitting content without cropping."""
+    """Fit each page onto A4 in its displayed orientation without cropping."""
     probe = validate_pdf(source, max_pages=max_pages)
     document = pymupdf.open(source)
     output = pymupdf.open()
@@ -1020,7 +1051,8 @@ def normalize_pdf(source: str | Path, destination: str | Path, *, max_pages: int
         for index, page in enumerate(document):
             display = page.rect
             rotation = page.rotation
-            if _is_a4(display) and rotation == 0:
+            target_size = _a4_size(display)
+            if _matches_page_size(display, target_size) and _matches_media_size(page, target_size):
                 output.insert_pdf(document, from_page=index, to_page=index, annots=True)
                 geometry.append(
                     {
@@ -1037,21 +1069,28 @@ def normalize_pdf(source: str | Path, destination: str | Path, *, max_pages: int
                     }
                 )
                 continue
-            scale = min(A4_WIDTH_PT / display.width, A4_HEIGHT_PT / display.height)
+            target_width, target_height = target_size
+            scale = min(target_width / display.width, target_height / display.height)
             width, height = display.width * scale, display.height * scale
-            x, y = (A4_WIDTH_PT - width) / 2, (A4_HEIGHT_PT - height) / 2
-            new_page = output.new_page(width=A4_WIDTH_PT, height=A4_HEIGHT_PT)
-            new_page.show_pdf_page(
-                pymupdf.Rect(x, y, x + width, y + height), document, index, keep_proportion=True
-            )
+            x, y = (target_width - width) / 2, (target_height - height) / 2
+            new_page = output.new_page(width=target_width, height=target_height)
+            fitted = pymupdf.Rect(x, y, x + width, y + height)
+            if page.first_annot or page.first_widget:
+                # Embed printable appearances while leaving other pages' forms intact.
+                with pymupdf.open() as printable:
+                    printable.insert_pdf(document, from_page=index, to_page=index)
+                    printable.bake(annots=True, widgets=True)
+                    _place_pdf_page(new_page, fitted, printable[0])
+            else:
+                _place_pdf_page(new_page, fitted, page)
             geometry.append(
                 {
                     'sourcePage': index + 1,
                     'sourceWidthPt': round(display.width, 3),
                     'sourceHeightPt': round(display.height, 3),
                     'sourceRotation': rotation,
-                    'targetWidthPt': A4_WIDTH_PT,
-                    'targetHeightPt': A4_HEIGHT_PT,
+                    'targetWidthPt': target_width,
+                    'targetHeightPt': target_height,
                     'scale': round(scale, 6),
                     'offsetXPt': round(x, 3),
                     'offsetYPt': round(y, 3),
@@ -1069,8 +1108,9 @@ def normalize_pdf(source: str | Path, destination: str | Path, *, max_pages: int
     try:
         if verified.page_count != probe.pages:
             raise EngineError('ARTIFACT_VERIFY_FAILED', 'PDF 标准化后页数不一致', retryable=True)
-        for page in verified:
-            if not _is_a4(page.rect):
+        for page, item in zip(verified, geometry, strict=True):
+            size = (item['targetWidthPt'], item['targetHeightPt'])
+            if not _matches_page_size(page.rect, size) or not _matches_media_size(page, size):
                 raise EngineError('ARTIFACT_VERIFY_FAILED', 'PDF 标准化后页面尺寸不是 A4', retryable=True)
     finally:
         verified.close()
@@ -1184,6 +1224,7 @@ class ArtifactBuild:
     page_map: tuple[dict, ...]
     sha256: str
     path: Path
+    paper_size_mm: tuple[float, float] | None
 
 
 def build_document_artifact(
@@ -1201,9 +1242,8 @@ def build_document_artifact(
     """Generate one task's immutable multi-copy PDF and page/sheet map.
 
     ``margins_mm`` is the operator-configured minimum printable margin for A4.
-    The normalized source is already A4, so content is scaled down just enough
-    to stay inside that printable rectangle; zero margins keep the historical
-    full-bleed insertion unchanged.
+    It applies to the edges of each oriented A4 page. Zero margins copy the
+    source page directly.
     """
     if sides not in ('SINGLE', 'DUPLEX'):
         raise EngineError('ARTIFACT_INVALID', '单双面设置无效')
@@ -1228,42 +1268,49 @@ def build_document_artifact(
         if not math.isfinite(value) or value < 0:
             raise EngineError('PAPER_GEOMETRY_INVALID', 'A4 留白必须是非负数')
         margins[side] = value
-    printable = None
-    if any(margins.values()):
-        printable_width = A4_WIDTH_PT - (margins['left'] + margins['right']) * MM_TO_PT
-        printable_height = A4_HEIGHT_PT - (margins['top'] + margins['bottom']) * MM_TO_PT
-        if printable_width <= 0.5 or printable_height <= 0.5:
-            raise EngineError('PAPER_GEOMETRY_INVALID', 'A4 留白必须小于纸张尺寸')
-        printable = pymupdf.Rect(
-            margins['left'] * MM_TO_PT,
-            margins['top'] * MM_TO_PT,
-            A4_WIDTH_PT - margins['right'] * MM_TO_PT,
-            A4_HEIGHT_PT - margins['bottom'] * MM_TO_PT,
-        )
-
-    source = pymupdf.open(normalized_pdf)
-    if printable is not None:
-        # show_pdf_page only copies page content. Bake annotations and form
-        # fields into content first so printable stamps are not dropped.
-        source.bake(annots=True, widgets=True)
-    page_count = source.page_count
-    for page in pages:
-        if not isinstance(page, int) or page < 1 or page > page_count:
-            raise EngineError('PAGE_RANGE_INVALID', f'第 {page} 页超出 1–{page_count} 范围')
     expected_pages, expected_sheets, blank_backs = production_count(len(pages), copies, sides)
-    output = pymupdf.open()
     page_map: list[dict] = []
     pdf_index = 1
     sheet_ordinal = 1
-    try:
+    with pymupdf.open(normalized_pdf) as source, pymupdf.open() as output:
+        page_sizes = []
+        pages_to_reframe = set()
+        for page_number in pages:
+            if not isinstance(page_number, int) or page_number < 1 or page_number > source.page_count:
+                raise EngineError('PAGE_RANGE_INVALID', f'第 {page_number} 页超出 1–{source.page_count} 范围')
+            page = source[page_number - 1]
+            rect = page.rect
+            size = _a4_size(rect)
+            if not _matches_page_size(rect, size):
+                raise EngineError('ARTIFACT_VERIFY_FAILED', '标准化 PDF 页面尺寸不是 A4', retryable=True)
+            if not _matches_media_size(page, size):
+                pages_to_reframe.add(page_number)
+            page_sizes.append(size)
+
+        unique_sizes = set(page_sizes)
+        printable_by_size = {}
+        if any(margins.values()):
+            for width, height in unique_sizes:
+                printable = pymupdf.Rect(
+                    margins['left'] * MM_TO_PT, margins['top'] * MM_TO_PT,
+                    width - margins['right'] * MM_TO_PT, height - margins['bottom'] * MM_TO_PT,
+                )
+                if printable.width <= 0.5 or printable.height <= 0.5:
+                    raise EngineError('PAPER_GEOMETRY_INVALID', 'A4 留白必须小于纸张尺寸')
+                printable_by_size[(width, height)] = printable
+        if printable_by_size or pages_to_reframe:
+            # Flatten annotations and form fields before placing page content.
+            source.bake(annots=True, widgets=True)
+
         for copy_index in range(1, copies + 1):
-            for position, source_page in enumerate(pages):
-                if printable is None:
+            for position, (source_page, size) in enumerate(zip(pages, page_sizes, strict=True)):
+                printable = printable_by_size.get(size)
+                if printable is None and source_page not in pages_to_reframe:
                     output.insert_pdf(source, from_page=source_page - 1, to_page=source_page - 1, annots=True)
                 else:
-                    output_page = output.new_page(width=A4_WIDTH_PT, height=A4_HEIGHT_PT)
-                    output_page.show_pdf_page(
-                        printable, source, source_page - 1, keep_proportion=True)
+                    width, height = size
+                    output_page = output.new_page(width=width, height=height)
+                    _place_pdf_page(output_page, output_page.rect if printable is None else printable, source[source_page - 1])
                 if sides == 'DUPLEX':
                     sheet_index = position // 2 + 1
                     side = 'FRONT' if position % 2 == 0 else 'BACK'
@@ -1288,7 +1335,8 @@ def build_document_artifact(
                 if side == 'BACK' or (sides == 'SINGLE' and position == len(pages) - 1):
                     sheet_ordinal += 1
             if sides == 'DUPLEX' and len(pages) % 2:
-                output.new_page(width=A4_WIDTH_PT, height=A4_HEIGHT_PT)
+                width, height = page_sizes[-1]
+                output.new_page(width=width, height=height)
                 sheet_index = math.ceil(len(pages) / 2)
                 page_map.append(
                     {
@@ -1309,19 +1357,15 @@ def build_document_artifact(
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
         output.save(destination, garbage=4, deflate=True, clean=True)
-    finally:
-        output.close()
-        source.close()
 
-    verified = pymupdf.open(destination)
-    try:
+    copy_sizes = page_sizes + page_sizes[-1:] if blank_backs else page_sizes
+    with pymupdf.open(destination) as verified:
         if verified.page_count != expected_pages:
             raise EngineError('ARTIFACT_VERIFY_FAILED', '最终 PDF 页数与计纸结果不一致', retryable=True)
         for page in verified:
-            if not _is_a4(page.rect):
-                raise EngineError('ARTIFACT_VERIFY_FAILED', '最终 PDF 页面尺寸不是 A4', retryable=True)
-    finally:
-        verified.close()
+            size = copy_sizes[page.number % len(copy_sizes)]
+            if not _matches_page_size(page.rect, size) or not _matches_media_size(page, size):
+                raise EngineError('ARTIFACT_VERIFY_FAILED', '最终 PDF 的 A4 页面尺寸或方向不一致', retryable=True)
     digest = sha256_file(destination)
     return ArtifactBuild(
         pages=expected_pages,
@@ -1330,6 +1374,7 @@ def build_document_artifact(
         page_map=tuple(page_map),
         sha256=digest,
         path=Path(destination),
+        paper_size_mm=_uniform_paper_size_mm(unique_sizes),
     )
 
 
@@ -1340,6 +1385,7 @@ class ReprintBuild:
     sha256: str
     selected_sheets: tuple[str, ...]
     path: Path
+    paper_size_mm: tuple[float, float] | None
 
 
 def build_sheet_reprint_pdf(
@@ -1374,11 +1420,15 @@ def build_sheet_reprint_pdf(
                 ordered.append(index)
     source = pymupdf.open(source_pdf)
     output = pymupdf.open()
+    page_sizes = set()
     try:
         for pdf_page in ordered:
             index = int(pdf_page) - 1
             if index < 0 or index >= source.page_count:
                 raise EngineError('ARTIFACT_VERIFY_FAILED', '页纸映射指向不存在的页', retryable=True)
+            rect = source[index].rect
+            a4_size = _a4_size(rect)
+            page_sizes.add(a4_size if _matches_page_size(rect, a4_size) else (rect.width, rect.height))
             output.insert_pdf(source, from_page=index, to_page=index, annots=True)
         # Preserve document order inside each copy even if the caller listed
         # sheets out of order; physical reprints still contain complete sheets.
@@ -1394,6 +1444,7 @@ def build_sheet_reprint_pdf(
         sha256=sha256_file(destination),
         selected_sheets=tuple(requested),
         path=Path(destination),
+        paper_size_mm=_uniform_paper_size_mm(page_sizes),
     )
 
 

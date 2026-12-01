@@ -68,36 +68,95 @@ def test_non_a4_pages_fit_inside_a4_without_cropping(tmp_path):
 
     source = _make_pdf(
         tmp_path / 'mixed.pdf',
-        [(595.276, 841.89, 0), (841.89, 595.276, 0), (1190.55, 1683.78, 0)],
+        [(595.276, 841.89, 0), (841.89, 595.276, 0), (1190.55, 1683.78, 0),
+         (960, 540, 0), (540, 960, 90)],
     )
     out = tmp_path / 'normalized.pdf'
     result = normalize_pdf(source, out, max_pages=20)
 
-    assert result.pages == 3
-    doc = pymupdf.open(out)
-    assert doc.page_count == 3
-    for page in doc:
-        assert page.rect.width == pytest.approx(A4_WIDTH_PT, abs=0.5)
-        assert page.rect.height == pytest.approx(A4_HEIGHT_PT, abs=0.5)
-    # The landscape A4 page is letterboxed, not cropped: the full-page red
-    # rectangle keeps its true 841.89/595.276 aspect ratio inside A4.
+    assert result.pages == 5
+    portrait = (A4_WIDTH_PT, A4_HEIGHT_PT)
+    landscape_size = portrait[::-1]
+    with pymupdf.open(out) as doc:
+        assert doc.page_count == 5
+        for page, size in zip(doc, (portrait, landscape_size, portrait, landscape_size, landscape_size)):
+            assert (page.rect.width, page.rect.height) == pytest.approx(size, abs=0.5)
+        assert doc[4].get_text('dict')['blocks'][0]['lines'][0]['dir'] == pytest.approx((0, 1))
+
     landscape = result.page_geometry[1]
-    assert landscape['adapted'] is True
-    assert landscape['scale'] == pytest.approx(A4_WIDTH_PT / 841.89, rel=1e-3)
-    bbox = _render_bbox(out, 1, dpi=72)
-    assert bbox is not None
-    width, height = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    assert width / height == pytest.approx(841.89 / 595.276, rel=0.01)
-    assert width <= A4_WIDTH_PT + 1
-    # Content must not touch/cross the A4 edge (letterboxing leaves margins).
-    assert bbox[0] >= -0.5 and bbox[1] >= -0.5
-    # One rendered pixel may fall on the page boundary at 72dpi.
-    assert bbox[2] <= A4_WIDTH_PT + 1.5
-    assert bbox[3] <= A4_HEIGHT_PT + 1.5
+    assert landscape['adapted'] is False
+    assert landscape['scale'] == 1
+    for index in (3, 4):
+        geometry = result.page_geometry[index]
+        assert geometry['adapted'] is True
+        assert (geometry['targetWidthPt'], geometry['targetHeightPt']) == pytest.approx(landscape_size)
+        assert geometry['scale'] == pytest.approx(A4_HEIGHT_PT / 960, rel=1e-3)
+        y = (A4_WIDTH_PT - A4_HEIGHT_PT * 9 / 16) / 2
+        assert _render_bbox(out, index) == pytest.approx((0, y, A4_HEIGHT_PT, A4_WIDTH_PT - y), abs=1.5)
     # The A3 page is scaled down, never cut: width fills A4.
     a3 = result.page_geometry[2]
     assert a3['scale'] == pytest.approx(0.5, abs=0.02)
     assert _render_bbox(out, 2, dpi=72)[2] <= A4_WIDTH_PT + 2
+
+
+def test_a4_visible_crop_uses_a4_physical_paper_and_keeps_printable_annotations(tmp_path):
+    from app.pdf_engine import A4_HEIGHT_PT, A4_WIDTH_PT, build_document_artifact, normalize_pdf
+
+    source = tmp_path / 'crop.pdf'
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=1100, height=900)
+        page.set_cropbox(pymupdf.Rect(60, 30, 60 + A4_WIDTH_PT, 30 + A4_HEIGHT_PT))
+        page.insert_text((40, 60), 'Cropped A4 body')
+        page.add_freetext_annot(pymupdf.Rect(40, 100, 220, 130), 'Printable stamp')
+        page.set_rotation(90)
+        doc.save(source)
+
+    normalized = tmp_path / 'normalized.pdf'
+    normalize_pdf(source, normalized)
+    artifact = build_document_artifact(
+        normalized, tmp_path / 'artifact.pdf', segment_id='crop', pages=[1],
+        sides='SINGLE', copies=1, color_mode='COLOR',
+    )
+    with pymupdf.open(artifact.path) as pdf:
+        page = pdf[0]
+        assert (page.mediabox.width, page.mediabox.height) == pytest.approx((A4_HEIGHT_PT, A4_WIDTH_PT), abs=0.5)
+        assert (page.rect.width, page.rect.height) == pytest.approx((A4_HEIGHT_PT, A4_WIDTH_PT), abs=0.5)
+        assert 'Cropped A4 body' in page.get_text()
+        assert 'Printable stamp' in page.get_text()
+
+
+@pytest.mark.parametrize('margins', [None, {'top': 2, 'right': 5, 'bottom': 6, 'left': 4}])
+def test_mixed_a4_artifact_keeps_orientation_through_duplex_and_reprint(tmp_path, margins):
+    from app.pdf_engine import A4_HEIGHT_PT, A4_WIDTH_PT, build_document_artifact, build_sheet_reprint_pdf
+
+    portrait = (A4_WIDTH_PT, A4_HEIGHT_PT)
+    landscape = portrait[::-1]
+    source = _make_pdf(tmp_path / 'mixed.pdf', [(*portrait, 0), (*landscape, 0), (*landscape, 0)])
+    artifact = build_document_artifact(
+        source, tmp_path / 'artifact.pdf', segment_id='mixed', pages=[1, 2, 3],
+        sides='DUPLEX', copies=2, color_mode='COLOR', flip='SHORT_EDGE', margins_mm=margins,
+    )
+    assert (artifact.pages, artifact.sheets, artifact.blank_backs) == (8, 4, 2)
+    with pymupdf.open(artifact.path) as doc:
+        expected = (portrait, landscape, landscape, landscape) * 2
+        for page, size in zip(doc, expected, strict=True):
+            assert (page.rect.width, page.rect.height) == pytest.approx(size, abs=0.5)
+        for blank in (doc[3], doc[7]):
+            assert not blank.get_text() and not blank.get_drawings()
+    if margins:
+        left, top, right, bottom = (margins[side] * 72 / 25.4 for side in ('left', 'top', 'right', 'bottom'))
+        x0, y0, x1, y1 = _render_bbox(artifact.path, 1)
+        assert x0 >= left - 1 and y0 >= top - 1
+        assert x1 <= landscape[0] - right + 1 and y1 <= landscape[1] - bottom + 1
+        assert x1 - x0 > portrait[0]
+
+    reprint = build_sheet_reprint_pdf(artifact.path, artifact.page_map, ['c2-s2'], tmp_path / 'reprint.pdf')
+    with pymupdf.open(reprint.path) as doc:
+        assert doc.page_count == 2
+        for page in doc:
+            assert (page.rect.width, page.rect.height) == pytest.approx(landscape, abs=0.5)
+        assert 'page 3' in doc[0].get_text()
+        assert not doc[1].get_text() and not doc[1].get_drawings()
 
 
 def test_duplex_blank_backs_and_page_sheet_map_for_seven_pages_three_copies(tmp_path):
@@ -280,18 +339,23 @@ def test_page_allocation_requires_every_page_printed_or_excluded():
 
 
 def test_real_docx_pptx_xlsx_and_legacy_xls_conversion(tmp_path):
-    from app.pdf_engine import normalize_pdf, resolve_soffice, source_to_normalized_pdf
+    from app.pdf_engine import A4_HEIGHT_PT, A4_WIDTH_PT, normalize_pdf, resolve_soffice, source_to_normalized_pdf
 
     if not resolve_soffice():
         pytest.skip('LibreOffice is not installed in this environment')
 
     docx = tmp_path / 'real.docx'
     import docx as docx_module
+    from docx.enum.section import WD_ORIENT, WD_SECTION
+    from docx.shared import Mm
 
     document = docx_module.Document()
     document.add_heading('DormPrint 转换验收', 0)
     document.add_paragraph('第一页真实段落。')
-    document.add_page_break()
+    section = document.add_section(WD_SECTION.NEW_PAGE)
+    section.orientation = WD_ORIENT.LANDSCAPE
+    section.page_width = Mm(297)
+    section.page_height = Mm(210)
     document.add_paragraph('第二页真实段落。')
     document.save(docx)
 
@@ -300,6 +364,8 @@ def test_real_docx_pptx_xlsx_and_legacy_xls_conversion(tmp_path):
     from pptx.util import Inches
 
     presentation = Presentation()
+    presentation.slide_width = Inches(40 / 3)
+    presentation.slide_height = Inches(7.5)
     for title in ('第一张幻灯片', '第二张幻灯片'):
         slide = presentation.slides.add_slide(presentation.slide_layouts[5])
         slide.shapes.title.text = title
@@ -319,7 +385,9 @@ def test_real_docx_pptx_xlsx_and_legacy_xls_conversion(tmp_path):
     sheet.print_area = 'A1:E10'
     workbook.save(xlsx)
 
-    for source, expected in ((docx, 2), (pptx, 2), (xlsx, 1)):
+    portrait = (A4_WIDTH_PT, A4_HEIGHT_PT)
+    landscape = portrait[::-1]
+    for source, sizes in ((docx, (portrait, landscape)), (pptx, (landscape, landscape)), (xlsx, (portrait,))):
         pdf, meta = source_to_normalized_pdf(
             source,
             source.suffix.lstrip('.').upper(),
@@ -327,10 +395,12 @@ def test_real_docx_pptx_xlsx_and_legacy_xls_conversion(tmp_path):
             max_pages=30,
             excel_options=None,
         )
-        probe = pymupdf.open(pdf)
-        assert probe.page_count == expected, (source.name, probe.page_count)
+        with pymupdf.open(pdf) as probe:
+            assert probe.page_count == len(sizes), (source.name, probe.page_count)
+            for page, size in zip(probe, sizes, strict=True):
+                assert (page.rect.width, page.rect.height) == pytest.approx(size, abs=0.5)
         assert meta['converter'] in ('libreoffice', 'native-pdf')
-        assert meta['normalizedPages'] == expected
+        assert meta['normalizedPages'] == len(sizes)
 
     # A real legacy .xls produced by LibreOffice must also round-trip.
     xls = tmp_path / 'real.xls'
