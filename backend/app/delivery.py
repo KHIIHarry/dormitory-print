@@ -139,6 +139,7 @@ from .models import (
     DeliverySlot,
     Location,
     Order,
+    OrderFile,
     PackingTask,
     Payment,
     PrintTask,
@@ -633,8 +634,19 @@ def _order_blockers(db, order: Order, assignment: DeliveryAssignment | None = No
         blockers.append(_blocker('PRINT_NOT_COMPLETE', '没有当前有效的打印任务', order.id))
     elif any(task.status != 'COMPLETED' for task in active_tasks):
         blockers.append(_blocker('PRINT_NOT_COMPLETE', '仍有打印任务未完成', order.id))
-    bindings = list(db.scalars(select(BindingTask).where(BindingTask.order_id == order.id)))
-    if any(task.status not in ('COMPLETED', 'NOT_REQUIRED') for task in bindings):
+    # Superseded binding tasks remain as history. Packing and the binding
+    # queue only require completion for files in the current order revision.
+    incomplete_binding = db.scalar(
+        select(OrderFile.id)
+        .outerjoin(BindingTask, (BindingTask.file_id == OrderFile.id)
+                   & (BindingTask.order_id == OrderFile.order_id))
+        .where(OrderFile.order_id == order.id,
+               OrderFile.revision == order.content_revision,
+               OrderFile.binding_type != 'NONE',
+               BindingTask.status.is_distinct_from('COMPLETED'))
+        .limit(1)
+    )
+    if incomplete_binding is not None:
         blockers.append(_blocker('BINDING_NOT_COMPLETE', '仍有装订任务未完成', order.id))
     blocking = db.scalar(select(func.count(BusinessException.id))
                          .where(BusinessException.order_id == order.id,

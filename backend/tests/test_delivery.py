@@ -1277,6 +1277,69 @@ def test_real_sessions_enforce_admin_and_assigned_courier_only(
     assert assignment.id  # assignment checked above remains the real execution id
 
 
+def test_early_published_batch_starts_after_current_revision_binding_and_packing(
+        db, api, client, act_as, staff_factory):
+    from app.models import BindingTask
+
+    act_as(staff_factory(role='ADMIN'))
+    courier = make_courier(staff_factory)
+    order = make_ready_order(db, status='PENDING_PRINT', packed=False)
+    current_file = db.scalar(select(OrderFile).where(OrderFile.order_id == order.id))
+    historical_file = OrderFile(
+        order_id=order.id, revision=1, client_file_id=current_file.client_file_id,
+        asset_id=current_file.asset_id, kind='DOCUMENT', binding_type='CORNER',
+    )
+    order.content_revision = current_file.revision = 2
+    current_file.binding_type = 'CORNER'
+    db.add(historical_file)
+    db.flush()
+    historical_binding = BindingTask(
+        order_id=order.id, file_id=historical_file.id, status='WAITING_PRINT')
+    current_binding = BindingTask(
+        order_id=order.id, file_id=current_file.id, status='READY')
+    db.add_all([historical_binding, current_binding])
+    db.commit()
+
+    batch = create_batch(api, client, courier)
+    add_orders(api, client, batch, [order.id])
+    published = publish_batch(api, client, batch['id'])
+
+    def preview_start():
+        return api(client, '/admin/batch-operations/preview', {
+            'action': 'START', 'orderIds': [], 'sourceBatchIds': [batch['id']],
+            'versions': {batch['id']: published['version']}, 'payload': {},
+        })
+
+    blocked = preview_start()
+    assert blocked.status_code == 200, blocked.text
+    assert 'BINDING_NOT_COMPLETE' in {
+        row['code'] for row in blocked.json()['data']['blockers']
+    }
+    db.refresh(order)
+    bound = api(client, f'/admin/binding-tasks/{current_binding.id}/complete', {
+        'expectedVersion': order.version,
+    })
+    assert bound.status_code == 200, bound.text
+    db.refresh(order)
+    packed = api(client, f'/admin/orders/{order.id}/pack', {
+        'expectedVersion': order.version,
+        'checklistVersion': 2,
+        'checks': [{'fileId': current_file.id, 'confirmed': True}],
+    })
+    assert packed.status_code == 200, packed.text
+    assert db.get(BindingTask, historical_binding.id).status == 'WAITING_PRINT'
+
+    preview = preview_start()
+    assert preview.status_code == 200, preview.text
+    act_as(courier)
+    started = api(client, f'/courier/batches/{batch["id"]}/start', {
+        'expectedVersion': published['version'],
+    })
+    assert (preview.json()['data']['blockers'], started.status_code) == ([], 200), started.text
+    db.expire_all()
+    assert db.get(Order, order.id).status == 'DELIVERING'
+
+
 def test_start_checks_print_binding_packing_and_blocking_exception(
         db, api, client, act_as, staff_factory):
     act_as(staff_factory(role='ADMIN'))
