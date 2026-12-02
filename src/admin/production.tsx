@@ -298,7 +298,7 @@ function DemoPrintCenter() {
             <FileRow file={f} />
             <div className="print-task-details">
               <p>{taskDescription(f)}</p>
-              <span>当前 PDF · v{o.contentRevision}</span>
+              <span>当前 PDF</span>
               <span>各分段独立打印 · 不缩印</span>
               <span>
                 {f.segments.reduce((n, s) => {
@@ -1589,7 +1589,7 @@ function ServerPrintTask() {
     return (
       <Empty
         title="打印任务不存在或已失效"
-        text="旧内容版本的任务不能继续打印。"
+        text="请返回打印中心打开当前任务。"
       />
     );
   const fileName = task.fileName?.trim() || "文件名未记录";
@@ -1789,10 +1789,6 @@ function ServerPrintTask() {
               <div>
                 <dt>任务编号</dt>
                 <dd className="numeric">{task.id}</dd>
-              </div>
-              <div>
-                <dt>订单版本</dt>
-                <dd className="numeric">{orderVersion}</dd>
               </div>
               <div>
                 <dt>产物编号</dt>

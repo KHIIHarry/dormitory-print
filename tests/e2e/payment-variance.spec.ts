@@ -95,6 +95,7 @@ test("订单页头显示已确认的实际收款，原位置费用快照默认�
   const toggle = snapshot.getByRole("button", { name: /费用快照.*合计应付/ });
   const breakdown = snapshot.getByText("费用小计", { exact: true });
   await expect(cash).toHaveText(/实际收款\s*¥9\.80/);
+  await expect(header.locator("p")).toHaveText(/^下单 2026\/11\/05 09:00:00$/);
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(toggle).toContainText("¥10.00");
   await expect(breakdown).toBeHidden();
@@ -108,7 +109,9 @@ test("订单页头显示已确认的实际收款，原位置费用快照默认�
       const header = document.querySelector(".page-heading")!.getBoundingClientRect();
       const amount = document.querySelector(".order-detail-cash")!.getBoundingClientRect();
       const title = document.querySelector(".page-heading h1")!.getBoundingClientRect();
-      const actions = document.querySelector(".order-detail-actions")!.getBoundingClientRect();
+      const actionGroup = document.querySelector(".order-detail-actions")!;
+      const actions = actionGroup.getBoundingClientRect();
+      const firstAction = actionGroup.querySelector("button")!.getBoundingClientRect();
       const total = button.querySelector("strong")!.getBoundingClientRect();
       const arrow = button.querySelector("svg")!.getBoundingClientRect();
       return {
@@ -121,11 +124,15 @@ test("订单页头显示已确认的实际收款，原位置费用快照默认�
         separate: amount.left >= title.right || amount.top >= title.bottom,
         actionsSeparated: actions.top >= amount.bottom || actions.left >= amount.right,
         totalBeforeArrow: total.right < arrow.left,
+        firstActionOffset: Math.abs(firstAction.left - title.left),
+        firstActionHeight: firstAction.height,
       };
     });
     expect(bounds.overflow).toBeLessThanOrEqual(1);
     expect(bounds.offset).toBe(0);
     expect(bounds.hit).toBeGreaterThanOrEqual(44);
+    expect(bounds.firstActionHeight).toBeGreaterThanOrEqual(44);
+    if (width <= 767) expect(bounds.firstActionOffset).toBeLessThanOrEqual(1);
     expect(bounds).toMatchObject({ fitsCard: true, fitsHeader: true, separate: true, actionsSeparated: true, totalBeforeArrow: true });
     if (width === 390 || width === 1440) {
       await header.screenshot({ path: info.outputPath(`order-cash-${width}.png`), scale: "css" });
@@ -152,6 +159,7 @@ test("requires acknowledgement of each cash amount and submits actual money", as
   await expect(page.locator(".order-detail-cash")).toHaveCount(0);
   await page.getByRole("button", { name: "确认线下收款", exact: true }).click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("当前内容版本", { exact: true })).toHaveCount(0);
   const cash = dialog.getByLabel("实际收到金额（元）");
   const accept = dialog.getByRole("checkbox", {
     name: "接受差额并结算",

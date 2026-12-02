@@ -116,6 +116,10 @@
     grid-template-areas: "order cash" "actions actions";
   }
 
+  .order-detail-heading .order-detail-actions {
+    justify-content: flex-start;
+  }
+
   .order-detail-column > .panel.order-fee-snapshot {
     --fee-snapshot-inset: 18px;
   }

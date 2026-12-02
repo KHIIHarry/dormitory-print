@@ -297,6 +297,8 @@ test("后台订单详情的长文件名完整换行，六档宽度不溢出", as
   await expect(strip).toBeVisible();
   expect(await close.boundingBox()).toEqual(arrow);
   await expect(panel.locator(".file-info strong")).toHaveText(orderFileNames);
+  await expect(panel.locator(".task-line small").first()).toHaveText(/^A4 \/ (长边翻转|短边翻转|无翻转)$/);
+  await expect(panel).not.toContainText(/内容版本/);
   await page.evaluate(() => document.fonts.ready);
 
   for (const width of [320, 375, 390, 430, 768, 1440]) {

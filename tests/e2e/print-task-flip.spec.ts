@@ -270,6 +270,7 @@ test("打印中心和任务详情显示每项任务的双面翻转方向", async
     await expect(page.getByText("SHA-256", { exact: true })).toBeHidden();
     await page.getByText("任务技术信息", { exact: true }).click();
     await expect(page.getByText("SHA-256", { exact: true })).toBeVisible();
+    await expect(page.getByText("订单版本", { exact: true })).toHaveCount(0);
     await page.getByRole("link", { name: "返回打印中心" }).click();
     await expect(order).toHaveAttribute("aria-expanded", "true");
   }

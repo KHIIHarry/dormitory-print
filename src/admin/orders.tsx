@@ -583,7 +583,7 @@ export function AdminOrderDetail() {
       <PageHeading
         className={hasActualCash ? "order-detail-heading" : undefined}
         title={`订单 ${order.pickupCode}`}
-        description={`下单 ${formatDisplayTime(order.createdAt)} · 内容版本 v${order.contentRevision}`}
+        description={`下单 ${formatDisplayTime(order.createdAt)}`}
         action={
           <>
             {hasActualCash && (
@@ -716,8 +716,7 @@ export function AdminOrderDetail() {
                           ? "长边翻转"
                           : s.flip === "SHORT_EDGE"
                             ? "短边翻转"
-                            : "无翻转"}{" "}
-                        / 内容版本 v{order.contentRevision}
+                            : "无翻转"}
                       </small>
                     </div>
                     <Link
@@ -979,10 +978,6 @@ export function AdminOrderDetail() {
                 : "请在微信中核对实际收款。此操作不会发起任何线上支付。"}
           </Notice>
           <dl className="detail-dl">
-            <div>
-              <dt>当前内容版本</dt>
-              <dd>v{order.contentRevision}</dd>
-            </div>
             <div>
               <dt>微信昵称</dt>
               <dd>{order.nickname}</dd>
