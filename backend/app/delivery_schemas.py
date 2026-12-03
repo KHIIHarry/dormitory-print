@@ -377,6 +377,39 @@ class SlotInput(DTO):
         return opens, cutoff
 
 
+class SlotImportIssue(DTO):
+    row: int
+    message: str
+
+
+class SlotImportRowPreview(DTO):
+    row: int
+    campus_name: str
+    name: str
+    date: str
+    start: str
+    end: str
+    open_at: datetime
+    cutoff_at: datetime
+    capacity: int
+    enabled: bool
+    auto_publish: bool
+
+
+class SlotImportPreview(DTO):
+    plan_id: str | None
+    rows: list[SlotImportRowPreview]
+    errors: list[SlotImportIssue]
+
+
+class SlotImportCommit(DTO):
+    plan_id: str = Field(min_length=1, max_length=64)
+
+
+class SlotImportResult(DTO):
+    created_count: int
+
+
 class SlotUpdate(DTO):
     campus_id: str | None = Field(default=None, min_length=1)
     id: str | None = None

@@ -10,9 +10,12 @@ from collections import Counter
 from copy import deepcopy
 from datetime import date as date_type
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from typing import get_args
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from fastapi.responses import Response
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import object_session
@@ -23,7 +26,9 @@ from .core import (
     DomainError,
     Envelope,
     actor_dep,
+    advisory_lock,
     audit,
+    idempotent_call,
     lock,
     ok,
     require_admin,
@@ -107,6 +112,11 @@ from .delivery_schemas import (
     SHANGHAI,
     SlotDeleteInput,
     SlotInput,
+    SlotImportCommit,
+    SlotImportIssue,
+    SlotImportPreview,
+    SlotImportResult,
+    SlotImportRowPreview,
     SlotListView,
     SlotSealCommit,
     SlotSealPlanView,
@@ -124,6 +134,13 @@ from .delivery_schemas import (
     to_shanghai_window,
 )
 from .proof_photos import proof_photo_ids
+from .delivery_slot_import import (
+    MAX_UPLOAD_BYTES,
+    XLSX_TYPE,
+    ImportRow,
+    parse_slot_workbook,
+    slot_template,
+)
 from .models import (
     Account,
     Asset,
@@ -151,6 +168,8 @@ from .models import (
 router = APIRouter()
 
 PLAN_TTL = timedelta(minutes=10)
+_SLOT_IMPORT_ACTION = 'IMPORT_DELIVERY_SLOTS'
+_SLOT_CONFIG_LOCK = 'delivery-slot-configuration'
 OPEN_EXCEPTION_STATUSES = ('OPEN', 'IN_PROGRESS')
 # Deterministic lock order for delivery scheduling: order rows (sorted by id)
 # -> slot rows (sorted by id) -> assignments (sorted by id) -> batch rows.
@@ -1070,13 +1089,7 @@ def _require_future_auto_publish_cutoff(cutoff: datetime | None) -> None:
                           field_errors={'autoPublish': [message]})
 
 
-@router.post('/admin/slots', response_model=Envelope[AdminSlotView])
-def admin_slot_create(payload: SlotInput, db=Depends(get_db),
-                      actor: Actor = Depends(actor_dep)):
-    require_admin(actor, 'delivery.manage')
-    campus = db.get(Campus, payload.campus_id)
-    if campus is None:
-        raise DomainError('CAMPUS_CONFIG_MISSING', '校区不存在', 409)
+def _slot_creation_window(payload: SlotInput) -> tuple[datetime, datetime, datetime, datetime]:
     acceptance = payload.acceptance()
     if acceptance is None:
         raise DomainError('SLOT_CONFIG_REQUIRED', '请填写开放下单时间与截单时间', 422,
@@ -1086,24 +1099,156 @@ def admin_slot_create(payload: SlotInput, db=Depends(get_db),
     if payload.auto_publish:
         _require_future_auto_publish_cutoff(cutoff_at)
     starts_at, ends_at = payload.window()
-    slot = DeliverySlot(campus_id=campus.id, date=payload.date, name=payload.name, starts_at=starts_at,
-                        ends_at=ends_at, open_at=open_at, cutoff_at=cutoff_at,
-                        capacity=payload.capacity,
-                        occupied=0, enabled=payload.enabled,
-                        data={'createdBy': actor.id, 'autoPublish': payload.auto_publish,
-                              'history': []})
+    return starts_at, ends_at, open_at, cutoff_at
+
+
+def _create_slot(db, actor: Actor, payload: SlotInput) -> DeliverySlot:
+    starts_at, ends_at, open_at, cutoff_at = _slot_creation_window(payload)
+    slot = DeliverySlot(campus_id=payload.campus_id, date=payload.date, name=payload.name,
+                        starts_at=starts_at, ends_at=ends_at, open_at=open_at, cutoff_at=cutoff_at,
+                        capacity=payload.capacity, occupied=0, enabled=payload.enabled,
+                        data={'createdBy': actor.id, 'autoPublish': payload.auto_publish, 'history': []})
     db.add(slot)
     db.flush()
     audit(db, actor, 'DELIVERY_SLOT_CREATED', 'DELIVERY_SLOT', slot.id,
           reason=payload.reason or '', data={'date': slot.date, 'capacity': slot.capacity,
                                              'campusId': slot.campus_id, 'autoPublish': payload.auto_publish})
+    return slot
+
+
+@router.post('/admin/slots', response_model=Envelope[AdminSlotView])
+def admin_slot_create(payload: SlotInput, db=Depends(get_db),
+                      actor: Actor = Depends(actor_dep)):
+    require_admin(actor, 'delivery.manage')
+    advisory_lock(db, _SLOT_CONFIG_LOCK)
+    if db.get(Campus, payload.campus_id) is None:
+        raise DomainError('CAMPUS_CONFIG_MISSING', '校区不存在', 409)
+    slot = _create_slot(db, actor, payload)
     return ok(_slot_view(db, slot, utcnow(), admin=True))
+
+
+@router.get('/admin/slots/import/template', response_class=Response, responses={
+    200: {'description': '配送时段 Excel 模板', 'content': {XLSX_TYPE: {
+        'schema': {'type': 'string', 'format': 'binary'},
+    }}},
+})
+def admin_slot_import_template(db=Depends(get_db), actor: Actor = Depends(actor_dep)):
+    require_admin(actor, 'delivery.manage')
+    campuses = list(db.scalars(select(Campus.name).where(Campus.selection_enabled.is_(True))
+                              .order_by(Campus.sort_order, Campus.name)))
+    today = date_type.fromisoformat(to_shanghai_date(utcnow()))
+    filename = quote('配送时段导入模板.xlsx')
+    return Response(slot_template(campuses, today), media_type=XLSX_TYPE, headers={
+        'Content-Disposition': f"attachment; filename=delivery-slots.xlsx; filename*=UTF-8''{filename}",
+        'Cache-Control': 'no-store',
+    })
+
+
+def _check_slot_import(
+    db, rows: list[ImportRow], campuses: dict[str, Campus],
+) -> tuple[list[SlotImportRowPreview], list[SlotImportIssue]]:
+    campus_ids = {row.slot.campus_id for row in rows}
+    starts = {row.slot.window()[0] for row in rows}
+    stored = db.scalars(select(DeliverySlot).where(DeliverySlot.campus_id.in_(campus_ids),
+                                                  DeliverySlot.starts_at.in_(starts))) if rows else []
+    existing = {(slot.campus_id, slot.name.strip(), slot.starts_at, slot.ends_at)
+                for slot in stored if not _slot_archived(slot)}
+    checked: list[SlotImportRowPreview] = []
+    issues: list[SlotImportIssue] = []
+    seen = set()
+    for row in rows:
+        payload = row.slot
+        campus = campuses.get(payload.campus_id)
+        if campus is None or campus.name != row.campus_name or not campus.selection_enabled:
+            issues.append(SlotImportIssue(row=row.number, message='配送校区已变更或关闭，请重新下载模板核对。'))
+            continue
+        try:
+            starts_at, ends_at, open_at, cutoff_at = _slot_creation_window(payload)
+        except DomainError as error:
+            issues.append(SlotImportIssue(row=row.number, message=error.message))
+            continue
+        key = (campus.id, payload.name, starts_at, ends_at)
+        if key in existing or key in seen:
+            message = '系统中已有相同校区、名称和时间的配送时段。' if key in existing else '表格内存在重复时段。'
+            issues.append(SlotImportIssue(row=row.number, message=message))
+            continue
+        seen.add(key)
+        checked.append(SlotImportRowPreview(
+            row=row.number, campus_name=campus.name, name=payload.name, date=payload.date,
+            start=payload.start, end=payload.end, open_at=open_at, cutoff_at=cutoff_at,
+            capacity=payload.capacity, enabled=payload.enabled, auto_publish=payload.auto_publish,
+        ))
+    return checked, issues
+
+
+def _preview_slot_import(db, actor: Actor, content: bytes):
+    campuses = list(db.scalars(select(Campus)))
+    rows, parse_issues = parse_slot_workbook(content, {campus.name: campus for campus in campuses})
+    checked, validation_issues = _check_slot_import(db, rows, {campus.id: campus for campus in campuses})
+    issues = sorted([*parse_issues, *validation_issues], key=lambda issue: issue.row)
+    plan_id = None
+    if not issues:
+        plan = BatchPlan(staff_id=actor.staff_id, expires_at=utcnow() + PLAN_TTL, data={
+            'action': _SLOT_IMPORT_ACTION,
+            'rows': [{'row': row.number, 'campusName': row.campus_name,
+                      'slot': row.slot.model_dump(mode='json', by_alias=True)} for row in rows],
+        })
+        db.add(plan)
+        db.flush()
+        plan_id = plan.id
+    return ok(SlotImportPreview(plan_id=plan_id, rows=checked, errors=issues))
+
+
+@router.post('/admin/slots/import/preview', response_model=Envelope[SlotImportPreview])
+def admin_slot_import_preview(request: Request, file: UploadFile = File(...), db=Depends(get_db),
+                              actor: Actor = Depends(actor_dep)):
+    require_admin(actor, 'delivery.manage')
+    if not (file.filename or '').lower().endswith('.xlsx'):
+        raise DomainError('SLOT_IMPORT_INVALID_FILE', '请选择 .xlsx 文件', 422)
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise DomainError('SLOT_IMPORT_FILE_TOO_LARGE', 'Excel 文件不能超过 2 MB', 422)
+    return idempotent_call(db, actor, request, request.headers.get('idempotency-key'),
+                           {'sha256': sha256(content).hexdigest()},
+                           lambda: _preview_slot_import(db, actor, content))
+
+
+@router.post('/admin/slots/import/commit', response_model=Envelope[SlotImportResult])
+def admin_slot_import_commit(payload: SlotImportCommit, db=Depends(get_db),
+                             actor: Actor = Depends(actor_dep)):
+    require_admin(actor, 'delivery.manage')
+    plan = lock(db, BatchPlan, payload.plan_id)
+    data = plan.data or {}
+    if plan.staff_id != actor.staff_id or data.get('action') != _SLOT_IMPORT_ACTION:
+        raise DomainError('NOT_FOUND', '导入预览不存在或不可访问', 404)
+    if plan.committed_at is not None:
+        return ok(SlotImportResult(created_count=data['createdCount']))
+    if plan.expires_at <= utcnow():
+        raise DomainError('PLAN_EXPIRED', '导入预览已过期，请重新分析 Excel', 409)
+    rows = [ImportRow(row['row'], row['campusName'], SlotInput.model_validate(row['slot']))
+            for row in data['rows']]
+    advisory_lock(db, _SLOT_CONFIG_LOCK)
+    campuses = db.scalars(select(Campus).where(Campus.id.in_({row.slot.campus_id for row in rows}))
+                          .order_by(Campus.id).with_for_update())
+    _, issues = _check_slot_import(db, rows, {campus.id: campus for campus in campuses})
+    if issues:
+        raise DomainError('SLOT_IMPORT_CHANGED', '配送时段配置已变化，请重新分析 Excel', 409,
+                          {'rows': [issue.model_dump(by_alias=True) for issue in issues]})
+    for row in rows:
+        _create_slot(db, actor, row.slot)
+    plan.data = {'action': _SLOT_IMPORT_ACTION, 'createdCount': len(rows)}
+    plan.committed_at = utcnow()
+    touch(plan)
+    audit(db, actor, 'DELIVERY_SLOTS_IMPORTED', 'BATCH_PLAN', plan.id,
+          data={'createdCount': len(rows)})
+    return ok(SlotImportResult(created_count=len(rows)))
 
 
 @router.patch('/admin/slots/{slot_id}', response_model=Envelope[AdminSlotView])
 def admin_slot_update(slot_id: str, payload: SlotUpdate, db=Depends(get_db),
                       actor: Actor = Depends(actor_dep)):
     require_admin(actor, 'delivery.manage')
+    advisory_lock(db, _SLOT_CONFIG_LOCK)
     slot = lock(db, DeliverySlot, slot_id, payload.expected_version)
     if _slot_archived(slot):
         raise DomainError('SLOT_ARCHIVED', '时段已归档，不能继续编辑', 409,
@@ -2470,6 +2615,8 @@ def batch_operation_commit(payload: BatchOperationCommit, db=Depends(get_db),
     if plan.staff_id != actor.staff_id:
         raise DomainError('NOT_FOUND', '操作计划不存在或不可访问', 404)
     data = plan.data or {}
+    if data.get('action') == _SLOT_IMPORT_ACTION:
+        raise DomainError('NOT_FOUND', '配送批次操作计划不存在', 404)
     operation = BatchOperationPreview(**{
         'action': data.get('action'), 'orderIds': data.get('orderIds') or [],
         'sourceBatchIds': data.get('sourceBatchIds') or [],

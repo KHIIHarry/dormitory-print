@@ -29,6 +29,7 @@ import { NumberInput } from "../components/number-input";
 import { campusOfOrder, campusesOfBatch, slotsForCampus } from "../lib/campus";
 import { CampusFilter, CampusTag, orderCampusId } from "./campus-filter";
 import { OrderSlotChangeDialog } from "./order-slot-change";
+import { SlotImportButton } from "./slot-import";
 import {
   SlotDateFilter,
   SlotDateSummary,
@@ -1591,8 +1592,8 @@ export function Slots() {
     };
   }, []);
 
-  const slotChanged = () => {
-    toast("配送时段已更新");
+  const slotChanged = (message = "配送时段已更新") => {
+    toast(message);
     void reload().catch((error) => setSlotError((error as Error).message));
   };
   const submitActions = useRef<HTMLDivElement>(null);
@@ -1827,10 +1828,17 @@ export function Slots() {
         title="配送时段"
         description="按具体日期开放预约；开放与截单时间决定申请资格，提前封批会冻结名单。"
         action={
-          <Button onClick={() => openEditor()}>
-            <Plus size={17} />
-            新建时段
-          </Button>
+          <div className="button-row slot-heading-actions">
+            {!DEMO && (
+              <SlotImportButton
+                onImported={(count) => slotChanged(`已导入 ${count} 个配送时段`)}
+              />
+            )}
+            <Button onClick={() => openEditor()}>
+              <Plus size={17} />
+              新建时段
+            </Button>
+          </div>
         }
       />
       <Notice>

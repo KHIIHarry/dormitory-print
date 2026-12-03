@@ -2022,6 +2022,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/slots/import/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Slot Import Commit */
+        post: operations["admin_slot_import_commit_api_v1_admin_slots_import_commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/slots/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Slot Import Preview */
+        post: operations["admin_slot_import_preview_api_v1_admin_slots_import_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/slots/import/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Slot Import Template */
+        get: operations["admin_slot_import_template_api_v1_admin_slots_import_template_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/slots/{slot_id}": {
         parameters: {
             query?: never;
@@ -4829,6 +4880,11 @@ export interface components {
             /** Relatedid */
             relatedId?: string | null;
         };
+        /** Body_admin_slot_import_preview_api_v1_admin_slots_import_preview_post */
+        Body_admin_slot_import_preview_api_v1_admin_slots_import_preview_post: {
+            /** File */
+            file: string;
+        };
         /** Body_create_asset_api_v1_assets_post */
         Body_create_asset_api_v1_assets_post: {
             /** Assignmentid */
@@ -6721,6 +6777,18 @@ export interface components {
         /** Envelope[SettlementDTO] */
         Envelope_SettlementDTO_: {
             data: components["schemas"]["SettlementDTO"];
+            /** Requestid */
+            requestId: string;
+        };
+        /** Envelope[SlotImportPreview] */
+        Envelope_SlotImportPreview_: {
+            data: components["schemas"]["SlotImportPreview"];
+            /** Requestid */
+            requestId: string;
+        };
+        /** Envelope[SlotImportResult] */
+        Envelope_SlotImportResult_: {
+            data: components["schemas"]["SlotImportResult"];
             /** Requestid */
             requestId: string;
         };
@@ -9746,6 +9814,63 @@ export interface components {
             campusLocked: boolean;
             /** Timelock */
             timeLock: ("SEALED" | "BATCH" | "ORDER" | "OCCUPIED") | null;
+        };
+        /** SlotImportCommit */
+        SlotImportCommit: {
+            /** Planid */
+            planId: string;
+        };
+        /** SlotImportIssue */
+        SlotImportIssue: {
+            /** Message */
+            message: string;
+            /** Row */
+            row: number;
+        };
+        /** SlotImportPreview */
+        SlotImportPreview: {
+            /** Errors */
+            errors: components["schemas"]["SlotImportIssue"][];
+            /** Planid */
+            planId: string | null;
+            /** Rows */
+            rows: components["schemas"]["SlotImportRowPreview"][];
+        };
+        /** SlotImportResult */
+        SlotImportResult: {
+            /** Createdcount */
+            createdCount: number;
+        };
+        /** SlotImportRowPreview */
+        SlotImportRowPreview: {
+            /** Autopublish */
+            autoPublish: boolean;
+            /** Campusname */
+            campusName: string;
+            /** Capacity */
+            capacity: number;
+            /**
+             * Cutoffat
+             * Format: date-time
+             */
+            cutoffAt: string;
+            /** Date */
+            date: string;
+            /** Enabled */
+            enabled: boolean;
+            /** End */
+            end: string;
+            /** Name */
+            name: string;
+            /**
+             * Openat
+             * Format: date-time
+             */
+            openAt: string;
+            /** Row */
+            row: number;
+            /** Start */
+            start: string;
         };
         /** SlotInput */
         SlotInput: {
@@ -17807,6 +17932,151 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    admin_slot_import_commit_api_v1_admin_slots_import_commit_post: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。 */
+                "Idempotency-Key": string;
+                /** @description 必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。 */
+                "X-CSRF-Token": string;
+                /** @description 浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。 */
+                Origin?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlotImportCommit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_SlotImportResult_"];
+                };
+            };
+            /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    admin_slot_import_preview_api_v1_admin_slots_import_preview_post: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。 */
+                "Idempotency-Key": string;
+                /** @description 必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。 */
+                "X-CSRF-Token": string;
+                /** @description 浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。 */
+                Origin?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_admin_slot_import_preview_api_v1_admin_slots_import_preview_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_SlotImportPreview_"];
+                };
+            };
+            /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    admin_slot_import_template_api_v1_admin_slots_import_template_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 配送时段 Excel 模板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
                 };
             };
             /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */

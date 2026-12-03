@@ -260,6 +260,184 @@ test("campus filter has a usable control and clear spacing above compact slot ro
   ).toHaveCount(1);
 });
 
+test("Excel 导入校验、预览并确认新增配送时段", async ({ page, browserName }, info) => {
+  await fixture(page, "slots");
+  await page.locator("#root").evaluate((root) => root.classList.add("admin-content"));
+  const mediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  const filename = "配送时段-十一月.xlsx";
+  const row = {
+    row: 2,
+    campusName: "东校区",
+    name: "东校区午间配送与图书馆集中交付",
+    date: "2030-11-01",
+    start: "12:30",
+    end: "13:30",
+    openAt: "2030-10-31T23:30:00Z",
+    cutoffAt: "2030-11-01T03:15:00Z",
+    capacity: 40,
+    enabled: true,
+    autoPublish: false,
+  };
+  let previews = 0;
+  const commitKeys: string[] = [];
+  const templatePath = "/api/v1/admin/slots/import/template";
+  const attachment = "attachment; filename=delivery-slots.xlsx";
+  await page.route(`**${templatePath}`, (route) =>
+    route.fulfill({
+      contentType: mediaType,
+      headers: { "content-disposition": attachment },
+      body: "fixture workbook",
+    }),
+  );
+  await page.route("**/api/v1/admin/slots/import/preview", (route) => {
+    previews++;
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers()["content-type"]).toMatch(/^multipart\/form-data; boundary=/);
+    expect(route.request().postData()).toContain('name="file"');
+    return route.fulfill({
+      json: {
+        data: previews === 1
+          ? { planId: null, rows: [], errors: [{ row: 2, message: "校区不存在，请使用模板中的校区名称" }] }
+          : { planId: `slot-import-plan-${previews}`, rows: [row], errors: [] },
+      },
+    });
+  });
+  await page.route("**/api/v1/admin/slots/import/commit", async (route) => {
+    const { planId } = route.request().postDataJSON();
+    if (planId === "slot-import-plan-2") {
+      await route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: "SLOT_IMPORT_CHANGED",
+            message: "配送时段配置已变化，请重新分析 Excel",
+            details: { rows: [{ row: 2, message: "同一校区已有相同配送时段" }] },
+          },
+        },
+      });
+      return;
+    }
+    expect(planId).toBe("slot-import-plan-3");
+    commitKeys.push(route.request().headers()["idempotency-key"]);
+    if (commitKeys.length === 1) {
+      await route.fulfill({
+        status: 503,
+        json: { error: { code: "SERVICE_UNAVAILABLE", message: "服务暂不可用，请稍后重试" } },
+      });
+      return;
+    }
+    await page.evaluate((slot) => {
+      (window as any).fixture.slots = [
+        ...(window as any).fixture.slots,
+        { ...slot, id: "imported", campusId: "east", version: 1 },
+      ];
+    }, row);
+    await route.fulfill({ json: { data: { createdCount: 1 } } });
+  });
+
+  const trigger = page.getByRole("button", { name: "Excel 导入" });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Excel 导入配送时段" });
+  const downloadLink = dialog.getByRole("link", { name: "下载 Excel 模板" });
+  await expect(downloadLink).toHaveAttribute("href", templatePath);
+  if (browserName === "webkit") {
+    // WebKit reports an intercepted attachment navigation as an interrupted frame load.
+    const template = page.waitForResponse((response) => response.url().endsWith(templatePath));
+    await downloadLink.click();
+    const response = await template;
+    expect(response.request().method()).toBe("GET");
+    expect(response.status()).toBe(200);
+    expect(await response.headerValue("content-disposition")).toBe(attachment);
+  } else {
+    const pendingDownload = page.waitForEvent("download");
+    await downloadLink.click();
+    const download = await pendingDownload;
+    expect(download.suggestedFilename()).toBe("delivery-slots.xlsx");
+    expect(await download.failure()).toBeNull();
+  }
+  const input = dialog.getByLabel("Excel 文件");
+  const analyze = dialog.getByRole("button", { name: "预览导入" });
+  const confirm = dialog.getByRole("button", { name: "确认导入 1 个时段" });
+  await expect(input).toHaveAttribute("accept", /\.xlsx/);
+  await expect(analyze).toBeDisabled();
+  await input.setInputFiles({ name: "slots.xls", mimeType: "application/vnd.ms-excel", buffer: Buffer.from("old workbook") });
+  await expect(dialog.getByRole("alert")).toContainText("请选择 .xlsx 文件");
+  await expect(analyze).toBeDisabled();
+  expect(previews).toBe(0);
+
+  await input.setInputFiles({ name: filename, mimeType: mediaType, buffer: Buffer.from("first workbook") });
+  await analyze.click();
+  await expect(dialog.getByRole("alert")).toContainText("第 2 行");
+  await expect(dialog.getByRole("alert")).toContainText("校区不存在");
+  await expect(confirm).toHaveCount(0);
+  expect(commitKeys).toHaveLength(0);
+
+  await input.setInputFiles({ name: filename, mimeType: mediaType, buffer: Buffer.from("updated workbook") });
+  await analyze.click();
+  await expect(dialog).toContainText(row.name);
+  await expect(dialog).toContainText("07:30");
+  await expect(dialog).toContainText("11:15");
+  await expect(confirm).toBeEnabled();
+  expect(commitKeys).toHaveLength(0);
+
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const actionHeights = await Promise.all(
+      [trigger, page.getByRole("button", { name: "新建时段" })].map((action) => action.evaluate((element) =>
+        element.getBoundingClientRect().height,
+      )),
+    );
+    const layout = await dialog.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      const input = element.querySelector('input[type="file"]')!;
+      const controls = [...element.querySelectorAll("button, a, input")];
+      const rects = controls.map((control) => control.getBoundingClientRect());
+      return {
+        documentWidth: document.documentElement.scrollWidth,
+        documentX: window.scrollX,
+        dialogOverflow: element.scrollWidth - element.clientWidth,
+        left: Math.min(...rects.map((rect) => rect.left)),
+        right: Math.max(...rects.map((rect) => rect.right)),
+        contentLeft: bounds.left + parseFloat(style.paddingLeft),
+        contentRight: bounds.right - parseFloat(style.paddingRight),
+        minHeight: Math.min(...rects.map((rect) => rect.height)),
+        inputFont: parseFloat(getComputedStyle(input).fontSize),
+      };
+    });
+    expect(Math.min(...actionHeights), `${width}px 标题操作按钮`).toBeGreaterThanOrEqual(44);
+    expect(layout.documentWidth).toBeLessThanOrEqual(width + 1);
+    expect(layout.documentX).toBe(0);
+    expect(layout.dialogOverflow).toBeLessThanOrEqual(1);
+    expect(layout.left).toBeGreaterThanOrEqual(layout.contentLeft - 1);
+    expect(layout.right).toBeLessThanOrEqual(layout.contentRight + 1);
+    expect(layout.minHeight).toBeGreaterThanOrEqual(44);
+    expect(layout.inputFont).toBeGreaterThanOrEqual(16);
+    if (width === 390 || width === 1440) {
+      await dialog.screenshot({ path: info.outputPath(`slot-excel-import-${width}.png`), scale: "css" });
+    }
+  }
+
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toContainText("配送时段配置已变化");
+  await expect(dialog.getByRole("alert")).toContainText("第 2 行 · 同一校区已有相同配送时段");
+  await expect(confirm).toHaveCount(0);
+  await analyze.click();
+  await expect(confirm).toBeEnabled();
+
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toContainText("服务暂不可用，请稍后重试");
+  await expect(dialog).toContainText(row.name);
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("row").filter({ hasText: row.name })).toBeVisible();
+  expect(commitKeys).toHaveLength(2);
+  expect(commitKeys[0]).toBeTruthy();
+  expect(commitKeys[1]).toBe(commitKeys[0]);
+  expect(await page.evaluate(() => (window as any).fixture.toast)).toBe("已导入 1 个配送时段");
+});
+
 test("creates a campus slot and seal identifies its locked campus", async ({
   page,
 }, info) => {

@@ -1,0 +1,143 @@
+.button-row.slot-heading-actions .btn,
+.slot-import-form .button-row .btn {
+  min-height: 44px;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.modal:has(> .slot-import-form) > header > .icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.slot-import-form {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.slot-import-form .field,
+.slot-import-form .notice,
+.slot-import-intro p,
+.slot-import-preview p {
+  margin: 0;
+}
+
+.slot-import-form .field > label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.slot-import-form .field > small {
+  font-size: 12px;
+}
+
+.slot-import-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.slot-import-intro .btn {
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.modal .slot-import-form .field input[type="file"] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 8px 0 0;
+  font-size: 16px;
+  letter-spacing: normal;
+}
+
+.slot-import-form input::file-selector-button {
+  min-height: 44px;
+  margin-inline-end: 8px;
+  padding: 0 10px;
+  border: 0;
+  background: var(--cream);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.slot-import-errors {
+  max-height: 28dvh;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding-inline-start: 18px;
+}
+
+.slot-import-preview {
+  min-width: 0;
+  font-size: 13px;
+}
+
+.slot-import-preview > p {
+  margin-bottom: 8px;
+  color: var(--muted);
+}
+
+.slot-import-preview > p strong {
+  color: var(--ink);
+}
+
+.slot-import-preview > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 8px;
+  max-height: min(38dvh, 360px);
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slot-import-preview li {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.slot-import-preview li > strong {
+  font-size: 14px;
+}
+
+.slot-import-preview li p {
+  color: var(--muted);
+}
+
+.slot-import-preview dl {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0 0;
+}
+
+.slot-import-preview dl > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px;
+}
+
+.slot-import-preview dt {
+  color: var(--muted);
+}
+
+.slot-import-preview dd {
+  margin: 0;
+}
+
+.slot-import-actions {
+  justify-content: flex-end;
+}
