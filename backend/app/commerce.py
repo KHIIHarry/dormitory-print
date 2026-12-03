@@ -675,8 +675,9 @@ def _current_ready(db,actor,payload,order=None):
         raise DomainError('CAMPUS_UNAVAILABLE','所选校区暂未开放选点',409)
     ensure_slot_campus(db, slot, location.campus_id)
     from .delivery_plan import ensure_slot_accepting
-    ensure_slot_accepting(db, slot, utcnow())
-    return prep,quote,artifacts,location,slot
+    admitted_at = utcnow()
+    ensure_slot_accepting(db, slot, admitted_at)
+    return prep,quote,artifacts,location,slot,admitted_at
 
 
 def _activate(db,order,prep,quote,artifacts):
@@ -731,7 +732,7 @@ def require_order_account(db, actor):
 def submit_order(db,actor,payload):
     require_customer(actor)
     require_order_account(db, actor)
-    prep,quote,artifacts,location,slot=_current_ready(db,actor,payload)
+    prep,quote,artifacts,location,slot,admitted_at=_current_ready(db,actor,payload)
     from .delivery_plan import booking_slot_snapshot
     if db.scalar(select(Order.id).where(Order.preparation_id==prep.id)):
         raise DomainError('PREPARATION_ALREADY_SUBMITTED','该准备单已经提交，请核实已有订单',409)
@@ -740,7 +741,7 @@ def submit_order(db,actor,payload):
     code=''.join(secrets.choice(alphabet) for _ in range(workflow['shortCodeLength']))
     while db.scalar(select(Order.id).where(Order.pickup_code==code)):
         code=''.join(secrets.choice(alphabet) for _ in range(workflow['shortCodeLength']))
-    order=Order(principal_id=prep.principal_id,checkout_account_id=quote.checkout_account_id,
+    order=Order(created_at=admitted_at,principal_id=prep.principal_id,checkout_account_id=quote.checkout_account_id,
         owner_account_id=quote.checkout_account_id,pickup_code=code,
         preparation_id=prep.id,quote_id=quote.id,total_cents=quote.total_cents,nickname=payload.contact.wechat_nickname.strip(),
         phone=payload.contact.phone,customer_note=payload.customer_note,location_id=location.id,requested_slot_id=slot.id,
@@ -922,7 +923,7 @@ def revise_order(order_id:str,body:RevisionSubmit,db=Depends(get_db),actor:Actor
     authorize_order(db,actor,order,'ORDER_REVISE_PENDING')
     if order.status!='PENDING_CONFIRMATION' or order.settlement_kind:
         raise DomainError('INVALID_TRANSITION','付款后不修改原单内容，请通过售后或新订单处理',409)
-    prep,quote,artifacts,location,slot=_current_ready(db,actor,body,order)
+    prep,quote,artifacts,location,slot,_admitted_at=_current_ready(db,actor,body,order)
     from .growth import release_coupon,reserve_coupon
     old_quote=db.get(Quote,order.quote_id)
     if old_quote.selected_coupon_id!=quote.selected_coupon_id:
@@ -1138,6 +1139,18 @@ def _receipt(db,order,actor,amount,note):
     return receipt
 
 
+def _ensure_order_settlement_open(db, order, receipt, now):
+    if (order.status == 'PENDING_CONFIRMATION' and order.close_at > now
+            and not order.settlement_kind):
+        return
+    if receipt and not order.settlement_kind:
+        message = ('订单已超时，款项已登记。可在订单自动关闭后恢复订单并复用该款项，或线下退款'
+                   if order.status == 'PENDING_CONFIRMATION' or _is_timed_out_order(db, order)
+                   else '订单已关闭，已登记待核对实收，请线下退回后重新下单')
+        raise DomainError('ORDER_CLOSED_CASH_REVIEW', message, 409, {'refundRequired': True})
+    raise DomainError('INVALID_TRANSITION', '订单当前不能重复结算', 409)
+
+
 def settle_order(db,actor,order,body):
     require_admin(actor,'payment.manage')
     if order.content_revision!=body.content_revision or order.quote_id!=body.quote_id:
@@ -1163,30 +1176,27 @@ def settle_order(db,actor,order,body):
                               {'receiptIds':existing_receipts})
         if body.received_cents>0:
             receipt=_receipt(db,order,actor,body.received_cents,body.note)
-    if order.status!='PENDING_CONFIRMATION' or order.close_at<=utcnow() or order.settlement_kind:
-        if receipt and not order.settlement_kind:
-            receipt.data={**receipt.data,'refundRequired':True,'reasonCode':'CLOSED_ORDER'}
-            message = ('订单已超时，款项已登记。可在订单自动关闭后恢复订单并复用该款项，或线下退款'
-                       if order.status == 'PENDING_CONFIRMATION' or _is_timed_out_order(db, order)
-                       else '订单已关闭，已登记待核对实收，请线下退回后重新下单')
-            raise DomainError('ORDER_CLOSED_CASH_REVIEW',message,409,{'receiptId':receipt.id,'refundRequired':True},commit=True)
-        raise DomainError('INVALID_TRANSITION','订单当前不能重复结算',409)
-    valid_cash=order.total_cents>0 and body.received_cents>0 and body.settlement_kind=='CASH_MANUAL'
-    valid_zero=order.total_cents==0 and body.received_cents==0 and body.settlement_kind=='ZERO_PAYABLE'
-    if not (valid_cash or valid_zero or waived):
-        if receipt:
-            db.add(BusinessException(order_id=order.id,type='PAYMENT_MISMATCH',reason='实收与订单应付不一致，待人工核对',blocks_production=True))
-        raise DomainError('PAYMENT_AMOUNT_MISMATCH','正数应收须登记正数实收；零元结算仅适用于应收与实收均为0的订单',409,{'receiptId':receipt.id if receipt else None},commit=bool(receipt))
-    # The receipt is already flushed outside this savepoint. Every fulfilment
-    # change rolls back together while an actually received payment survives.
+    # Storing the receipt outside the savepoint preserves the actual payment
+    # if the capacity, production, and assignment transaction fails.
     try:
+        _ensure_order_settlement_open(db, order, receipt, utcnow())
+        valid_cash = order.total_cents > 0 and body.received_cents > 0 and body.settlement_kind == 'CASH_MANUAL'
+        valid_zero = order.total_cents == 0 and body.received_cents == 0 and body.settlement_kind == 'ZERO_PAYABLE'
+        if not (valid_cash or valid_zero or waived):
+            if receipt:
+                db.add(BusinessException(order_id=order.id, type='PAYMENT_MISMATCH',
+                                         reason='实收与订单应付不一致，待人工核对', blocks_production=True))
+            raise DomainError('PAYMENT_AMOUNT_MISMATCH',
+                              '正数应收须登记正数实收；零元结算仅适用于应收与实收均为0的订单', 409)
         with db.begin_nested():
             return _complete_settlement(db,actor,order,body,receipt)
     except DomainError as error:
-        if receipt:
-            error.commit=True
-            error.details={**(error.details or {}),'receiptId':receipt.id}
-            receipt.data={**(receipt.data or {}),'reviewRequired':True,'reasonCode':error.code}
+        if receipt and not order.settlement_kind:
+            error.commit = True
+            error.details = {**(error.details or {}), 'receiptId': receipt.id}
+            receipt.data = {**(receipt.data or {}), 'reviewRequired': True, 'reasonCode': error.code}
+            if error.code == 'ORDER_CLOSED_CASH_REVIEW':
+                receipt.data.update(refundRequired=True, reasonCode='CLOSED_ORDER')
             touch(receipt)
             if error.code=='AUTO_BATCH_FAILED':
                 existing=db.scalar(select(BusinessException.id).where(
@@ -1210,49 +1220,48 @@ def _complete_settlement(db,actor,order,body,receipt):
     slot_id=pending_slot_id(order)
     slot=lock(db,DeliverySlot,slot_id)
     ensure_slot_campus(db,slot,order_campus_id(db,order))
-    now=utcnow()
+    now = utcnow()
+    _ensure_order_settlement_open(db, order, receipt, now)
     from .delivery_plan import (SLOT_ERRORS, add_to_auto_batch, campus_for_order,
                                slot_acceptance, slot_snapshot as plan_slot_snapshot)
-    configured = slot.open_at is not None and slot.cutoff_at is not None
-    if configured:
-        state=slot_acceptance(db,slot,now)
-        if state['status']!='OPEN':
-            if state['status']=='FULL':
-                raise DomainError('SLOT_CAPACITY_REVIEW_REQUIRED','申请时段已满或关闭，请协调并调整配送时段',409,
-                    {'receiptId':receipt.id if receipt else None,'slotId':slot.id},commit=bool(receipt))
-            code,message=SLOT_ERRORS[state['status']]
-            raise DomainError(code,message,409,
-                {'receiptId':receipt.id if receipt else None,'slotId':slot.id},commit=bool(receipt))
-    else:
-        raise DomainError('SLOT_CONFIG_MISSING','原时段缺少接单规则，请先补齐配置或协调新时段',409,
-            {'receiptId':receipt.id if receipt else None,'slotId':slot.id},commit=bool(receipt))
-    if order.refund_locked:raise DomainError('REFUND_REVIEW_PENDING','退款审核中，不能结算',409)
-    auto_batch=None
-    if configured:
-        campus=campus_for_order(db,order)
-        if campus is None:
-            if receipt:
-                receipt.data={**(receipt.data or {}),'refundRequired':True,'reasonCode':'CAMPUS_CONFIG_MISSING'}
-            raise DomainError('CAMPUS_CONFIG_MISSING','订单缺少校区信息，不能自动归集配送批次',409,
-                {'receiptId':receipt.id if receipt else None,'slotId':slot.id},commit=bool(receipt))
-        try:
-            with db.begin_nested():
-                auto_batch,_auto_assignment=add_to_auto_batch(db,actor,order,slot,campus)
-        except Exception as exc:
-            if receipt:
-                receipt.data={**(receipt.data or {}),'refundRequired':True,'reasonCode':'AUTO_BATCH_FAILED'}
-            db.add(BusinessException(order_id=order.id,type='AUTO_BATCH_FAILED',
-                reason='已登记实收但自动归集配送批次失败，待人工核对',blocks_delivery=True))
-            raise DomainError('AUTO_BATCH_FAILED','已登记实收，但自动归集配送批次失败，待人工处理',409,
-                {'receiptId':receipt.id if receipt else None,'slotId':slot.id},
-                commit=bool(receipt)) from exc
+    slot_details = {'slotId': slot.id}
+    if slot.open_at is None or slot.cutoff_at is None:
+        raise DomainError('SLOT_CONFIG_MISSING', '原时段缺少接单规则，请先补齐配置或协调新时段',
+                          409, slot_details)
+    state = slot_acceptance(db, slot, now, admitted_at=order.created_at)
+    if state['status'] == 'FULL':
+        raise DomainError('SLOT_CAPACITY_REVIEW_REQUIRED', '申请时段已满，请协调并调整配送时段',
+                          409, slot_details)
+    if state['status'] != 'OPEN':
+        code, message = SLOT_ERRORS[state['status']]
+        raise DomainError(code, message, 409, slot_details)
+    if slot.ends_at <= now:
+        raise DomainError('SLOT_WINDOW_ENDED', '原配送时段已结束，请协调并调整配送时段', 409, slot_details)
+    if order.refund_locked:
+        raise DomainError('REFUND_REVIEW_PENDING', '退款审核中，不能结算', 409)
+    campus = campus_for_order(db, order)
+    if campus is None:
+        raise DomainError('CAMPUS_CONFIG_MISSING', '订单缺少校区信息，不能自动归集配送批次',
+                          409, slot_details)
+    try:
+        with db.begin_nested():
+            auto_batch, _ = add_to_auto_batch(db, actor, order, slot, campus)
+            if auto_batch.ends_at <= now:
+                raise DomainError('SLOT_WINDOW_ENDED', '原配送批次的时段已结束，请协调并调整配送时段',
+                                  409, slot_details)
+    except Exception as exc:
+        if isinstance(exc, DomainError) and exc.code in ('BATCH_NOT_ACCEPTING', 'SLOT_WINDOW_ENDED'):
+            raise
+        raise DomainError('AUTO_BATCH_FAILED', '已登记实收，但自动归集配送批次失败，待人工处理',
+                          409, slot_details) from exc
     from .growth import settle_coupon
     settle_coupon(db,order)
     slot.occupied+=1;touch(slot)
     if receipt:
         receipt.status = 'ALLOCATED'
-        if (receipt.data or {}).get('reasonCode') == 'CLOSED_ORDER':
-            receipt.data = {**receipt.data, 'refundRequired': False}
+        receipt_data = receipt.data or {}
+        if receipt_data.get('reviewRequired') or receipt_data.get('refundRequired'):
+            receipt.data = {**receipt_data, 'reviewRequired': False, 'refundRequired': False}
         touch(receipt)
     order.confirmed_slot_id=slot.id;order.cash_received_cents=body.received_cents;order.settlement_kind=body.settlement_kind
     order.status='PENDING_PRINT'

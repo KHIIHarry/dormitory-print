@@ -562,7 +562,7 @@ export function AdminOrderDetail() {
           setReceiptNotice(
             code === "ORDER_CLOSED_CASH_REVIEW"
               ? message
-              : "款项已登记为待核对实收。协调并接受有效新时段后，请选择该记录完成结算，无需再次付款。",
+              : "款项已登记为待核对实收。处理上方提示后，请选择原记录完成结算，无需再次付款。",
           );
           void refresh();
         }

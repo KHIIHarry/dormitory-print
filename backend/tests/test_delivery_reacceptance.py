@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from app.core import Actor, DomainError
 from app.models import (BusinessException, DeliveryAssignment, DeliveryBatch,
-                        DeliveryChange, DeliverySlot, Order, Receipt, utcnow)
+                        DeliveryChange, DeliverySlot, Order, Payment, Receipt, utcnow)
 from test_delivery_batch_audit import another_order, preview
 from test_delivery_closed_loop import (APP_MODULES, admin_client_actor, configured_slot,
                                       make_world, settle, submit)
@@ -125,10 +125,103 @@ def test_auto_batch_rejects_an_assignment_to_another_batch(db, admin_client):
     assert error.value.code == 'BATCH_CONFLICT'
 
 
+@pytest.mark.parametrize(('condition', 'expected'), [
+    ('OPEN', None),
+    ('FULL', 'SLOT_CAPACITY_REVIEW_REQUIRED'),
+    ('SEALED', 'SLOT_SEALED'),
+    ('ENDED', 'SLOT_WINDOW_ENDED'),
+    ('AFTER_CUTOFF', 'SLOT_CUTOFF'),
+])
+def test_natural_cutoff_only_blocks_new_slot_admissions(
+        db, admin_client, api, monkeypatch, condition, expected):
+    import app.commerce as commerce
+    import app.delivery as delivery
+
+    world = make_world(db)
+    order = submit(db, world)
+    now = world.slot.cutoff_at + timedelta(seconds=1)
+    order.close_at = now + timedelta(minutes=20)
+    if condition == 'FULL':
+        world.slot.occupied = world.slot.capacity
+    elif condition == 'SEALED':
+        world.slot.sealed_at = now
+    elif condition == 'ENDED':
+        now = world.slot.ends_at + timedelta(seconds=1)
+        order.close_at = now + timedelta(minutes=20)
+    elif condition == 'AFTER_CUTOFF':
+        order.created_at = world.slot.cutoff_at
+    db.commit()
+    monkeypatch.setattr(commerce, 'utcnow', lambda: now)
+    monkeypatch.setattr(delivery, 'utcnow', lambda: now)
+    slots = api(admin_client, '/public/slots', method='GET')
+    assert slots.status_code == 200, slots.text
+    assert world.slot.id not in {item['id'] for item in slots.json()['data']['items']}
+
+    result = api(admin_client, f'/admin/orders/{order.id}/confirm-payment', {
+        'expectedVersion': order.version, 'contentRevision': order.content_revision,
+        'quoteId': order.quote_id, 'receivedCents': order.total_cents,
+        'settlementKind': 'CASH_MANUAL'})
+    db.expire_all()
+    receipt = db.scalars(select(Receipt).where(Receipt.order_id == order.id)).one()
+    if expected is None:
+        assert result.status_code == 200, result.text
+        assert order.status == 'PENDING_PRINT'
+        assert order.confirmed_slot_id == world.slot.id and world.slot.occupied == 1
+        assert assignment_for(db, order) is not None
+        assert receipt.status == 'ALLOCATED'
+    else:
+        assert result.status_code == 409, result.text
+        assert result.json()['error']['code'] == expected
+        assert order.confirmed_slot_id is None and assignment_for(db, order) is None
+        assert receipt.status == 'UNMATCHED'
+
+
+def test_withdrawn_batch_accepts_pre_cutoff_order_using_the_same_receipt(
+        db, admin_client, api, monkeypatch, staff_factory):
+    import app.commerce as commerce
+
+    world, first, _ = paid_order(db, admin_client)
+    order = pending_copy(db, first, 'BEFORE-CUTOFF')
+    original = assignment_for(db, first)
+    batch = db.get(DeliveryBatch, original.batch_id)
+    courier = staff_factory(role='COURIER')
+    original.courier_id = batch.courier_id = courier.id
+    batch.status = 'PUBLISHED'
+    db.commit()
+    now = world.slot.cutoff_at + timedelta(seconds=1)
+    monkeypatch.setattr(commerce, 'utcnow', lambda: now)
+    body = {'expectedVersion': order.version, 'contentRevision': order.content_revision,
+            'quoteId': order.quote_id, 'receivedCents': order.total_cents,
+            'settlementKind': 'CASH_MANUAL'}
+    path = f'/admin/orders/{order.id}/confirm-payment'
+    blocked = api(admin_client, path, body)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()['error']['code'] == 'BATCH_NOT_ACCEPTING'
+    receipt_id = blocked.json()['error']['details']['receiptId']
+    assert db.get(Receipt, receipt_id).status == 'UNMATCHED'
+    assert assignment_for(db, order) is None
+
+    withdrawn = api(admin_client, f'/admin/batches/{batch.id}/withdraw-publication', {
+        'expectedVersion': batch.version, 'reason': '核对截单前实收'})
+    assert withdrawn.status_code == 200, withdrawn.text
+    body['receiptId'] = receipt_id
+    settled = api(admin_client, path, body, key='settle-after-withdrawal')
+    assert settled.status_code == 200, settled.text
+    assert api(admin_client, path, body, key='settle-after-withdrawal').status_code == 200
+    db.expire_all()
+    assert order.status == 'PENDING_PRINT' and order.confirmed_slot_id == world.slot.id
+    assert assignment_for(db, order).batch_id == batch.id
+    assert world.slot.occupied == 2
+    receipt = db.scalars(select(Receipt).where(Receipt.order_id == order.id)).one()
+    assert receipt.status == 'ALLOCATED'
+    assert not receipt.data.get('reviewRequired') and not receipt.data.get('refundRequired')
+    assert db.scalars(select(Payment).where(Payment.order_id == order.id)).one().receipt_id == receipt_id
+
+
 def test_repeated_failed_confirmation_does_not_record_the_same_cash_twice(db, admin_client, api):
     world = make_world(db)
     order = submit(db, world)
-    world.slot.cutoff_at = utcnow() - timedelta(seconds=1)
+    world.slot.sealed_at = utcnow()
     db.commit()
     body = {'expectedVersion': order.version, 'contentRevision': order.content_revision,
             'quoteId': order.quote_id, 'receivedCents': order.total_cents,
@@ -308,7 +401,9 @@ def test_concurrent_last_capacity_preserves_the_losing_cash(db,admin_client):
     assert db.scalar(select(func.count(Receipt.id)).where(Receipt.order_id.in_((first.id,second.id)),Receipt.status=='UNMATCHED'))==1
 
 
-def test_waiting_for_slot_lock_does_not_keep_a_stale_admission_time(db,admin_client,monkeypatch):
+@pytest.mark.parametrize('order_expired', [False, True])
+def test_settlement_rechecks_order_deadline_after_waiting_for_slot_lock(
+        db, admin_client, monkeypatch, order_expired):
     import threading
     from sqlalchemy import text
     import app.commerce as commerce
@@ -317,6 +412,8 @@ def test_waiting_for_slot_lock_does_not_keep_a_stale_admission_time(db,admin_cli
     world=make_world(db)
     order=submit(db,world)
     order_id,slot_id,staff_id=order.id,world.slot.id,admin_client.staff.id
+    order.close_at = world.slot.cutoff_at + timedelta(minutes=0 if order_expired else 20)
+    db.commit()
     waiting=threading.Event()
     clock={'now':utcnow()}
     actual_lock=commerce.lock
@@ -339,9 +436,15 @@ def test_waiting_for_slot_lock_does_not_keep_a_stale_admission_time(db,admin_cli
         holder.commit()
         thread.join(timeout=10)
     assert not thread.is_alive()
-    assert result==['SLOT_CUTOFF']
     db.expire_all()
-    assert db.get(DeliverySlot,slot_id).occupied==0
+    if order_expired:
+        assert result == ['ORDER_CLOSED_CASH_REVIEW']
+        receipt = db.scalars(select(Receipt).where(Receipt.order_id == order_id)).one()
+        assert receipt.status == 'UNMATCHED' and receipt.data['refundRequired'] is True
+        assert db.get(DeliverySlot, slot_id).occupied == 0
+    else:
+        assert result == ['OK']
+        assert db.get(DeliverySlot, slot_id).occupied == 1
 
 
 def test_sealing_and_settlement_have_one_serial_order(db,admin_client):

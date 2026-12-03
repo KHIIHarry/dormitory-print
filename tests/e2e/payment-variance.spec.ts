@@ -4,11 +4,12 @@ import { expect, test, type Page } from "@playwright/test";
 // persistence, permissions and transaction behavior are covered in PostgreSQL.
 async function fixture(
   page: Page,
-  { legacyReceipt = false, exports = false, timedOut = false, settledCash }: {
+  { legacyReceipt = false, exports = false, timedOut = false, settledCash, blockedSettlement = false }: {
     legacyReceipt?: boolean;
     exports?: boolean;
     timedOut?: boolean;
     settledCash?: number;
+    blockedSettlement?: boolean;
   } = {},
 ) {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -37,8 +38,13 @@ async function fixture(
         data:window.fixture.data,actionIssues:{},refresh:async()=>{},
         updateOrder:async(id,patch)=>{window.fixture.data.orders=window.fixture.data.orders.map(order=>order.id===id?{...order,...patch}:order);tick(v=>v+1);return true},
         toast:(message)=>window.fixture.toast=message,
-        act:async(path,body,update,method,onResponse)=>{
+        act:async(path,body,update,method,onResponse,onError)=>{
           window.fixture.calls.push({path,body});
+          if(${JSON.stringify(blockedSettlement)}&&path.endsWith('/confirm-payment')&&window.fixture.calls.length===1){
+            window.fixture.data.orders[0].unmatchedReceipts=[{id:'original-receipt',amountCents:1000,status:'UNMATCHED',createdAt:'2026-11-05T02:00:00Z'}];
+            onError?.({code:'BATCH_NOT_ACCEPTING',details:{receiptId:'original-receipt'}},'配送批次已发布');
+            tick(v=>v+1);return false
+          }
           if(path.endsWith('/reopen'))onResponse?.({...window.fixture.data.orders[0],status:'PENDING_CONFIRMATION',version:2,allowedActions:[]});
           window.fixture.data=update(window.fixture.data);tick(v=>v+1);return true
         }
@@ -287,6 +293,48 @@ test("cash amount requests a decimal keypad and refuses invalid edits", async ({
       () => (window as any).fixture.calls[0]?.body.receivedCents,
     ),
   ).toBe(1000);
+});
+
+test("批次阻断时保留实收，处理后可直接复用原记录", async ({ page }, info) => {
+  await fixture(page, { blockedSettlement: true });
+  await page.getByRole("button", { name: "确认线下收款", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("实际收到金额（元）").fill("10.00");
+  const submit = dialog.getByRole("button", { name: "已核对，确认实际收款", exact: true });
+  await submit.click();
+
+  const notice = dialog.getByText("款项已登记为待核对实收。处理上方提示后，请选择原记录完成结算，无需再次付款。");
+  const receipt = dialog.getByRole("combobox", { name: /复用待核对实收/ });
+  await expect(notice).toBeVisible();
+  await submit.click();
+  expect(await page.evaluate(() => (window as any).fixture.calls.length)).toBe(1);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await receipt.evaluate((control) => {
+      const panel = control.closest("[role=dialog]")!;
+      const style = getComputedStyle(panel);
+      const box = panel.getBoundingClientRect();
+      const input = control.getBoundingClientRect();
+      return {
+        pageFits: document.documentElement.scrollWidth <= innerWidth + 1,
+        inside: input.left >= box.left + parseFloat(style.paddingLeft) - 1 &&
+          input.right <= box.right - parseFloat(style.paddingRight) + 1,
+        height: input.height,
+        font: parseFloat(getComputedStyle(control).fontSize),
+      };
+    });
+    expect(bounds, `${width}px`).toMatchObject({ inside: true, pageFits: true });
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    if (width <= 430) expect(bounds.font).toBeGreaterThanOrEqual(16);
+    if (width === 390 || width === 1440)
+      await dialog.screenshot({ path: info.outputPath(`cash-reuse-${width}.png`), scale: "css" });
+  }
+  await receipt.selectOption("original-receipt");
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  const calls = await page.evaluate(() => (window as any).fixture.calls);
+  expect(calls).toHaveLength(2);
+  expect(calls[1].body).toMatchObject({ receiptId: "original-receipt", receivedCents: 1000 });
 });
 
 test("reconciles a historical mismatch using its existing cash receipt", async ({

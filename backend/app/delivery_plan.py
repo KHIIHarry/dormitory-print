@@ -99,8 +99,9 @@ def service_accepting(db) -> bool:
 
 
 def slot_acceptance(db, slot: DeliverySlot, now: datetime | None = None,
-                    service_open: bool | None = None) -> dict:
-    """Return the one authoritative acceptance state of a delivery slot."""
+                    service_open: bool | None = None, *,
+                    admitted_at: datetime | None = None) -> dict:
+    """Check slot availability. Settlement can honor a pre-cutoff application."""
     now = now or _utcnow()
     data = slot.data or {}
     if data.get('archivedAt'):
@@ -117,7 +118,7 @@ def slot_acceptance(db, slot: DeliverySlot, now: datetime | None = None,
         status = DISABLED
     elif now < slot.open_at:
         status = NOT_OPEN
-    elif now >= slot.cutoff_at:
+    elif now >= slot.cutoff_at and (admitted_at is None or admitted_at >= slot.cutoff_at):
         status = CUTOFF
     elif slot.occupied >= slot.capacity:
         status = FULL
@@ -279,6 +280,9 @@ def add_to_auto_batch(db, actor, order: Order, slot: DeliverySlot,
     ensure_slot_campus(db, slot, campus.id)
     group = group_for_slot_campus(db, slot, campus)
     batch = regular_batch_for_group(db, group, slot, campus)
+    if batch.status == 'PUBLISHED':
+        raise DomainError('BATCH_NOT_ACCEPTING', '配送批次已发布，请撤回发布后重试，或协调新的配送时段', 409,
+                          {'batchId': batch.id, 'status': batch.status})
     if batch.status not in ('PLANNED', 'POSTPONED') or batch.deleted_at is not None:
         raise DomainError('BATCH_NOT_ACCEPTING', '该配送批次已进入执行阶段，不能自动归集', 409,
                           {'batchId': batch.id, 'status': batch.status})
