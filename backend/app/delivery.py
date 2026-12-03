@@ -6,6 +6,7 @@ commerce settlement, and batch start is an all-or-nothing guarded transition.
 """
 from __future__ import annotations
 
+from collections import Counter
 from copy import deepcopy
 from datetime import date as date_type
 from datetime import datetime, timedelta, timezone
@@ -2425,6 +2426,38 @@ def _execute_operation(db, actor: Actor, action: str, payload: BatchOperationPre
     return affected
 
 
+def _courier_batch_states(db, batches):
+    counts = Counter(assignment.batch_id for assignment in _source_assignments(db, batches))
+    return {batch.id: (batch.status, batch.starts_at, batch.ends_at, counts[batch.id])
+            for batch in batches.values()}
+
+
+def _notify_batch_operation_couriers(db, action, batches, previous):
+    from .growth import notify_courier_dispatch
+    from .mail import cancel_queued_courier_dispatch
+
+    current = _courier_batch_states(db, batches)
+    for batch_id, state in current.items():
+        if state == previous[batch_id]:
+            continue
+        order_count = state[3]
+        received_orders = order_count > previous[batch_id][3]
+        change = {
+            'ADD': '已加入新订单',
+            'REMOVE': '已移出订单',
+            'TRANSFER': '有订单转入' if received_orders else '订单已转出',
+            'SPLIT': '订单已拆分至新批次',
+            'MERGE': '有其他批次订单并入' if received_orders else '已合并至其他批次',
+            'RESCHEDULE': '配送时间已调整',
+            'CANCEL': '本次配送已取消',
+            'DELETE': '批次已删除',
+        }[action]
+        batch = batches[batch_id]
+        batch.data = {**(batch.data or {}), 'courierDispatchVersion': batch.version}
+        cancel_queued_courier_dispatch(db, batch_id, superseded=True)
+        notify_courier_dispatch(db, batch, change=change)
+
+
 @router.post('/admin/batch-operations/commit', response_model=Envelope[BatchOperationResultView])
 def batch_operation_commit(payload: BatchOperationCommit, db=Depends(get_db),
                            actor: Actor = Depends(actor_dep)):
@@ -2473,14 +2506,12 @@ def batch_operation_commit(payload: BatchOperationCommit, db=Depends(get_db),
     selected_orders = {order_id: locked_orders[order_id]
                        for order_id in _operation_order_ids(db, operation)
                        if order_id in locked_orders}
+    courier_batches = {batch_id: batch for batch_id, batch in batches.items()
+                       if batch.status in ('PUBLISHED', 'DELIVERING')}
+    previous = _courier_batch_states(db, courier_batches)
     affected = _execute_operation(db, actor, operation.action, operation, source_batches,
                                   target_batch, selected_orders, reason)
-    if operation.action == 'ADD' and target_batch is None:
-        target_batch = next(iter(source_batches.values()))
-    if (operation.action in ('ADD', 'TRANSFER', 'MERGE') and selected_orders
-            and target_batch is not None and target_batch.status == 'PUBLISHED'):
-        from .growth import notify_courier_dispatch
-        notify_courier_dispatch(db, target_batch)
+    _notify_batch_operation_couriers(db, operation.action, courier_batches, previous)
     plan.committed_at = utcnow()
     plan.data = {**data, 'committedBy': actor.id,
                  'committedAt': plan.committed_at.isoformat()}

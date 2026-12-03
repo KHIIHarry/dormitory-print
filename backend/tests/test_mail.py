@@ -159,7 +159,7 @@ def test_chinese_defaults_cover_transactional_and_staff_mail():
     assert list(DEFAULT_TEMPLATES) == [
         'CUSTOMER_VERIFY_EMAIL', 'CUSTOMER_RESET_PASSWORD',
         'ADMIN_ORDER_CREATED', 'ADMIN_AFTER_SALE_CREATED', 'COURIER_DISPATCH', 'DELIVERY_UPDATED',
-        'PAYMENT_SUCCESS', 'ORDER_DELIVERED', 'ACCOUNT_DELETED',
+        'COURIER_BATCH_UPDATED', 'PAYMENT_SUCCESS', 'ORDER_DELIVERED', 'ACCOUNT_DELETED',
         'ORDER_CREATED', 'ORDER_STATUS_UPDATED', 'REFERRAL_REWARD_GRANTED',
         'MANUAL_COUPON_GRANTED',
     ]
@@ -632,7 +632,9 @@ def test_template_routes_list_all_and_preview_uses_safe_sample(admin_client, api
     listing = api(admin_client, '/admin/mail/templates', method='GET')
     assert listing.status_code == 200, listing.text
     items = listing.json()['data']['items']
-    assert len(items) == 13
+    from app.mail import TEMPLATE_KEYS
+
+    assert [item['key'] for item in items] == list(TEMPLATE_KEYS)
     verify = next(item for item in items if item['key'] == 'CUSTOMER_VERIFY_EMAIL')
     assert verify['critical'] is True
     preview = api(admin_client,
@@ -643,6 +645,10 @@ def test_template_routes_list_all_and_preview_uses_safe_sample(admin_client, api
     assert 'example.invalid' in rendered['textBody']
     assert '#token=preview-not-usable' in rendered['textBody']
     assert 'DormPrint' in rendered['subject']
+
+    batch = api(admin_client, '/admin/mail/templates/COURIER_BATCH_UPDATED/preview', {})
+    assert batch.status_code == 200, batch.text
+    assert '配送时间已调整' in batch.json()['data']['htmlBody']
 
 
 def test_template_patch_rejects_missing_security_placeholder(admin_client, api):

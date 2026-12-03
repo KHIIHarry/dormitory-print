@@ -1,5 +1,6 @@
 """Independent acceptance regressions for the settlement/delivery handoff."""
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import func, select
@@ -574,10 +575,136 @@ def test_add_to_published_batch_notifies_the_assigned_courier(
     committed = api(admin_client, '/admin/batch-operations/commit', {'planId': plan['planId']})
     assert committed.status_code == 200, committed.text
     assert assignment_for(db, order).batch_id == batch.id
-    job = db.scalars(select(EmailJob).where(EmailJob.template_key == 'COURIER_DISPATCH')).one()
+    job = db.scalars(select(EmailJob).where(EmailJob.template_key == 'COURIER_BATCH_UPDATED')).one()
     payload = unseal(job.protected_payload)
     assert payload['to'] == courier.email and '共 2 单' in payload['textBody']
+    assert '已加入新订单' in payload['textBody']
 
+
+
+@pytest.mark.parametrize(('action', 'expected_source', 'expected_target', 'hide_order'), [
+    pytest.param('REMOVE', '已移出订单', None, True, id='remove'),
+    pytest.param('TRANSFER', '订单已转出', '有订单转入', False, id='transfer'),
+    pytest.param('SPLIT', '订单已拆分', None, False, id='split'),
+    pytest.param('MERGE', '已合并至其他批次', '有其他批次订单并入', False, id='merge'),
+    pytest.param('RESCHEDULE', '配送时间已调整', None, False, id='reschedule'),
+    pytest.param('RESCHEDULE', '配送时间已调整', None, True, id='reschedule-with-hidden-order'),
+    pytest.param('CANCEL', '本次配送已取消', None, True, id='cancel'),
+    pytest.param('DELETE', '批次已删除', None, True, id='delete'),
+])
+def test_published_batch_changes_notify_only_the_affected_couriers(
+        db, admin_client, api, staff_factory, smtp_server, settings_allow_local,
+        action, expected_source, expected_target, hide_order):
+    from app.core import unseal
+    from app.growth import notify_courier_dispatch
+    from app.mail import process_email_job
+    from app.models import EmailJob
+
+    world, order, _ = paid_order(db, admin_client)
+    smtp, port = smtp_server
+    seed_mail_config(db, port)
+    source_courier = staff_factory(role='COURIER', email='source@example.invalid', email_verified=True)
+    target_courier = staff_factory(role='COURIER', email='target@example.invalid', email_verified=True)
+    staff_factory(role='COURIER', email='unrelated@example.invalid', email_verified=True)
+    assignment = assignment_for(db, order)
+    source = db.get(DeliveryBatch, assignment.batch_id)
+    source.status = 'PUBLISHED'
+    source.courier_id = assignment.courier_id = source_courier.id
+    target = None
+    if expected_target:
+        target = DeliveryBatch(name='目标批次', campus_id=world.campus.id,
+                               slot_id=world.slot.id, courier_id=target_courier.id,
+                               starts_at=source.starts_at, ends_at=source.ends_at,
+                               status='PUBLISHED', data={})
+        db.add(target)
+    original = notify_courier_dispatch(db, source)
+    original_id = original.id
+    if hide_order:
+        order.status = 'CANCELLED'
+    db.commit()
+
+    payload = {'reason': '管理员调整配送'}
+    if action == 'RESCHEDULE':
+        local_start = source.starts_at.astimezone(ZoneInfo('Asia/Shanghai'))
+        shift = timedelta(minutes=-5 if local_start.hour == 23 else 5)
+        payload.update(startsAt=(source.starts_at + shift).isoformat(),
+                       endsAt=(source.ends_at + shift).isoformat())
+    result = preview(api, admin_client, source, action, orderIds=[order.id],
+                     targetBatchId=target.id if target else None, payload=payload)
+    assert result.status_code == 200, result.text
+    assert not result.json()['data']['blockers'], result.text
+    updates = select(EmailJob).where(EmailJob.template_key == 'COURIER_BATCH_UPDATED')
+    assert db.scalars(updates).all() == []
+    assert original.status == 'QUEUED'
+
+    commit = api(admin_client, '/admin/batch-operations/commit',
+                 {'planId': result.json()['data']['planId']}, key=f'courier-update-{action}')
+    assert commit.status_code == 200, commit.text
+    retry = api(admin_client, '/admin/batch-operations/commit',
+                {'planId': result.json()['data']['planId']}, key=f'courier-update-{action}')
+    assert retry.status_code == 200, retry.text
+    db.expire_all()
+    expected = {source_courier.email: expected_source}
+    if target is not None:
+        expected[target_courier.email] = expected_target
+    jobs = list(db.scalars(updates))
+    assert len(jobs) == len(expected)
+    assert db.get(EmailJob, original_id).status == 'CANCELLED'
+    for job in jobs:
+        message = unseal(job.protected_payload)
+        recipient = message['to']
+        description = expected[recipient]
+        assert description in message['textBody']
+        assert description in message['htmlBody']
+        if recipient == source_courier.email and (hide_order or action != 'RESCHEDULE'):
+            assert '/courier/batches/' not in message['textBody']
+            assert '共 0 单' in message['textBody']
+        else:
+            batch = source if recipient == source_courier.email else target
+            assert f'/courier/batches/{batch.id}' in message['textBody']
+            assert '共 1 单' in message['textBody']
+        if action == 'RESCHEDULE':
+            for time in (source.starts_at, source.ends_at):
+                assert time.astimezone(ZoneInfo('Asia/Shanghai')).strftime('%H:%M') in message['textBody']
+        process_email_job(db, job.id)
+        assert job.status == 'SMTP_ACCEPTED'
+    assert sorted(message['to'] for message in smtp.messages) == [[email] for email in sorted(expected)]
+
+
+def test_batch_update_does_not_wait_on_a_dispatch_job_locked_by_smtp(
+        db, admin_client, api, staff_factory, smtp_server, settings_allow_local):
+    from sqlalchemy import text
+
+    from app.growth import notify_courier_dispatch
+    from app.mail import process_email_job
+    from app.models import EmailJob
+
+    _, order, _ = paid_order(db, admin_client)
+    smtp, port = smtp_server
+    seed_mail_config(db, port)
+    courier = staff_factory(role='COURIER', email='locked-smtp@example.invalid', email_verified=True)
+    assignment = assignment_for(db, order)
+    batch = db.get(DeliveryBatch, assignment.batch_id)
+    batch.status = 'PUBLISHED'
+    batch.courier_id = assignment.courier_id = courier.id
+    original_id = notify_courier_dispatch(db, batch).id
+    order.status = 'CANCELLED'
+    db.commit()
+
+    result = preview(api, admin_client, batch, 'REMOVE', orderIds=[order.id])
+    assert result.status_code == 200 and not result.json()['data']['blockers'], result.text
+    with db.bind.begin() as sending:
+        sending.execute(text("SET LOCAL idle_in_transaction_session_timeout = '8s'"))
+        sending.execute(select(EmailJob.id).where(EmailJob.id == original_id).with_for_update())
+        commit = api(admin_client, '/admin/batch-operations/commit',
+                     {'planId': result.json()['data']['planId']})
+        assert commit.status_code == 200, commit.text
+    db.expire_all()
+    original = db.get(EmailJob, original_id)
+    assert original.status == 'QUEUED'
+    process_email_job(db, original_id)
+    assert original.status == 'CANCELLED'
+    assert smtp.messages == []
 
 def test_direct_change_rejects_open_delivery_exception_without_moving_facts(db, admin_client, api):
     world, order, _ = paid_order(db, admin_client)

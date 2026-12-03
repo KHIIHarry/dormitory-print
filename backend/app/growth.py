@@ -2602,15 +2602,19 @@ def retry_delivery_notice_route(id: str, payload: ReasonInput, db=Depends(get_db
     return ok(_delivery_notice_view(notice))
 
 
-def notify_courier_dispatch(db, batch):
-    """Send the published batch to its assigned courier only."""
+def notify_courier_dispatch(db, batch, *, change: str | None = None):
+    """Notify only the assigned courier about a publication or a batch change."""
+    from .delivery_plan import delivery_task_conditions
+
     courier = db.get(Staff, batch.courier_id) if batch.courier_id else None
     if (courier is None or not courier.email or not courier.email_verified
             or not courier.enabled or courier.status != 'ACTIVE'):
         return None
-    order_count = db.scalar(select(func.count(DeliveryAssignment.id)).where(
-        DeliveryAssignment.batch_id == batch.id,
-        DeliveryAssignment.active.is_(True))) or 0
+    order_count = db.scalar(select(func.count(DeliveryAssignment.id))
+                            .join(Order, Order.id == DeliveryAssignment.order_id)
+                            .where(DeliveryAssignment.batch_id == batch.id,
+                                   DeliveryAssignment.courier_id == courier.id,
+                                   *delivery_task_conditions())) or 0
     origin = get_settings().public_origin.rstrip('/')
     variables = {
         'brandName': _mail_brand(db),
@@ -2623,7 +2627,14 @@ def notify_courier_dispatch(db, batch):
         'orderCount': str(order_count),
         'courierLink': f'{origin}/courier/batches/{url_quote(str(batch.id))}',
     }
-    return _queue(db, 'COURIER_DISPATCH', courier.email, variables,
+    template = 'COURIER_DISPATCH'
+    if change is not None:
+        template = 'COURIER_BATCH_UPDATED'
+        if not order_count or batch.status not in ('PUBLISHED', 'DELIVERING'):
+            change += '，此批次无需配送'
+            variables['courierLink'] = f'{origin}/courier'
+        variables['batchChange'] = change
+    return _queue(db, template, courier.email, variables,
                   f'courier-dispatch:{batch.id}:{batch.version}')
 
 

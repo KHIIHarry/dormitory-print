@@ -30,6 +30,7 @@ AFTER_SALE_LINK = '{{afterSaleLink}}'
 COURIER_NAME = '{{courierName}}'
 COURIER_LINK = '{{courierLink}}'
 BATCH_NAME = '{{batchName}}'
+BATCH_CHANGE = '{{batchChange}}'
 DELIVERY_DATE = '{{deliveryDate}}'
 DELIVERY_SLOT = '{{deliverySlot}}'
 DELIVERY_LOCATION = '{{deliveryLocation}}'
@@ -442,6 +443,22 @@ def _courier_dispatch() -> str:
                   '此邮件仅发送给本批次配送员。')
 
 
+def _courier_batch_updated() -> str:
+    content = (
+        _paragraph(f'{COURIER_NAME}，你好。批次「{BATCH_NAME}」有变动。')
+        + _multi_facts([
+            ('变动说明', BATCH_CHANGE),
+            ('配送日期', DELIVERY_DATE),
+            ('配送时段', DELIVERY_SLOT),
+            ('当前订单数', ORDER_COUNT),
+        ])
+        + _button('查看配送任务', COURIER_LINK)
+        + _fallback(COURIER_LINK)
+    )
+    return _shell('配送', _eyebrow('配送任务'), '配送批次变动', content,
+                  '此邮件仅发送给本批次配送员。')
+
+
 def _account_deleted() -> str:
     content = (
         _paragraph(f'你的 {BRAND} 账号注销申请已受理。')
@@ -491,6 +508,7 @@ _TEMPLATE_BUILDERS = {
     'ADMIN_AFTER_SALE_CREATED': _admin_after_sale_created,
     'COURIER_DISPATCH': _courier_dispatch,
     'DELIVERY_UPDATED': _delivery_updated,
+    'COURIER_BATCH_UPDATED': _courier_batch_updated,
     'PAYMENT_SUCCESS': _payment_success,
     'ORDER_DELIVERED': _order_delivered,
     'ACCOUNT_DELETED': _account_deleted,

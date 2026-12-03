@@ -43,7 +43,7 @@ from .mail_schemas import (
     MailTestResult, OrderEmailView, TemplateInput, TemplateList, TemplatePreview,
     TemplatePreviewInput, TestMailInput,
 )
-from .models import AuditLog, ConfigSection, EmailJob, MailTemplate, utcnow
+from .models import AuditLog, ConfigSection, DeliveryBatch, EmailJob, MailTemplate, utcnow
 from .settings import get_settings
 
 router = APIRouter()
@@ -55,6 +55,7 @@ TEMPLATE_KEYS = (
     'ADMIN_AFTER_SALE_CREATED',
     'COURIER_DISPATCH',
     'DELIVERY_UPDATED',
+    'COURIER_BATCH_UPDATED',
     'PAYMENT_SUCCESS',
     'ORDER_DELIVERED',
     'REFERRAL_REWARD_GRANTED',
@@ -85,6 +86,7 @@ VARIABLE_DESCRIPTIONS = {
     'courierName': '配送员称呼',
     'courierLink': '配送员任务入口',
     'batchName': '配送批次名称',
+    'batchChange': '配送批次变动说明',
     'deliveryDate': '配送日期',
     'deliverySlot': '配送时段',
     'changeType': '配送变更类型',
@@ -199,6 +201,21 @@ DEFAULT_TEMPLATES: dict[str, dict[str, Any]] = {
                       'deliverySlot', 'orderLink', 'changeType',
                       'originalWindow', 'newWindow', 'changeReason',
                       'confirmationRequired'],
+        'critical': False,
+        'enabled': True,
+    },
+    'COURIER_BATCH_UPDATED': {
+        'name': '配送批次变动（配送员）',
+        'subject': '{{brandName}}｜配送批次 {{batchName}} 有变动',
+        'textBody': (
+            '{{courierName}}，你好！{{brandName}} 的批次「{{batchName}}」有变动。\n'
+            '{{batchChange}}。\n'
+            '配送时段：{{deliveryDate}} {{deliverySlot}}，当前共 {{orderCount}} 单。\n'
+            '查看配送任务：{{courierLink}}'
+        ),
+        'htmlBody': template_html('COURIER_BATCH_UPDATED'),
+        'variables': ['brandName', 'courierName', 'batchName', 'batchChange', 'deliveryDate',
+                      'deliverySlot', 'orderCount', 'courierLink'],
         'critical': False,
         'enabled': True,
     },
@@ -321,6 +338,7 @@ SAMPLE_VARIABLES = {
     'courierName': '示例配送员',
     'courierLink': 'https://example.invalid/courier',
     'batchName': '10月31日 晚班',
+    'batchChange': '配送时间已调整',
     'deliveryDate': '2026-10-31',
     'deliverySlot': '19:00–20:00',
     'deliveryLocation': '示例公寓 3 栋',
@@ -731,6 +749,10 @@ def ensure_template(db, key: str) -> MailTemplate:
         # Serialise automatic upgrades with editor writes and refresh cached rows.
         query = query.with_for_update().execution_options(populate_existing=True)
     row = db.scalar(query)
+    if row is None and key == 'COURIER_BATCH_UPDATED':
+        # Existing deployments may first see this default in two batch commits at once.
+        advisory_lock(db, f'mail-template-init:{key}')
+        row = db.scalar(query)
     if row:
         if key == 'DELIVERY_UPDATED':
             _upgrade_delivery_template(row, default)
@@ -1078,14 +1100,34 @@ def purge_expired_payloads(db, limit: int = 200) -> int:
     return len(rows)
 
 
-def cancel_queued_courier_dispatch(db, batch_id: str) -> None:
+_COURIER_BATCH_TEMPLATES = ('COURIER_DISPATCH', 'COURIER_BATCH_UPDATED')
+
+
+def cancel_queued_courier_dispatch(db, batch_id: str, *, superseded: bool = False) -> None:
+    # A batch edit can proceed while SMTP holds an older job. Any retry of that
+    # job will be checked against the committed batch version before sending.
     rows = db.scalars(select(EmailJob).where(
-        EmailJob.template_key == 'COURIER_DISPATCH',
+        EmailJob.template_key.in_(_COURIER_BATCH_TEMPLATES),
         EmailJob.business_key.startswith(f'courier-dispatch:{batch_id}:', autoescape=True),
         EmailJob.status.in_(('QUEUED', 'RETRY', 'RETRY_PENDING'))
-    ).order_by(EmailJob.id).with_for_update()).all()
+    ).order_by(EmailJob.id).with_for_update(skip_locked=superseded)).all()
+    reason = 'BATCH_DISPATCH_SUPERSEDED' if superseded else 'BATCH_PUBLICATION_WITHDRAWN'
     for job in rows:
-        _purge_payload(job, 'CANCELLED', 'BATCH_PUBLICATION_WITHDRAWN')
+        _purge_payload(job, 'CANCELLED', reason)
+
+
+def _courier_dispatch_superseded(db, job: EmailJob) -> bool:
+    if job.template_key not in _COURIER_BATCH_TEMPLATES:
+        return False
+    prefix, _, remainder = job.business_key.partition(':')
+    batch_id, _, version = remainder.partition(':')
+    if prefix != 'courier-dispatch' or not version.isdecimal():
+        return False
+    batch = db.get(DeliveryBatch, batch_id)
+    if batch is None:
+        return False
+    latest_dispatch_version = (batch.data or {}).get('courierDispatchVersion', 0)
+    return latest_dispatch_version > int(version)
 
 
 def process_email_job(db, job_id: str) -> None:
@@ -1093,6 +1135,9 @@ def process_email_job(db, job_id: str) -> None:
     purge_expired_payloads(db, limit=50)
     job = lock(db, EmailJob, job_id)
     if job.status in ('SMTP_ACCEPTED', 'UNKNOWN', 'FAILED', 'EXPIRED', 'CANCELLED'):
+        return
+    if _courier_dispatch_superseded(db, job):
+        _purge_payload(job, 'CANCELLED', 'BATCH_DISPATCH_SUPERSEDED')
         return
     change_id = (job.data or {}).get('deliveryChangeId')
     if change_id:

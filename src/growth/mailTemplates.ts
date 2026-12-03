@@ -389,6 +389,68 @@ export const DEFAULT_TEMPLATE_HTML: Record<string, string> = {
     </td>
   </tr>
 </table>`,
+  COURIER_BATCH_UPDATED: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0;padding:0;background:#f4eee6">
+  <tr>
+    <td align="center" style="padding:32px 12px">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#fffdfa;border:1px solid #eadfd2;border-radius:20px;overflow:hidden">
+        <tr>
+          <td style="height:4px;background:#c67c4e;border-radius:20px 20px 0 0;font-size:0;line-height:0">&nbsp;</td>
+        </tr>
+        <tr>
+          <td style="padding:20px 32px;background:#fbf6f0;border-bottom:1px solid #efe5d8">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:15px;line-height:1.5;font-weight:600;color:#2f2b26">
+                  <img src="{{logoUrl}}" width="30" height="30" alt="" style="display:inline-block;width:30px;height:30px;margin-right:10px;border:0;border-radius:8px;background:#c67c4e;vertical-align:middle">
+                  <span style="vertical-align:middle">{{brandName}}</span>
+                </td>
+                <td align="right" style="white-space:nowrap">
+                  <span style="display:inline-block;padding:5px 11px;border:1px solid #ead7c4;border-radius:999px;background:#fff9f2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:11px;line-height:1.5;font-weight:600;color:#a65c31;letter-spacing:.1em">配送</span>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:30px 32px 28px">
+            <p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:11px;line-height:1.5;font-weight:600;color:#a65c31;letter-spacing:.16em"><span style="display:inline-block;width:18px;height:1px;background:#d9b899;vertical-align:middle;margin-right:8px"></span>配送任务</p>
+            <h1 style="margin:11px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:23px;line-height:1.45;font-weight:600;color:#2f2b26;letter-spacing:-.01em">配送批次变动</h1>
+            <p style="margin:16px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:15px;line-height:1.9;font-weight:400;color:#57514a">{{courierName}}，你好。批次「{{batchName}}」有变动。</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 0;border:1px solid #efe4d6;border-radius:14px;background:#fdfaf6">
+  <tr>
+    <td style="padding:13px 18px;border-bottom:1px solid #f2e9de;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:13px;line-height:1.6;font-weight:400;color:#8d8478">变动说明</td>
+    <td align="right" style="padding:13px 18px;border-bottom:1px solid #f2e9de;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.6;font-weight:600;color:#2f2b26">{{batchChange}}</td>
+  </tr>
+  <tr>
+    <td style="padding:13px 18px;border-bottom:1px solid #f2e9de;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:13px;line-height:1.6;font-weight:400;color:#8d8478">配送日期</td>
+    <td align="right" style="padding:13px 18px;border-bottom:1px solid #f2e9de;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.6;font-weight:600;color:#2f2b26">{{deliveryDate}}</td>
+  </tr>
+  <tr>
+    <td style="padding:13px 18px;border-bottom:1px solid #f2e9de;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:13px;line-height:1.6;font-weight:400;color:#8d8478">配送时段</td>
+    <td align="right" style="padding:13px 18px;border-bottom:1px solid #f2e9de;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.6;font-weight:600;color:#2f2b26">{{deliverySlot}}</td>
+  </tr>
+  <tr>
+    <td style="padding:13px 18px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:13px;line-height:1.6;font-weight:400;color:#8d8478">当前订单数</td>
+    <td align="right" style="padding:13px 18px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.6;font-weight:600;color:#2f2b26">{{orderCount}}</td>
+  </tr>
+</table><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:26px 0 0">
+  <tr>
+    <td align="center" bgcolor="#c67c4e" style="border-radius:12px">
+      <a href="{{courierLink}}" style="display:inline-block;padding:13px 30px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:15px;line-height:1.4;font-weight:600;color:#ffffff;text-decoration:none;border-radius:12px">查看配送任务</a>
+    </td>
+  </tr>
+</table><p style="margin:14px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:12px;line-height:1.8;font-weight:400;color:#8d8478">按钮无法打开时，请复制以下链接到浏览器访问：<br><span style="color:#a65c31;word-break:break-all">{{courierLink}}</span></p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:18px 32px 22px;background:#fbf6f0;border-top:1px solid #efe5d8">
+            <p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:12px;line-height:1.8;font-weight:400;color:#8d8478">此邮件仅发送给本批次配送员。</p>
+          </td>
+        </tr>
+      </table>
+      <p style="margin:14px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:11px;line-height:1.6;font-weight:400;color:#a99f92">系统自动发送 · 请勿直接回复</p>
+    </td>
+  </tr>
+</table>`,
   PAYMENT_SUCCESS: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0;padding:0;background:#f4eee6">
   <tr>
     <td align="center" style="padding:32px 12px">
