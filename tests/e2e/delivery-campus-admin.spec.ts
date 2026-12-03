@@ -123,9 +123,15 @@ async function fixture(
       }
       if ('${view}'.startsWith('paid')) window.fixture.orders=[{id:'paid-order',pickupCode:'PAID1',locationId:'building',status:'PENDING_PRINT',version:1,confirmedSlotId:'e1',arrangement:{effective:{id:'e1',name:'东时段',startsAt:'2030-11-01T05:30:00Z',endsAt:'2030-11-01T06:30:00Z'}}}];
       if ('${view}' === 'paid-late') slots.push(
-        {...slots[0],id:'earlier',name:'午间配送',start:'11:15',end:'11:35',selectable:false,lateRescheduleSelectable:true},
-        {...slots[0],id:'started',name:'已经出发',selectable:false,lateRescheduleSelectable:false},
-        {...slots[1],id:'other-campus',selectable:false,lateRescheduleSelectable:true},
+        {...slots[0],id:'earlier',name:'午间配送',start:'12:05',end:'12:45',selectable:false,lateRescheduleSelectable:true,adminRescheduleSelectable:true,
+          rescheduleWindow:{batchId:'manual',date:'2030-11-01',weekday:'星期五',start:'12:15',end:'12:35',
+            startsAt:'2030-11-01T04:15:00Z',endsAt:'2030-11-02T04:35:00Z'}},
+        {...slots[0],id:'ended',name:'已经结束',selectable:false,lateRescheduleSelectable:true,adminRescheduleSelectable:false,
+          rescheduleWindow:{batchId:'ended-batch',date:'2030-11-01',weekday:'星期五',start:'11:00',end:'11:15',
+            startsAt:'2030-11-01T03:00:00Z',endsAt:'2030-11-01T03:15:00Z'}},
+        {...slots[0],id:'started',name:'已经出发',start:'11:00',end:'12:30',selectable:false,lateRescheduleSelectable:true,adminRescheduleSelectable:true},
+        {...slots[0],id:'future-unopened',name:'尚未开放下单',date:'2030-11-04',selectable:false,adminRescheduleSelectable:true,acceptanceStatus:'NOT_OPEN'},
+        {...slots[1],id:'other-campus',selectable:false,adminRescheduleSelectable:true},
       );
       if ('${view}' === 'order-slot-lists') {
         const effective = {campusName:'崇明校区',name:'12.2 周三早间配送（图书馆与各宿舍楼集中交付）',startsAt:'2026-12-02T01:30:00Z',endsAt:'2026-12-02T01:50:00Z'};
@@ -720,26 +726,306 @@ test("dispatch hides emptied automatic batches and shows them again after new or
   await expect(source.locator(".batch-count strong").first()).toHaveText("1");
 });
 
-test("batch creation filters slots and disabled empty batches keep campus identity", async ({
+test("dispatch uses automatic batches and keeps campus filters available", async ({
   page,
 }) => {
   await fixture(page, "batches");
+  await expect(page.getByRole("button", { name: "新建批次" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "管理配送时段" })).toBeVisible();
   await expect(page.getByText("停用校区", { exact: true })).toBeVisible();
   await page.getByLabel("校区筛选").selectOption("old");
   await expect(page.getByText("旧空批次")).toBeVisible();
-  await page.getByRole("button", { name: "新建批次" }).click();
+});
+
+async function checkDeliveryDialog(
+  page: import("@playwright/test").Page,
+  dialog: import("@playwright/test").Locator,
+  info: import("@playwright/test").TestInfo,
+  screenshotName: string,
+) {
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const geometry = await dialog.evaluate((panel) => {
+      const bounds = panel.getBoundingClientRect();
+      const styles = getComputedStyle(panel);
+      const panelLeft = bounds.left + parseFloat(styles.paddingLeft);
+      const panelRight = bounds.right - parseFloat(styles.paddingRight);
+      const controls = Array.from(
+        panel.querySelectorAll(
+          ".field :is(select, textarea, input), .checkbox-label, .btn",
+        ),
+      );
+      return {
+        documentWidth: document.documentElement.scrollWidth,
+        controls: controls.map((control) => {
+          const rect = control.getBoundingClientRect();
+          return {
+            fits: rect.left >= panelLeft - 1 && rect.right <= panelRight + 1,
+            height: rect.height,
+            fontSize: parseFloat(getComputedStyle(control).fontSize),
+            editable: control.matches("select, textarea, input"),
+          };
+        }),
+      };
+    });
+    expect(geometry.documentWidth).toBeLessThanOrEqual(width + 1);
+    for (const control of geometry.controls) {
+      expect(control.fits).toBe(true);
+      expect(control.height).toBeGreaterThanOrEqual(44);
+      if (width < 768 && control.editable)
+        expect(control.fontSize).toBeGreaterThanOrEqual(16);
+    }
+    if (width === 390 || width === 1440) {
+      await dialog.screenshot({
+        path: info.outputPath(`${screenshotName}-${width}.png`),
+      });
+    }
+  }
+}
+
+test("batch transfer can send orders directly to a future slot without an existing batch", async ({
+  page,
+}, info) => {
+  await page.clock.install({ time: new Date("2030-11-01T03:30:00Z") });
+  await fixture(page, "detail");
+  const previews: unknown[] = [];
+  await page.route("**/api/v1/admin/batch-operations/preview", (route) => {
+    previews.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: { data: { planId: "slot-transfer", blockers: [] } },
+    });
+  });
+  await page.evaluate(() => {
+    const { slots, data, refresh } = (window as any).fixture;
+    data.batches[0].orderIds.push("o2");
+    data.orders.push({ ...data.orders[0], id: "o2", pickupCode: "P2" });
+    const east = slots[0];
+    east.adminRescheduleSelectable = false;
+    slots.push(
+      {
+        ...east,
+        id: "unopened",
+        name: "下周午间配送",
+        date: "2030-11-04",
+        adminRescheduleSelectable: true,
+        selectable: false,
+        acceptanceStatus: "NOT_OPEN",
+      },
+      {
+        ...east,
+        id: "already-started",
+        date: "2030-10-31",
+        adminRescheduleSelectable: true,
+      },
+    );
+    refresh();
+  });
+  await page.getByRole("button", { name: "转移订单" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("配送校区").selectOption("east");
-  await expect(dialog.getByLabel("配送时段").locator("option")).toContainText([
-    "请选择配送时段",
-    "东时段",
-  ]);
-  await dialog.getByLabel("配送时段").selectOption("e1");
-  await dialog.getByLabel("配送校区").selectOption("west");
-  await expect(dialog.getByLabel("配送时段")).toHaveValue("");
-  await expect(dialog.getByLabel("配送时段").locator("option")).toContainText([
-    "请选择配送时段",
-    "西时段",
+  await dialog.getByRole("button", { name: "全选订单" }).click();
+  const destination = dialog.getByLabel("转移目标");
+  await expect(destination.locator("option")).toHaveCount(2);
+  await destination.selectOption("slot:unopened");
+  await expect(dialog.getByText(/系统将自动生成批次/)).toBeVisible();
+  await dialog.getByLabel("操作原因（必填）").fill("客户同意下周配送");
+  const agreement = dialog.getByRole("checkbox", {
+    name: "所选订单的客户均已同意新的配送日期",
+  });
+  await agreement.check();
+  await checkDeliveryDialog(page, dialog, info, "automatic-transfer");
+  await dialog.getByRole("button", { name: "预览操作影响" }).click();
+  await expect(dialog.getByRole("heading", { name: "确认影响 · 转移订单" })).toBeVisible();
+  await expect(dialog.getByText(/转入.*2030-11-04.*下周午间配送/)).toBeVisible();
+  expect(previews).toHaveLength(1);
+  expect(previews[0]).toMatchObject({
+    action: "TRANSFER",
+    orderIds: ["o1", "o2"],
+    payload: { targetSlotId: "unopened", customerConfirmed: true },
+  });
+  expect(previews[0]).not.toHaveProperty("targetBatchId");
+  await dialog.getByRole("button", { name: "确认执行转移订单" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole("button", { name: "合并批次" }).click();
+  await expect(dialog.getByText(/可用的同校区、同时段批次/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "预览操作影响" })).toHaveCount(0);
+
+  await page.evaluate(() => {
+    const { slots, refresh } = (window as any).fixture;
+    slots.find((row: { id: string }) => row.id === "unopened").adminRescheduleSelectable = false;
+    refresh();
+  });
+  await dialog.getByRole("button", { name: "转移本批次订单" }).click();
+  await expect(dialog.getByText("当前校区暂无可接收订单的配送时段或批次。")).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "管理配送时段" })).toHaveAttribute("href", "/admin/slots");
+  await checkDeliveryDialog(page, dialog, info, "no-available-transfer-target");
+});
+
+test("batch preview groups blocked orders and offers direct transfer", async ({ page }) => {
+  await fixture(page, "detail");
+  await page.evaluate(() => {
+    const { data, refresh } = (window as any).fixture;
+    data.batches[0].orderIds.push("o2");
+    data.orders.push({ ...data.orders[0], id: "o2", pickupCode: "P2" });
+    refresh();
+  });
+  await page.route("**/api/v1/admin/batch-operations/preview", (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          planId: "blocked-cancel",
+          blockers: ["o1", "o2"].map((relatedId) => ({
+            code: "DESTINATION_REQUIRED",
+            message: "已付款订单仍需配送，请先转移",
+            relatedId,
+          })),
+        },
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "取消本次配送" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("操作原因（必填）").fill("调整安排");
+  await dialog.getByRole("button", { name: "预览操作影响" }).click();
+  const blocker = dialog.getByText("已付款订单仍需配送，请先转移（P1、P2）", { exact: true });
+  await expect(blocker).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "确认执行取消本次配送" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "转移订单", exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "转移订单", exact: true })).toBeVisible();
+  const selections = dialog.getByRole("checkbox");
+  await expect(selections).toHaveCount(2);
+  await expect(selections.nth(0)).toBeChecked();
+  await expect(selections.nth(1)).toBeChecked();
+});
+
+test("batch reschedule uses native time inputs", async ({ page }, info) => {
+  const previews: unknown[] = [];
+  await fixture(page, "detail");
+  await page.route("**/api/v1/admin/batch-operations/preview", (route) => {
+    previews.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: { data: { planId: "adjust-time", blockers: [] } },
+    });
+  });
+  await page.getByRole("button", { name: "调整配送时间" }).click();
+  const dialog = page.getByRole("dialog");
+  const start = dialog.getByLabel("开始时间");
+  const end = dialog.getByLabel("结束时间");
+  await expect(start).toHaveAttribute("type", "time");
+  await expect(end).toHaveAttribute("type", "time");
+  await start.fill("13:00");
+  await end.fill("13:20");
+  await dialog.getByLabel("操作原因（必填）").fill("调整同日配送时间");
+  await checkDeliveryDialog(page, dialog, info, "batch-native-time");
+  await dialog.getByRole("button", { name: "预览操作影响" }).click();
+  await expect(dialog.getByText("新安排：2030-11-01 13:00 – 13:20")).toBeVisible();
+  expect(previews[0]).toMatchObject({
+    action: "RESCHEDULE",
+    payload: { date: "2030-11-01", time: "13:00 – 13:20" },
+  });
+});
+
+test("batch transfer previews and commits the new delivery date after customer agreement", async ({
+  page,
+}, info) => {
+  await page.clock.install({ time: new Date("2030-11-01T03:30:00Z") });
+  const previews: unknown[] = [];
+  await fixture(page, "detail");
+  await page.route("**/api/v1/admin/batch-operations/preview", (route) => {
+    previews.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: { data: { planId: "transfer-plan", blockers: [] } },
+    });
+  });
+  await page.evaluate(() => {
+    const { data, refresh } = (window as any).fixture;
+    const source = data.batches[0];
+    data.batches.push(
+      {
+        ...source,
+        id: "same-date",
+        name: "当日晚间批次",
+        time: "18:00 – 19:00",
+        orderIds: [],
+      },
+      {
+        ...source,
+        id: "target",
+        name: "次日补送批次",
+        date: "2030-11-02",
+        time: "14:00 – 15:00",
+        orderIds: [],
+      },
+      {
+        ...source,
+        id: "ended",
+        name: "已结束的批次",
+        startsAt: "2030-11-01T02:00:00Z",
+        endsAt: "2030-11-01T03:00:00Z",
+        orderIds: [],
+      },
+      {
+        ...source,
+        id: "wrong-campus",
+        campusId: "west",
+        name: "西校区次日批次",
+        orderIds: [],
+      },
+    );
+    refresh();
+  });
+  await page.getByRole("button", { name: "转移订单" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox").check();
+  const target = dialog.getByLabel("转移目标");
+  await expect(target.locator('option[value="wrong-campus"]')).toHaveCount(0);
+  await expect(target.locator('option[value="ended"]')).toHaveCount(0);
+  await target.selectOption("same-date");
+  await dialog.getByLabel("操作原因（必填）").fill("客户已同意新的配送安排");
+  const preview = dialog.getByRole("button", { name: "预览操作影响" });
+  await expect(preview).toBeEnabled();
+  await preview.click();
+  await expect(dialog.getByText(/当日晚间批次.*18:00 – 19:00/)).toBeVisible();
+  expect(previews[0]).toMatchObject({
+    action: "TRANSFER",
+    targetBatchId: "same-date",
+    payload: { reason: "客户已同意新的配送安排" },
+  });
+  expect(previews[0]).not.toHaveProperty("payload.customerConfirmed");
+  await dialog.getByRole("button", { name: "返回调整" }).click();
+  await target.selectOption("target");
+  await expect(target.locator('option[value="target"]')).toContainText(
+    "2030-11-02",
+  );
+  const agreement = dialog.getByRole("checkbox", {
+    name: "所选订单的客户均已同意新的配送日期",
+  });
+  await expect(agreement).not.toBeChecked();
+  await expect(preview).toBeDisabled();
+  await expect(
+    dialog.getByText(/所选订单将按.*2030-11-02.*14:00 – 15:00/),
+  ).toBeVisible();
+  await agreement.check();
+  await checkDeliveryDialog(page, dialog, info, "batch-transfer");
+  await preview.click();
+  await expect(
+    dialog.getByText(/次日补送批次.*2030-11-02.*14:00 – 15:00/),
+  ).toBeVisible();
+  await checkDeliveryDialog(page, dialog, info, "batch-transfer-preview");
+  expect(previews).toHaveLength(2);
+  expect(previews[1]).toMatchObject({
+    action: "TRANSFER",
+    orderIds: ["o1"],
+    targetBatchId: "target",
+    payload: { customerConfirmed: true, reason: "客户已同意新的配送安排" },
+  });
+  await dialog.getByRole("button", { name: "确认执行转移订单" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => (window as any).fixture.calls)).toEqual([
+    {
+      path: "/admin/batch-operations/commit",
+      body: { planId: "transfer-plan" },
+    },
   ]);
 });
 
@@ -755,11 +1041,15 @@ test("slot change submission rechecks an elapsed cutoff", async ({ page }) => {
 });
 
 test("已结算订单可调到同校区已截单但未出发的批次", async ({ page }, info) => {
+  await page.clock.install({ time: new Date("2030-11-01T03:30:00Z") });
   await fixture(page, "paid-late");
   await page.getByRole("button", { name: "调整配送时段" }).click();
   const dialog = page.getByRole("dialog");
   const slot = dialog.getByLabel("配送时段", { exact: true });
-  await expect(slot.locator("option")).toHaveCount(2);
+  await expect(slot.locator("option")).toHaveCount(3);
+  await expect(slot.locator('option[value="earlier"]')).toContainText(
+    "2030-11-01 · 12:15–2030-11-02 12:35",
+  );
   await slot.selectOption("earlier");
   await expect(dialog.getByText("已发布的批次会邮件通知配送员。", { exact: false })).toBeVisible();
   const save = dialog.getByRole("button", { name: "保存配送时段" });
@@ -787,7 +1077,15 @@ test("已结算订单可调到同校区已截单但未出发的批次", async ({
   await expect(dialog).toBeHidden();
   expect(await page.evaluate(() => (window as any).fixture.calls)).toContainEqual({
     path: "/admin/orders/paid-order/slot-change",
-    body: { expectedVersion: 1, slotId: "earlier", reason: "微信确认提前配送" },
+    body: {
+      expectedVersion: 1,
+      slotId: "earlier",
+      reason: "微信确认提前配送",
+      expectedWindow: {
+        startsAt: "2030-11-01T04:15:00Z",
+        endsAt: "2030-11-02T04:35:00Z",
+      },
+    },
   });
 });
 

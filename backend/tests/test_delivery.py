@@ -1,5 +1,6 @@
 """Delivery module tests: DTO/domain rules first, PostgreSQL behaviour second."""
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
@@ -311,7 +312,7 @@ def make_ready_order(db, *, status='READY_FOR_DELIVERY', total=1200, paid=True,
     # Use a stable Shanghai daytime window rather than depending on whether
     # now+2h and now-1h happen to straddle midnight. These fixtures represent
     # already confirmed, explicitly sealed deliveries.
-    starts = delivery_starts_at or utcnow().replace(hour=3, minute=0, second=0, microsecond=0)
+    starts = delivery_starts_at or default_delivery_start()
     slot = db.get(DeliverySlot, order.requested_slot_id)
     slot.date = to_shanghai_date(starts)
     slot.starts_at, slot.ends_at = starts, starts + timedelta(hours=3)
@@ -339,31 +340,28 @@ def _test_campus_id(api, client):
     return response.json()['data']['campuses'][0]['id']
 
 
+def default_delivery_start():
+    return (utcnow() + timedelta(days=1)).replace(hour=3, minute=0, second=0, microsecond=0)
+
+
 def create_batch(api, client, courier, *, offset_hours=0, duration=3):
-    starts_at = utcnow().replace(hour=3, minute=0, second=0, microsecond=0) + timedelta(hours=offset_hours)
-    ends_at = starts_at + timedelta(hours=duration)
-    response = api(client, '/admin/batches', {
-        'campusId': _test_campus_id(api, client),
-        'name': f'测试批次 {uuid4().hex[:6]}',
-        'startsAt': starts_at.isoformat(),
-        'endsAt': ends_at.isoformat(),
-        'courierId': courier.id,
-        'reason': '',
-    })
-    assert response.status_code == 200, response.text
-    return response.json()['data']
+    starts_at = default_delivery_start() + timedelta(hours=offset_hours)
+    return create_batch_fixed(api, client, courier, starts_at, duration=duration)
 
 
 def create_batch_fixed(api, client, courier, starts_at, *, duration=1):
-    ends_at = starts_at + timedelta(hours=duration)
-    response = api(client, '/admin/batches', {
-        'campusId': _test_campus_id(api, client),
-        'name': f'测试批次 {uuid4().hex[:6]}',
-        'startsAt': starts_at.isoformat(),
-        'endsAt': ends_at.isoformat(),
-        'courierId': courier.id,
-        'reason': '',
-    })
+    campus_id = _test_campus_id(api, client)
+    # Date and execution tests can inspect a historical batch created earlier.
+    created_at = min(utcnow(), starts_at - timedelta(seconds=1))
+    with patch('app.delivery.utcnow', return_value=created_at):
+        response = api(client, '/admin/batches', {
+            'campusId': campus_id,
+            'name': f'测试批次 {uuid4().hex[:6]}',
+            'startsAt': starts_at.isoformat(),
+            'endsAt': (starts_at + timedelta(hours=duration)).isoformat(),
+            'courierId': courier.id,
+            'reason': '',
+        })
     assert response.status_code == 200, response.text
     return response.json()['data']
 

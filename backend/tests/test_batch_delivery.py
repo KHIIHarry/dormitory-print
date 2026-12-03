@@ -32,6 +32,7 @@ from app.models import (
     utcnow,
 )
 from tests.test_delivery import (
+    default_delivery_start,
     add_orders,
     create_batch,
     make_courier,
@@ -102,7 +103,7 @@ def _batch(db, api, admin_client, courier, orders, *, building_name='一号楼')
             order.location_id = location.id
         db.commit()
     # Use explicit instants so the window never straddles Shanghai midnight.
-    starts_at = utcnow().replace(hour=3, minute=0, second=0, microsecond=0)
+    starts_at = default_delivery_start()
     created = api(admin_client, '/admin/batches', {
         'campusId': campus_id,
         'name': f'批量凭证批次 {uuid4().hex[:6]}',
@@ -455,7 +456,7 @@ def test_admin_on_behalf_proof_keeps_wage_with_assigned_courier(
 def test_mail_only_admin_cannot_be_assigned_as_courier(
         api, db, admin_client, staff_factory):
     mail_admin = staff_factory(role='ADMIN', capabilities=['mail.manage'])
-    starts_at = utcnow() - timedelta(hours=1)
+    starts_at = utcnow() + timedelta(hours=1)
     response = api(admin_client, '/admin/batches', {
         'campusId': api(admin_client, '/public/map', method='GET').json()['data']['campuses'][0]['id'],
         'name': '不合资格配送员',

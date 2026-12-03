@@ -40,7 +40,8 @@ type Surface =
   | "binding"
   | "after-sales"
   | "after-sale-detail"
-  | "access";
+  | "access"
+  | "customer-detail";
 async function mount(
   page: Page,
   surface: Surface,
@@ -179,6 +180,22 @@ async function mount(
             : []),
         ],
       };
+    } else if (path === "/admin/customers/customer-1") {
+      result = {
+        ...customer,
+        id: customer.accountId,
+        inviteCode: "a".repeat(48),
+        status: "ACTIVE",
+        allowedActions: ["suspend", "send-recovery"],
+        orderCount: 2,
+        couponCount: 0,
+        referralCount: 0,
+        orders: data.orders.map((order, index) => ({
+          ...order,
+          status: index === 0 ? "PENDING_PRINT" : "READY_FOR_DELIVERY",
+          totalCents: index === 0 ? 1330 : 100000000,
+        })),
+      };
     } else if (path.endsWith("/guest-access/open"))
       result = { orderId: "order-2", accessToken: "x".repeat(40) };
     else if (path.endsWith("/guest-access/close")) {
@@ -305,11 +322,11 @@ async function mount(
       contentType: "text/html",
       body: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module">import R from '/@react-refresh';R.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script><script type="module">
 import React from '${react}';import ReactDOM from '${dom}';import {MemoryRouter,Routes,Route} from '${router}';import {QueryClient,QueryClientProvider} from '${query}';
-import {Dashboard} from '/src/admin/dashboard.tsx';import {AdminOrders,AdminOrderDetail} from '/src/admin/orders.tsx';import {PrintCenter,PrintTask,BindingCenter} from '/src/admin/production.tsx';import {AdminAfterSalesPage,AdminAfterSaleDetail} from '/src/v1/admin.tsx';import {AdminOrderAccess} from '/src/admin/order-access.tsx';import '/src/styles.css';
-const surface=${JSON.stringify(surface)};const components={'dashboard':Dashboard,'orders':AdminOrders,'order-detail':AdminOrderDetail,'guest-detail':AdminOrderDetail,'print':PrintCenter,'print-detail':PrintTask,'guest-print-detail':PrintTask,'binding':BindingCenter,'after-sales':AdminAfterSalesPage,'after-sale-detail':AdminAfterSaleDetail};
+import {Dashboard} from '/src/admin/dashboard.tsx';import {AdminOrders,AdminOrderDetail} from '/src/admin/orders.tsx';import {PrintCenter,PrintTask,BindingCenter} from '/src/admin/production.tsx';import {AdminAfterSalesPage,AdminAfterSaleDetail} from '/src/v1/admin.tsx';import {AdminOrderAccess} from '/src/admin/order-access.tsx';import {CustomerDetailPage} from '/src/admin/growth/customers.tsx';import '/src/styles.css';
+const surface=${JSON.stringify(surface)};const components={'dashboard':Dashboard,'orders':AdminOrders,'order-detail':AdminOrderDetail,'guest-detail':AdminOrderDetail,'print':PrintCenter,'print-detail':PrintTask,'guest-print-detail':PrintTask,'binding':BindingCenter,'after-sales':AdminAfterSalesPage,'after-sale-detail':AdminAfterSaleDetail,'customer-detail':CustomerDetailPage};
 const component=surface==='access'?React.createElement(AdminOrderAccess,{order:${JSON.stringify(data.orders[1])}}):React.createElement(components[surface]);
 function FixturePage(){const [visible,setVisible]=React.useState(true);window.leaveOrder=()=>setVisible(false);return visible?component:null;}
-const routed=React.createElement(MemoryRouter,{initialEntries:[surface==='order-detail'?'/order-1':surface==='guest-detail'?'/order-2':surface==='print-detail'?'/task-1':surface==='guest-print-detail'?'/task-2':surface==='after-sale-detail'?'/case-1':'/']},React.createElement('main',{className:'admin-content',onClick:(event)=>event.currentTarget.setAttribute('data-row-clicked','true')},React.createElement(Routes,null,React.createElement(Route,{path:'/:id?',element:React.createElement(FixturePage)}))));
+const routed=React.createElement(MemoryRouter,{initialEntries:[surface==='order-detail'?'/order-1':surface==='guest-detail'?'/order-2':surface==='print-detail'?'/task-1':surface==='guest-print-detail'?'/task-2':surface==='after-sale-detail'?'/case-1':surface==='customer-detail'?'/customer-1':'/']},React.createElement('main',{className:'admin-content',onClick:(event)=>event.currentTarget.setAttribute('data-row-clicked','true')},React.createElement(Routes,null,React.createElement(Route,{path:'/:id?',element:React.createElement(FixturePage)}))));
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(QueryClientProvider,{client:new QueryClient()},routed));
 </script></html>`,
     }),
@@ -991,4 +1008,69 @@ test("an unknown reset result is reconciled before another mutation", async ({
   await page.getByRole("button", { name: "确认操作", exact: true }).click();
   expect(attempted).toBe(1);
   await expect(page.getByLabel("操作原因")).toHaveValue("核实后重置");
+});
+
+test("customer detail shows Chinese order states and fits its actions at each width", async ({
+  page,
+}, info) => {
+  await mount(page, "customer-detail");
+  const orders = page
+    .locator(".panel")
+    .filter({ has: page.getByRole("heading", { name: "有权查看的订单" }) });
+  const links = orders.getByRole("link", { name: "查看订单", exact: true });
+  const controls = page.locator(".customer-detail-actions button");
+  await expect(orders.getByText("待打印", { exact: true })).toBeVisible();
+  await expect(orders.getByText("待配送", { exact: true })).toBeVisible();
+  await expect(links).toHaveCount(2);
+  await expect(links.first()).toHaveAttribute("href", "/manage/orders/order-1");
+
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const geometry = await orders.evaluate((panel) => {
+      const rect = panel.getBoundingClientRect();
+      const style = getComputedStyle(panel);
+      return {
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        left:
+          rect.left +
+          parseFloat(style.borderLeftWidth) +
+          parseFloat(style.paddingLeft),
+        right:
+          rect.right -
+          parseFloat(style.borderRightWidth) -
+          parseFloat(style.paddingRight),
+        tableWidth: panel.querySelector("table")!.getBoundingClientRect().width,
+        targets: [
+          ...panel.querySelectorAll(
+            "tbody a, tbody .badge, .customer-order-total",
+          ),
+        ].map((node) => {
+          const bounds = node.getBoundingClientRect();
+          return {
+            left: bounds.left,
+            right: bounds.right,
+            height: bounds.height,
+            link: node.tagName === "A",
+          };
+        }),
+      };
+    });
+    expect(geometry.overflow).toBeLessThanOrEqual(1);
+    expect(geometry.tableWidth).toBeCloseTo(geometry.right - geometry.left, 0);
+    expect(
+      await controls.evaluateAll((buttons) =>
+        Math.min(
+          ...buttons.map((button) => button.getBoundingClientRect().height),
+        ),
+      ),
+    ).toBeGreaterThanOrEqual(44);
+    for (const target of geometry.targets) {
+      expect(target.left).toBeGreaterThanOrEqual(geometry.left - 1);
+      expect(target.right).toBeLessThanOrEqual(geometry.right + 1);
+      if (target.link) expect(target.height).toBeGreaterThanOrEqual(44);
+    }
+    await orders.screenshot({
+      path: info.outputPath(`customer-orders-${width}.png`),
+    });
+  }
 });

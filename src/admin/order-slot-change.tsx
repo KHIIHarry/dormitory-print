@@ -7,6 +7,13 @@ import { slotsForCampus } from "../lib/campus";
 import type { Slot } from "../lib/types";
 import { slotChangePayload, type AdminOrderView } from "../v1/admin-api";
 
+import {
+  adminDeliverySlotSelectable,
+  deliverySlotExpectedWindow,
+  deliverySlotLabel,
+  deliverySlotStart,
+} from "./delivery-slot-options";
+
 export function OrderSlotChangeDialog({
   order,
   slots,
@@ -46,7 +53,10 @@ export function OrderSlotChangeForm({
   onClose: () => void;
   onSaved: (order: AdminOrderView) => void;
 }) {
-  const [slotId, setSlotId] = useState("");
+  const [{ slotId, expectedWindow }, setSelection] = useState<{
+    slotId: string;
+    expectedWindow?: { startsAt: string; endsAt: string };
+  }>({ slotId: "" });
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -62,11 +72,13 @@ export function OrderSlotChangeForm({
       ? order.slotProposal.slotId
       : order.requestedSlotId || order.slotId);
   const canKeep = !!(legacy && currentId);
-  const canJoinClosedBatch = (slot: Slot) =>
-    !!order.confirmedSlotId && slot.lateRescheduleSelectable === true;
+  const paid = !!order.confirmedSlotId;
   const canSelect = (slot: Slot) =>
     slot.id !== currentId &&
-    (slotCurrentlySelectable(slot) || canJoinClosedBatch(slot));
+    (paid
+      ? adminDeliverySlotSelectable(slot)
+      : deliverySlotStart(slot, false) > Date.now() &&
+        slotCurrentlySelectable(slot));
   const available = slotsForCampus(slots, campusId).filter(canSelect);
   const selection = available.find((slot) => slot.id === slotId);
   const unavailableSelection = slotId && slotId !== currentId && !selection;
@@ -84,7 +96,10 @@ export function OrderSlotChangeForm({
     setError("");
     let updated: AdminOrderView;
     try {
-      const body = slotChangePayload(order, slotId, reason);
+      const body = {
+        ...slotChangePayload(order, slotId, reason),
+        ...(expectedWindow ? { expectedWindow } : {}),
+      };
       updated = await growthRequest<AdminOrderView>(
         `/admin/orders/${encodeURIComponent(order.id)}/slot-change`,
         { method: "POST", body },
@@ -110,7 +125,7 @@ export function OrderSlotChangeForm({
         void submit();
       }}
     >
-      <p className="form-hint">
+      <p className="form-hint delivery-form-intro">
         请先在微信与客户确认。保存后立即更新配送时段。
         {order.status === "PENDING_CONFIRMATION"
           ? "结算时才占用名额。"
@@ -122,14 +137,26 @@ export function OrderSlotChangeForm({
       <Field
         label="配送时段"
         hint={
-          selection && canJoinClosedBatch(selection)
-            ? "保存后会更新配送名单。已发布的批次会邮件通知配送员。"
-            : undefined
+          selection &&
+          [
+            deliverySlotLabel(selection, paid),
+            paid && "已发布的批次会邮件通知配送员。",
+          ]
+            .filter(Boolean)
+            .join("。")
         }
       >
         <select
           value={slotId}
-          onChange={(event) => setSlotId(event.target.value)}
+          onChange={(event) => {
+            const id = event.target.value;
+            const slot = available.find((item) => item.id === id);
+            setSelection({
+              slotId: id,
+              expectedWindow:
+                paid && slot ? deliverySlotExpectedWindow(slot) : undefined,
+            });
+          }}
         >
           <option value="">请选择配送时段</option>
           {canKeep && <option value={currentId}>保留当前时段</option>}
@@ -141,7 +168,7 @@ export function OrderSlotChangeForm({
           )}
           {available.map((slot) => (
             <option key={slot.id} value={slot.id}>
-              {slot.date} · {slot.start}–{slot.end} · {slot.name}
+              {deliverySlotLabel(slot, paid)}
             </option>
           ))}
         </select>

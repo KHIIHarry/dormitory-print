@@ -1033,6 +1033,11 @@
             "title": "Acceptancestatus",
             "type": "string"
           },
+          "adminRescheduleSelectable": {
+            "default": false,
+            "title": "Adminrescheduleselectable",
+            "type": "boolean"
+          },
           "archived": {
             "default": false,
             "title": "Archived",
@@ -1160,6 +1165,16 @@
           "remaining": {
             "title": "Remaining",
             "type": "integer"
+          },
+          "rescheduleWindow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotRescheduleWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sealReason": {
             "default": "",
@@ -17024,6 +17039,16 @@
             "title": "Expectedversion",
             "type": "integer"
           },
+          "expectedWindow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotChangeWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reason": {
             "maxLength": 300,
             "minLength": 1,
@@ -17041,6 +17066,27 @@
           "reason"
         ],
         "title": "SlotChange",
+        "type": "object"
+      },
+      "SlotChangeWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "endsAt": {
+            "format": "date-time",
+            "title": "Endsat",
+            "type": "string"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "title": "Startsat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "startsAt",
+          "endsAt"
+        ],
+        "title": "SlotChangeWindow",
         "type": "object"
       },
       "SlotDeleteInput": {
@@ -17405,6 +17451,52 @@
           "reason"
         ],
         "title": "SlotProposal",
+        "type": "object"
+      },
+      "SlotRescheduleWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "batchId": {
+            "title": "Batchid",
+            "type": "string"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "title": "Endsat",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "title": "Startsat",
+            "type": "string"
+          },
+          "weekday": {
+            "title": "Weekday",
+            "type": "string"
+          }
+        },
+        "required": [
+          "batchId",
+          "date",
+          "weekday",
+          "start",
+          "end",
+          "startsAt",
+          "endsAt"
+        ],
+        "title": "SlotRescheduleWindow",
         "type": "object"
       },
       "SlotSealCommit": {

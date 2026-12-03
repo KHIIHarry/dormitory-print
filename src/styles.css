@@ -8900,6 +8900,13 @@ button.session-action svg { stroke-width: 1.7; }
     justify-self: end;
   }
 }
+.delivery-form-intro {
+  margin-bottom: 16px;
+}
+.delivery-time-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 14px;
+}
 .order-slot-change-actions {
   display: flex;
   flex-wrap: wrap;

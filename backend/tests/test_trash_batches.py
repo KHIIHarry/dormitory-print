@@ -16,7 +16,7 @@ from app.delivery_schemas import to_shanghai_date
 from app.models import (
     DeliveryAssignment, DeliveryBatch, DeliveryChange, Order, TrashEntry, WageEntry,
 )
-from tests.test_delivery import make_courier, make_ready_order
+from tests.test_delivery import default_delivery_start, make_courier, make_ready_order
 
 APP_MODULES = ['maintenance', 'delivery', 'commerce', 'production', 'growth',
                'mail', 'auth']
@@ -35,7 +35,7 @@ def act_as(app):
 
 def create_batch(api, client, courier):
     # Match make_ready_order's sealed window across Shanghai/UTC date boundaries.
-    starts_at = utcnow().replace(hour=3, minute=0, second=0, microsecond=0)
+    starts_at = default_delivery_start()
     ends_at = starts_at + timedelta(hours=3)
     response = api(client, '/admin/batches', {
         'campusId': api(client, '/public/map', method='GET').json()['data']['campuses'][0]['id'],

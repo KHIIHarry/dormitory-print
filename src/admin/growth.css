@@ -167,6 +167,62 @@
 .growth-table-wrap tr:last-child td {
   border-bottom: 0;
 }
+.admin-growth .customer-detail-actions .btn {
+  min-height: 44px;
+}
+.customer-accessible-orders td {
+  vertical-align: middle;
+}
+.customer-order-total {
+  white-space: nowrap;
+}
+.customer-order-action .text-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  white-space: nowrap;
+}
+@media (max-width: 800px) {
+  .customer-accessible-orders {
+    overflow: visible;
+  }
+  .customer-accessible-orders table,
+  .customer-accessible-orders tbody {
+    display: block;
+  }
+  .customer-accessible-orders thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .customer-accessible-orders tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+    padding-block: 10px;
+    border-bottom: 1px solid var(--border, #e3e3e3);
+  }
+  .customer-accessible-orders tbody tr:first-child {
+    padding-top: 0;
+  }
+  .customer-accessible-orders tbody tr:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .customer-accessible-orders tbody tr td {
+    min-width: 0;
+    padding: 0;
+    border-bottom: 0;
+  }
+  .customer-order-state,
+  .customer-order-action {
+    justify-self: end;
+  }
+}
 .growth-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

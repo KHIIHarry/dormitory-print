@@ -49,16 +49,19 @@ from .campuses import (
 )
 from .delivery_plan import (
     OPEN as SLOT_OPEN,
+    admin_reschedule_batch,
+    admin_slot_reschedulable,
+    apply_reschedule,
     apply_seal,
     arrangement_for_order,
     batch_effective_sealed,
     batch_has_delivery_tasks,
+    batch_slot_transfer_problem,
     booking_slot_batch,
     current_slot_orders,
     delivery_task_conditions,
     empty_auto_batch,
     group_for_slot_campus,
-    late_reschedule_selectable,
     operational_slot_batches,
     pending_slot_orders,
     persist_seal_facts,
@@ -319,8 +322,7 @@ def _slot_batch_count(db, slot_id: str) -> int:
     return db.scalar(select(func.count()).select_from(operational_slot_batches(slot_id).subquery())) or 0
 
 
-def _slot_batch_window(db, slot: DeliverySlot) -> dict | None:
-    batch = representative_slot_batch(db, slot)
+def _batch_window_view(batch: DeliveryBatch | None) -> dict | None:
     if batch is None:
         return None
     date = to_shanghai_date(batch.starts_at)
@@ -354,11 +356,18 @@ def _slot_view(db, slot: DeliverySlot, now: datetime, *, public: bool = False,
     pending = 0
     batches = 0
     admin_fields = {}
+    reschedule_batch = None
     if admin:
         pending = db.scalar(select(func.count()).select_from(pending_slot_orders(slot.id).subquery())) or 0
         batches = _slot_batch_count(db, slot.id)
         active_orders = (pending or _slot_order_count(db, slot.id)) if not batches and not slot.sealed_at else 0
-        admin_fields['batchWindow'] = _slot_batch_window(db, slot) if batches else None
+        admin_fields['batchWindow'] = _batch_window_view(representative_slot_batch(db, slot)) if batches else None
+        reschedule_batch = admin_reschedule_batch(db, slot, now, state['status'])
+        admin_fields['rescheduleWindow'] = ({
+            **_batch_window_view(reschedule_batch),
+            'startsAt': reschedule_batch.starts_at, 'endsAt': reschedule_batch.ends_at,
+        } if reschedule_batch else None)
+        admin_fields['adminRescheduleSelectable'] = admin_slot_reschedulable(db, slot, now, state['status'], reschedule_batch)
         admin_fields['editConstraints'] = {
             'campusLocked': bool(pending or active_orders or batches) or _slot_campus_referenced(db, slot.id),
             'timeLock': _slot_time_lock(slot, active_orders, batches),
@@ -382,7 +391,7 @@ def _slot_view(db, slot: DeliverySlot, now: datetime, *, public: bool = False,
         'enabled': slot.enabled,
         'autoPublish': admin and (slot.data or {}).get('autoPublish') is True,
         'selectable': state['selectable'],
-        'lateRescheduleSelectable': admin and late_reschedule_selectable(db, slot, state['status']),
+        'lateRescheduleSelectable': reschedule_batch is not None and not state['selectable'],
         'acceptanceStatus': state['status'],
         'blockers': state['blockers'],
         'pendingApplicationCount': pending,
@@ -1517,6 +1526,8 @@ def admin_batches(status: str | None = None, courier_id: str | None = None,
     query = select(DeliveryBatch).where(DeliveryBatch.deleted_at.is_(None), ~empty_auto_batch())
     if status:
         query = query.where(DeliveryBatch.status == status)
+    else:
+        query = query.where(DeliveryBatch.data['autoArchivedAt'].as_string().is_(None))
     if courier_id:
         query = query.where(DeliveryBatch.courier_id == courier_id)
     batches = list(db.scalars(query.order_by(DeliveryBatch.starts_at, DeliveryBatch.id)))
@@ -1552,17 +1563,18 @@ def admin_batch_create(payload: BatchCreate, db=Depends(get_db),
                               {'slotId': slot.id})
         from .delivery_scope import ensure_slot_campus
         campus = ensure_slot_campus(db, slot, payload.campus_id or slot.campus_id)
-        group = group_for_slot_campus(db, slot, campus)
         starts_at, ends_at = slot.starts_at, slot.ends_at
     else:
         campus = db.get(Campus, payload.campus_id) if payload.campus_id else None
         if campus is None:
             raise DomainError('CAMPUS_CONFIG_MISSING', '自定义批次须指定有效校区', 409)
-        group = None
         try:
             starts_at, ends_at = payload.window()
         except ValueError as error:
             raise DomainError('INVALID_WINDOW', str(error), 422) from error
+    if starts_at <= utcnow():
+        raise DomainError('BATCH_WINDOW_STARTED', '配送开始时间已到，请选择未来的时段', 409)
+    group = group_for_slot_campus(db, slot, campus) if slot is not None else None
     courier_id = payload.courier_id or None
     if courier_id and _valid_courier(db, courier_id) is None:
         raise DomainError('COURIER_INVALID', '配送员不可用', 422)
@@ -1691,7 +1703,7 @@ def _release_assignments(db, batch: DeliveryBatch, actor: Actor, reason: str,
 
 def _destination_blockers(db, assignments) -> list[dict]:
     return [_blocker('DESTINATION_REQUIRED',
-                     '已付款订单仍需配送，请先转移到明确的目标批次再移除原批次', order.id)
+                     '已付款订单仍需配送，请先用「转移订单」为其安排新的配送时段', order.id)
             for assignment in assignments
             if assignment.status != 'DELIVERED'
             and (order := db.get(Order, assignment.order_id)) is not None
@@ -1828,6 +1840,32 @@ def _publish_batch(db, actor: Actor, batch: DeliveryBatch, orders: dict[str, Ord
     notify_courier_dispatch(db, batch)
 
 
+def archive_expired_empty_batches(db, now: datetime, *, limit: int = 50) -> int:
+    """Retire expired drafts without changing assignments or delivery history."""
+    has_active_assignment = select(DeliveryAssignment.id).where(
+        DeliveryAssignment.batch_id == DeliveryBatch.id,
+        DeliveryAssignment.active.is_(True)).exists()
+    candidates = db.scalars(select(DeliveryBatch).where(
+        DeliveryBatch.deleted_at.is_(None),
+        DeliveryBatch.status == 'PLANNED',
+        DeliveryBatch.ends_at <= now - timedelta(hours=24),
+        ~has_active_assignment,
+    ).order_by(DeliveryBatch.ends_at, DeliveryBatch.id).limit(limit)
+      .with_for_update(skip_locked=True).execution_options(populate_existing=True))
+    count = 0
+    archive_reason = '配送时段结束超过 24 小时，空批次自动归档'
+    for batch in candidates:
+        if _active_batch_assignments(db, batch.id):
+            continue
+        batch.status = 'CANCELLED'
+        batch.reason = batch.reason or archive_reason
+        batch.data = {**(batch.data or {}), 'autoArchivedAt': now.isoformat()}
+        touch(batch)
+        audit(db, 'system', 'BATCH_AUTO_ARCHIVED', 'DELIVERY_BATCH', batch.id, reason=archive_reason)
+        count += 1
+    return count
+
+
 def due_auto_publish_batch_ids(db, *, limit: int = 30) -> list[str]:
     now = utcnow()
     slot_reference = func.coalesce(
@@ -1952,9 +1990,9 @@ def _lock_assignments(db, order_ids) -> list[DeliveryAssignment]:
                            .with_for_update().execution_options(populate_existing=True)))
 
 
-def _lock_schedule_slots(db, batches, orders=()) -> None:
+def _lock_schedule_slots(db, batches, orders=(), target_slot_id=None) -> None:
     ids = {_batch_slot_id(batch) for batch in batches} | {
-        _order_effective_slot_id(order) for order in orders}
+        _order_effective_slot_id(order) for order in orders} | {target_slot_id}
     for slot_id in sorted(ids - {None}):
         lock(db, DeliverySlot, slot_id)
 
@@ -2159,18 +2197,38 @@ def _effective_order_window(db, order: Order) -> tuple[datetime, datetime] | Non
     return (slot.starts_at, slot.ends_at) if slot is not None else None
 
 
-def _window_change_blocker(db, target: DeliveryBatch, order: Order, reason: str) -> dict | None:
-    original = _effective_order_window(db, order)
+def _window_change_blocker(db, target: DeliveryBatch | DeliverySlot, order: Order, reason: str, *,
+                           customer_confirmed: bool | None = None,
+                           original_window: tuple[datetime, datetime] | None = None) -> dict | None:
+    original = original_window or _effective_order_window(db, order)
     if original is None or original == (target.starts_at, target.ends_at):
         return None
     # Only a different delivery *date* is a cross-day move. A window that
     # merely runs past midnight stays on the same date and only needs a reason.
-    if to_shanghai_date(original[0]) != to_shanghai_date(target.starts_at):
-        return _blocker('CUSTOMER_CONFIRMATION_REQUIRED',
-                        '跨日配送请先在订单中调整配送时段', order.id)
+    if to_shanghai_date(original[0]) != to_shanghai_date(target.starts_at) and not customer_confirmed:
+        message = ('跨日配送请先在订单中调整配送时段' if customer_confirmed is None
+                   else '跨日转移前，请先与客户确认新的配送时间')
+        return _blocker('CUSTOMER_CONFIRMATION_REQUIRED', message, order.id)
     if not reason.strip():
         return _blocker('REASON_REQUIRED', '配送窗口变化必须填写公开原因并通知客户', order.id)
     return None
+
+
+def _transfer_target_slot(payload: BatchOperationPreview) -> str | None:
+    if payload.action != 'TRANSFER':
+        return None
+    slot_id = payload.payload.get('targetSlotId')
+    return slot_id if isinstance(slot_id, str) and slot_id else None
+
+
+def _resolve_transfer_batch(db, payload: BatchOperationPreview) -> DeliveryBatch | None:
+    slot_id = _transfer_target_slot(payload)
+    slot = db.get(DeliverySlot, slot_id) if slot_id else None
+    if slot is None:
+        return None
+    now = utcnow()
+    state = slot_acceptance(db, slot, now, service_open=True)
+    return admin_reschedule_batch(db, slot, now, state['status'])
 
 
 def _preview_operation(db, actor: Actor, payload: BatchOperationPreview) -> dict:
@@ -2251,19 +2309,45 @@ def _preview_operation(db, actor: Actor, payload: BatchOperationPreview) -> dict
                                     'pickupCode': order.pickup_code, 'message': '将加入批次'})
     elif action in ('REMOVE', 'TRANSFER', 'SPLIT', 'MERGE'):
         source_assignments = _source_assignments(db, payload.source_batch_ids)
+        source_by_id = {batch.id: batch for batch in source_batches}
         assignment_by_order = {assignment.order_id: assignment for assignment in source_assignments}
         if not payload.source_batch_ids:
             blockers.append(_blocker('SOURCE_BATCH_REQUIRED', '请选择来源批次'))
         selected = order_ids if action != 'MERGE' else list(assignment_by_order)
         if not selected:
             blockers.append(_blocker('ORDER_REQUIRED', '请选择订单'))
+        transfer = action == 'TRANSFER'
+        reason = str(payload.payload.get('reason') or '')
+        customer_confirmed = payload.payload.get('customerConfirmed') is True if transfer else None
+        requested_slot_id = _transfer_target_slot(payload)
+        requested_slot = db.get(DeliverySlot, requested_slot_id) if requested_slot_id else None
+        target_slot_id = requested_slot_id or (_batch_slot_id(target_batch) if transfer and target_batch else None)
+        destination = target_batch or requested_slot
+        expected_window = payload.payload.get('expectedWindow') if transfer else None
+        if destination is not None and expected_window is not None:
+            try:
+                window = _payload_window(expected_window) if isinstance(expected_window, dict) else None
+            except DomainError:
+                window = None
+            if window != (destination.starts_at, destination.ends_at):
+                blockers.append(_blocker('DELIVERY_WINDOW_CHANGED', '目标配送时间已变化，请刷新后重新选择'))
+        slot_moves = 0
         if action in ('TRANSFER', 'MERGE'):
-            if target_batch is None:
-                blockers.append(_blocker('TARGET_BATCH_REQUIRED', '请选择目标批次'))
-            elif target_batch.status in ('DELIVERING', 'COMPLETED', 'CANCELLED'):
-                blockers.append(_blocker('BATCH_NOT_EDITABLE', '目标批次不能接收订单', target_batch.id))
-            elif _valid_courier(db, target_batch.courier_id) is None:
-                blockers.append(_blocker('COURIER_REQUIRED', '目标批次必须分配有效配送员', target_batch.id))
+            if destination is None:
+                blockers.append(_blocker('NO_TARGET_BATCH', '请选择可接收订单的配送时段或目标批次'
+                                         if transfer else '请选择同校区、同配送时段的有效批次'))
+            if target_batch is not None:
+                if (target_batch.status in ('DELIVERING', 'COMPLETED', 'CANCELLED')
+                        or target_batch.starts_at <= utcnow()):
+                    blockers.append(_blocker('BATCH_NOT_EDITABLE', '目标批次已开始或已结束，请选择未来的批次',
+                                             target_batch.id))
+                elif ((not transfer or target_batch.status == 'PUBLISHED')
+                      and _valid_courier(db, target_batch.courier_id) is None):
+                    blockers.append(_blocker('COURIER_REQUIRED', '目标批次需要有效配送员，请重新指派或改选批次',
+                                             target_batch.id))
+                if requested_slot_id and _batch_slot_id(target_batch) != requested_slot_id:
+                    blockers.append(_blocker('INVALID_TARGET', '目标批次与所选配送时段不一致，请重新选择',
+                                             target_batch.id))
             if target_batch and target_batch.id in payload.source_batch_ids:
                 blockers.append(_blocker('INVALID_TARGET', '目标批次不能与来源批次相同', target_batch.id))
         for order_id in selected:
@@ -2277,21 +2361,44 @@ def _preview_operation(db, actor: Actor, payload: BatchOperationPreview) -> dict
             if action == 'REMOVE':
                 blockers.extend(_destination_blockers(db, [assignment]))
             if order is not None:
-                if target_batch is not None and action in ('TRANSFER', 'MERGE'):
-                    mismatch = _slot_mismatch_blocker(target_batch, order)
-                    if mismatch is not None:
-                        blockers.append(mismatch)
-                    campus_mismatch = _campus_mismatch_blocker(db, target_batch, order)
-                    if campus_mismatch is not None:
-                        blockers.append(campus_mismatch)
+                changes_slot = bool(target_slot_id and target_slot_id != _order_effective_slot_id(order))
+                if destination is not None and action in ('TRANSFER', 'MERGE'):
+                    if transfer and not _payment_confirmed(order):
+                        blockers.append(_blocker('PAYMENT_REQUIRED', '人工结算成功后才能安排配送执行', order.id))
+                    if changes_slot:
+                        slot_moves += 1
+                        problem = batch_slot_transfer_problem(db, order, target_batch, target_slot_id)
+                        if problem is not None:
+                            blockers.append(_blocker(*problem, order.id))
+                    elif target_batch is not None:
+                        mismatch = _slot_mismatch_blocker(target_batch, order)
+                        if mismatch is not None:
+                            blockers.append(mismatch)
+                    elif requested_slot is not None:
+                        blockers.append(_blocker('SLOT_UNCHANGED', '该订单已在所选时段，请选择其他时段', order.id))
+                    if target_batch is not None:
+                        campus_mismatch = _campus_mismatch_blocker(db, target_batch, order)
+                        if campus_mismatch is not None:
+                            blockers.append(campus_mismatch)
+                    source = source_by_id[assignment.batch_id]
                     window_blocker = _window_change_blocker(
-                        db, target_batch, order, str(payload.payload.get('reason') or ''))
+                        db, destination, order, reason, customer_confirmed=customer_confirmed,
+                        original_window=(source.starts_at, source.ends_at) if transfer else None)
                     if window_blocker is not None:
                         blockers.append(window_blocker)
+                    elif changes_slot and not reason.strip():
+                        blockers.append(_blocker('REASON_REQUIRED', '转移到其他配送时段必须填写公开原因', order.id))
+                message = {'REMOVE': '将移出批次', 'TRANSFER': '将转移到目标批次',
+                           'SPLIT': '将拆分为新批次', 'MERGE': '将合并到目标批次'}[action]
+                if changes_slot and destination is not None:
+                    message = (f'配送时段将改为 {to_shanghai_date(destination.starts_at)} '
+                               f'{to_shanghai_window(destination.starts_at, destination.ends_at)}')
                 impacts.append({'batchId': target_batch.id if target_batch else None,
-                                'orderId': order.id, 'pickupCode': order.pickup_code,
-                                'message': {'REMOVE': '将移出批次', 'TRANSFER': '将转移到目标批次',
-                                            'SPLIT': '将拆分为新批次', 'MERGE': '将合并到目标批次'}[action]})
+                                'orderId': order.id, 'pickupCode': order.pickup_code, 'message': message})
+        if slot_moves > 1:
+            target_slot = db.get(DeliverySlot, target_slot_id)
+            if target_slot is not None and slot_moves > target_slot.capacity - target_slot.occupied:
+                blockers.append(_blocker('SLOT_FULL', '目标时段剩余名额不足以接收所选订单', target_slot.id))
     elif action == 'RESCHEDULE':
         if not str(payload.payload.get('reason') or '').strip():
             blockers.append(_blocker('REASON_REQUIRED', '调整配送时间必须填写公开原因'))
@@ -2387,8 +2494,16 @@ def _store_plan(db, actor: Actor, payload: BatchOperationPreview, preview: dict,
 def batch_operation_preview(payload: BatchOperationPreview, db=Depends(get_db),
                             actor: Actor = Depends(actor_dep)):
     require_admin(actor, 'delivery.manage')
+    target_slot_id = _transfer_target_slot(payload)
+    if target_slot_id and not payload.target_batch_id:
+        target_batch = _resolve_transfer_batch(db, payload)
+        if target_batch is not None:
+            payload = payload.model_copy(update={'target_batch_id': target_batch.id})
     batch_ids = payload.source_batch_ids + ([payload.target_batch_id] if payload.target_batch_id else [])
     snapshot = _schedule_snapshot(db, batch_ids, _operation_order_ids(db, payload))
+    if target_slot_id:
+        slot = db.get(DeliverySlot, target_slot_id)
+        snapshot['targetSlotVersion'] = slot.version if slot is not None else None
     preview = _preview_operation(db, actor, payload)
     plan = _store_plan(db, actor, payload, preview, snapshot)
     return ok({'planId': plan.id, 'action': payload.action,
@@ -2397,15 +2512,18 @@ def batch_operation_preview(payload: BatchOperationPreview, db=Depends(get_db),
 
 
 def _assign_order(db, batch: DeliveryBatch, order: Order, actor: Actor,
-                  reason: str) -> DeliveryAssignment:
+                  reason: str, *, customer_confirmed: bool | None = None,
+                  original_window: tuple[datetime, datetime] | None = None) -> DeliveryAssignment:
     if not _payment_confirmed(order):
         raise DomainError('PAYMENT_REQUIRED', '人工结算成功后才能安排配送执行', 409,
                           {'orderId': order.id})
-    window_blocker = _window_change_blocker(db, batch, order, reason)
+    original_window = original_window or _effective_order_window(db, order)
+    window_blocker = _window_change_blocker(db, batch, order, reason,
+                                           customer_confirmed=customer_confirmed,
+                                           original_window=original_window)
     if window_blocker is not None:
         raise DomainError(window_blocker['code'], window_blocker['message'], 409,
                           {'orderId': order.id})
-    original_window = _effective_order_window(db, order)
     existing = db.scalar(select(DeliveryAssignment)
                          .where(DeliveryAssignment.order_id == order.id,
                                 DeliveryAssignment.active.is_(True))
@@ -2501,16 +2619,29 @@ def _execute_operation(db, actor: Actor, action: str, payload: BatchOperationPre
             target_batch = split
             targets = [split]
             affected.append(split)
+        transfer_slot = (_transfer_target_slot(payload) or (_batch_slot_id(target_batch) if target_batch else None)
+                         if action == 'TRANSFER' else None)
+        customer_confirmed = payload.payload.get('customerConfirmed') is True if action == 'TRANSFER' else None
         for order_id in sorted(orders):
             assignment = by_order.get(order_id)
             if assignment is None:
                 continue
-            _deactivate_assignment(db, assignment, actor, reason)
-            if action != 'REMOVE':
-                _assign_order(db, target_batch, orders[order_id], actor, reason)
+            order = orders[order_id]
+            if transfer_slot and transfer_slot != _order_effective_slot_id(order):
+                target_batch = apply_reschedule(db, actor, order, transfer_slot, reason,
+                                                target_batch=target_batch, batch_transfer=True)
+                targets = [target_batch]
+            else:
+                _deactivate_assignment(db, assignment, actor, reason)
+                if action != 'REMOVE':
+                    source = source_batches[assignment.batch_id]
+                    _assign_order(db, target_batch, order, actor, reason, customer_confirmed=customer_confirmed,
+                                  original_window=(source.starts_at, source.ends_at) if action == 'TRANSFER' else None)
         for changed_batch in [*source_batches.values(), *targets]:
             touch(changed_batch)
         affected.extend(source_batches.values())
+        if action == 'TRANSFER':
+            affected.extend(targets)
     elif action == 'MERGE':
         if target_batch is None:
             raise DomainError('TARGET_BATCH_REQUIRED', '请选择目标批次', 422)
@@ -2637,11 +2768,18 @@ def batch_operation_commit(payload: BatchOperationCommit, db=Depends(get_db),
     locked_orders = _lock_orders(db, order_ids)
     # Slot locks precede assignment/batch locks, matching settlement/sealing.
     initial_batches = [db.get(DeliveryBatch, batch_id) for batch_id in sorted(set(all_batch_ids))]
+    target_slot_id = _transfer_target_slot(operation)
     _lock_schedule_slots(db, [batch for batch in initial_batches if batch is not None],
-                         locked_orders.values())
+                         locked_orders.values(), target_slot_id)
     _lock_assignments(db, order_ids)
     batches = _lock_batches(db, all_batch_ids)
-    if snapshot != _schedule_snapshot(db, all_batch_ids, _operation_order_ids(db, operation)):
+    current = _schedule_snapshot(db, all_batch_ids, _operation_order_ids(db, operation))
+    if target_slot_id:
+        slot = db.get(DeliverySlot, target_slot_id)
+        current['targetSlotVersion'] = slot.version
+        if not target_id and _resolve_transfer_batch(db, operation) is not None:
+            raise DomainError('PLAN_STALE', '所选时段已生成批次，请重新预览', 409)
+    if snapshot != current:
         raise DomainError('PLAN_STALE', '批次影响名单或版本已变化，请重新预览', 409)
     preview = _preview_operation(db, actor, operation)
     if preview['blockers']:
@@ -2665,7 +2803,7 @@ def batch_operation_commit(payload: BatchOperationCommit, db=Depends(get_db),
     touch(plan)
     audit(db, actor, 'BATCH_OPERATION_COMMITTED', 'BATCH_PLAN', plan.id,
           reason=reason, data={'action': operation.action,
-                               'batchIds': sorted(batches)})
+                               'batchIds': sorted(set(batches) | {batch.id for batch in affected})})
     unique: list[DeliveryBatch] = []
     seen = set()
     for batch in affected:

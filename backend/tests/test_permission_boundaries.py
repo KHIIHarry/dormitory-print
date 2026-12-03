@@ -266,7 +266,7 @@ def test_capability_hash_prevents_cached_replay_after_revocation(
     api, client_factory, db
 ):
     client = staff_session(client_factory, db, ['delivery.manage'])
-    starts_at = utcnow() - timedelta(hours=1)
+    starts_at = utcnow() + timedelta(hours=1)
     body = {
         'campusId': api(client, '/public/map', method='GET').json()['data']['campuses'][0]['id'],
         'name': '幂等撤回测试',

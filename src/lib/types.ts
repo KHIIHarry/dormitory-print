@@ -207,6 +207,8 @@ export type Slot = {
   name: string;
   start: string;
   end: string;
+  startsAt?: string;
+  endsAt?: string;
   enabled: boolean;
   autoPublish?: boolean;
   capacity: number;
@@ -217,11 +219,15 @@ export type Slot = {
   acceptanceStatus?: string;
   selectable?: boolean;
   lateRescheduleSelectable?: boolean;
+  adminRescheduleSelectable?: boolean;
   occupied?: number;
   remaining?: number;
   batchCount?: number;
   batchWindow?:
     | import("./api-schema").components["schemas"]["SlotBatchWindow"]
+    | null;
+  rescheduleWindow?:
+    | import("./api-schema").components["schemas"]["SlotRescheduleWindow"]
     | null;
   pendingApplicationCount?: number;
   editConstraints?: import("./api-schema").components["schemas"]["SlotEditConstraints"];
@@ -237,6 +243,9 @@ export type Batch = {
   name: string;
   date: string;
   time: string;
+  startsAt?: string;
+  endsAt?: string;
+  slotId?: string | null;
   courierId: string;
   status: string;
   orderIds: string[];

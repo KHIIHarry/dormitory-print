@@ -29,6 +29,13 @@ import { NumberInput } from "../components/number-input";
 import { campusOfOrder, campusesOfBatch, slotsForCampus } from "../lib/campus";
 import { CampusFilter, CampusTag, orderCampusId } from "./campus-filter";
 import { OrderSlotChangeDialog } from "./order-slot-change";
+import {
+  adminDeliverySlotSelectable,
+  deliverySlotExpectedWindow,
+  deliverySlotLabel,
+  deliverySlotStart,
+  deliverySlotWindow,
+} from "./delivery-slot-options";
 import { SlotImportButton } from "./slot-import";
 import {
   SlotDateFilter,
@@ -109,7 +116,6 @@ export function Batches() {
   const { data } = useStore();
   const [status, setStatus] = useState("");
   const [campus, setCampus] = useState("");
-  const [createBatch, setCreateBatch] = useState(false);
   const batchCampuses = (batch: Batch) =>
     campusesOfBatch(data.campuses, data.buildings, data.orders, batch);
   const dispatchBatches = data.batches.filter(
@@ -162,18 +168,12 @@ export function Batches() {
     <>
       <PageHeading
         title="配送调度"
-        description="先规划，再核对；资料全部装袋后，才开始配送。"
+        description="订单确认收款后自动归入配送批次，全部装袋后即可开始配送。"
         action={
-          <div className="button-row">
-            <Link className="text-button" to={`${ADMIN}/slots`}>
-              <Clock size={16} />
-              管理配送时段
-            </Link>
-            <Button onClick={() => setCreateBatch(true)}>
-              <Plus size={17} />
-              新建批次
-            </Button>
-          </div>
+          <Link className="btn secondary" to={`${ADMIN}/slots`}>
+            <Clock size={16} />
+            管理配送时段
+          </Link>
         }
       />
       <div className="production-stats">
@@ -310,7 +310,6 @@ export function Batches() {
           );
         })}
       </div>
-      {createBatch && <BatchForm onClose={() => setCreateBatch(false)} />}
       {!visibleBatches.length && (
         <Panel>
           <Empty
@@ -320,7 +319,7 @@ export function Batches() {
             text={
               dispatchBatches.length
                 ? "切换校区或清除筛选查看其他批次。"
-                : "订单确认收款后会自动生成配送批次；特殊拆分或补送可从批次详情处理。"
+                : "订单确认收款后会自动生成配送批次。"
             }
           />
         </Panel>
@@ -328,132 +327,62 @@ export function Batches() {
     </>
   );
 }
-function BatchForm({ onClose, batch }: { onClose: () => void; batch?: Batch }) {
+function batchStart(batch: Batch) {
+  const start = batch.time.match(/^\d{2}:\d{2}/)?.[0];
+  return Date.parse(batch.startsAt ?? `${batch.date}T${start}+08:00`);
+}
+
+function batchTimeInputs(time: string) {
+  const [start = "", end = ""] = time.match(/\d{2}:\d{2}/g) ?? [];
+  return { start, end };
+}
+
+function BatchForm({ onClose, batch }: { onClose: () => void; batch: Batch }) {
   const { data, act, toast, pendingActions } = useStore();
   const catalog = useCourierCatalog();
   const courierOptions = DEMO
     ? data.staff.filter((s) => s.enabled && s.role === "COURIER")
     : catalog.options;
-  const [name, setName] = useState(batch?.name || "");
-  const [slotId, setSlotId] = useState("");
-  const [batchCampus, setBatchCampus] = useState("");
-  const [batchCampuses, setBatchCampuses] = useState<Campus[]>(
-    data.campuses || [],
-  );
-  useEffect(() => {
-    if (DEMO || batch) return;
-    let active = true;
-    growthRequest<{ items: Campus[] }>("/admin/campuses")
-      .then((result) => {
-        if (active) setBatchCampuses(result.items || []);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [batch]);
-  const [availableSlots, setAvailableSlots] = useState<Slot[]>(
-    DEMO ? data.slots : [],
-  );
-  const [slotsError, setSlotsError] = useState("");
-  useEffect(() => {
-    if (DEMO || batch) return;
-    const controller = new AbortController();
-    growthRequest<{ items: Slot[] }>("/admin/slots", {
-      signal: controller.signal,
-    })
-      .then((result) => setAvailableSlots(result.items || []))
-      .catch((error) => {
-        if (!controller.signal.aborted) setSlotsError((error as Error).message);
-      });
-    return () => controller.abort();
-  }, [batch]);
-  const [date, setDate] = useState(batch?.date || "");
-  const [time, setTime] = useState(batch?.time || "");
-  const [courier, setCourier] = useState(batch?.courierId || "");
+  const [name, setName] = useState(batch.name);
+  const [date, setDate] = useState(batch.date);
+  const [hours, setHours] = useState(() => batchTimeInputs(batch.time));
+  const originalHours = batchTimeInputs(batch.time);
+  const time = `${hours.start} – ${hours.end}`;
+  const [courier, setCourier] = useState(batch.courierId || "");
   const [reason, setReason] = useState("");
   const [reasonError, setReasonError] = useState("");
-  const nameChanged = !!batch && name !== batch.name;
-  const windowChanged = !!batch && (date !== batch.date || time !== batch.time);
+  const [timeError, setTimeError] = useState("");
+  const nameChanged = name !== batch.name;
+  const windowChanged =
+    date !== batch.date ||
+    hours.start !== originalHours.start ||
+    hours.end !== originalHours.end;
   const canAssignFirst =
-    batch &&
     !batch.courierId &&
     (batch.allowedActions?.includes("ASSIGN_COURIER") ||
       (DEMO && batch.status === "PLANNED"));
   const assignmentOnly = canAssignFirst && !nameChanged && !windowChanged;
+  const path = `/admin/batches/${batch.id}`;
   return (
-    <Modal title={batch ? "编辑配送批次" : "新建配送批次"} onClose={onClose}>
+    <Modal title="编辑配送批次" onClose={onClose}>
       <Field label="批次名称">
+        <input value={name} onChange={(event) => setName(event.target.value)} />
+      </Field>
+      <Field label="配送日期">
         <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="例如 晚间配送 · 东区"
+          type="date"
+          value={date}
+          onChange={(event) => setDate(event.target.value)}
         />
       </Field>
-      {!batch && (
-        <Field label="配送校区">
-          <CampusFilter
-            campuses={batchCampuses}
-            value={batchCampus}
-            allLabel="请选择校区"
-            ariaLabel="配送校区"
-            onChange={(value) => {
-              setBatchCampus(value);
-              setSlotId("");
-              setDate("");
-              setTime("");
-            }}
-          />
-        </Field>
-      )}
-      {!batch && (
-        <Field
-          label="配送时段"
-          hint="选择已配置的预计配送时段；配送可根据实际情况提前开始。"
-        >
-          <select
-            value={slotId}
-            onChange={(event) => {
-              const selected = availableSlots.find(
-                (item) => item.id === event.target.value,
-              );
-              setSlotId(event.target.value);
-              setDate(selected?.date || "");
-              setTime(selected ? `${selected.start} – ${selected.end}` : "");
-            }}
-          >
-            <option value="">请选择配送时段</option>
-            {slotsForCampus(availableSlots, batchCampus)
-              .filter((item) => item.enabled)
-              .map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.date} · {item.name} · {item.start}–{item.end}
-                </option>
-              ))}
-          </select>
-        </Field>
-      )}
-      {!batch && slotsError && (
-        <Notice type="error">配送时段加载失败：{slotsError}</Notice>
-      )}
-      {batch && (
-        <div className="form-grid">
-          <Field label="配送日期">
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
-          </Field>
-          <Field label="配送时间">
-            <input
-              value={time}
-              onChange={(e) => setTime(e.target.value)}
-              placeholder="例如 19:00 – 20:00"
-            />
-          </Field>
-        </div>
-      )}
+      <DeliveryTimeInputs
+        value={hours}
+        onChange={(value) => {
+          setHours(value);
+          setTimeError("");
+        }}
+        error={timeError}
+      />
       <Field label="配送员">
         <select
           value={courier}
@@ -476,11 +405,10 @@ function BatchForm({ onClose, batch }: { onClose: () => void; batch?: Batch }) {
         !catalog.error &&
         !catalog.options.length && (
           <Notice>
-            没有可指派的配送员：需为启用、正常状态且未强制改密的配送员，
-            或具备配送权限的管理员。
+            没有可指派的配送员。请选择启用且未强制改密的配送员，或具备配送权限的管理员。
           </Notice>
         )}
-      {batch && !assignmentOnly && (
+      {!assignmentOnly && (
         <Field label="修改原因" error={reasonError}>
           <textarea
             value={reason}
@@ -494,86 +422,93 @@ function BatchForm({ onClose, batch }: { onClose: () => void; batch?: Batch }) {
       )}
       <Button
         className="full"
-        busy={
-          pendingActions[
-            batch ? `/admin/batches/${batch.id}` : "/admin/batches"
-          ]
-        }
+        busy={pendingActions[path]}
         onClick={async () => {
-          if (
-            !name.trim() ||
-            (!batch && !slotId) ||
-            !date ||
-            !time ||
-            !courier
-          ) {
-            toast("请完整填写批次信息并选择配送员", "warning");
+          if (!name.trim() || !courier) {
+            toast("请填写批次名称并选择配送员", "warning");
             return;
           }
-          if (batch && !assignmentOnly && !reason.trim()) {
+          if (
+            windowChanged &&
+            (!date || !hours.start || !hours.end || hours.end <= hours.start)
+          ) {
+            setTimeError("请填写日期，结束时间须晚于开始时间");
+            return;
+          }
+          if (!assignmentOnly && !reason.trim()) {
             setReasonError("请填写修改原因");
             return;
           }
-          const id = batch?.id || crypto.randomUUID();
           if (
             await act(
-              batch ? `/admin/batches/${id}` : "/admin/batches",
+              path,
               {
-                ...(!batch || nameChanged ? { name } : {}),
-                ...(batch ? (windowChanged ? { date, time } : {}) : { slotId }),
+                ...(nameChanged ? { name } : {}),
+                ...(windowChanged ? { date, time } : {}),
                 courierId: courier,
-                expectedVersion: batch?.version,
+                expectedVersion: batch.version,
                 ...(!assignmentOnly ? { reason: reason.trim() } : {}),
               },
               (s) => ({
                 ...s,
-                batches: batch
-                  ? s.batches.map((b) =>
-                      b.id === id
-                        ? {
-                            ...b,
-                            name,
-                            date,
-                            time,
-                            courierId: courier,
-                            version: b.version + 1,
-                          }
-                        : b,
-                    )
-                  : [
-                      ...s.batches,
-                      {
-                        id,
+                batches: s.batches.map((b) =>
+                  b.id === batch.id
+                    ? {
+                        ...b,
                         name,
                         date,
-                        time,
+                        time: windowChanged ? time : b.time,
                         courierId: courier,
-                        status: "PLANNED",
-                        orderIds: [],
-                        campusId: batchCampus,
-                        version: 1,
-                      },
-                    ],
+                        version: b.version + 1,
+                      }
+                    : b,
+                ),
               }),
-              batch ? "PATCH" : "POST",
+              "PATCH",
             )
           ) {
-            toast(
-              assignmentOnly
-                ? "已指派配送员"
-                : batch
-                  ? "批次信息已更新"
-                  : "配送批次已创建",
-            );
+            toast(assignmentOnly ? "已指派配送员" : "批次信息已更新");
             onClose();
           }
         }}
       >
-        {assignmentOnly ? "指派配送员" : batch ? "保存批次信息" : "创建批次"}
+        {assignmentOnly ? "指派配送员" : "保存批次信息"}
       </Button>
     </Modal>
   );
 }
+
+function DeliveryTimeInputs({
+  value,
+  onChange,
+  error,
+}: {
+  value: { start: string; end: string };
+  onChange: (value: { start: string; end: string }) => void;
+  error?: string;
+}) {
+  return (
+    <div className="form-grid delivery-time-fields">
+      <Field label="开始时间">
+        <input
+          type="time"
+          value={value.start}
+          onChange={(event) =>
+            onChange({ ...value, start: event.target.value })
+          }
+        />
+      </Field>
+      <Field label="结束时间" error={error}>
+        <input
+          type="time"
+          value={value.end}
+          onChange={(event) => onChange({ ...value, end: event.target.value })}
+        />
+      </Field>
+    </div>
+  );
+}
+
 function WithdrawPublication({
   batch,
   onClose,
@@ -653,22 +588,90 @@ function WithdrawPublication({
 
 export function BatchDetail() {
   const { id } = useParams();
-  const { data, act, toast, pendingActions } = useStore();
+  const { data, act, toast, pendingActions, resources, refresh } = useStore();
   const batch = data.batches.find((b) => b.id === id);
   const [edit, setEdit] = useState(false);
   const [withdrawal, setWithdrawal] = useState<Batch | null>(null);
   const [mode, setMode] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [target, setTarget] = useState("");
+  const [confirmedTransferScope, setConfirmedTransferScope] = useState("");
   const [candidateCampus, setCandidateCampus] = useState("");
-  const [date, setDate] = useState("");
-  const [time, setTime] = useState("");
+  const [hours, setHours] = useState({ start: "", end: "" });
+  const [timeError, setTimeError] = useState("");
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState<{
     id: string;
     blockers: string[];
+    transferOrderIds?: string[];
   } | null>(null);
   const [commitBlockers, setCommitBlockers] = useState<TrashBlocker[]>([]);
+  const [targetClock, setTargetClock] = useState(Date.now);
+  const [previewing, setPreviewing] = useState(false);
+  const slotsStatus = resources?.slots;
+  const date = batch?.date ?? "";
+  const time = `${hours.start} – ${hours.end}`;
+  const batchCampusId = batch?.campusId || "";
+  const sameCampusSlots = slotsForCampus(data.slots, batchCampusId);
+  const transferSlots =
+    mode === "TRANSFER" && batchCampusId
+      ? sameCampusSlots.filter(
+          (slot) =>
+            slot.id !== batch?.slotId &&
+            adminDeliverySlotSelectable(slot, targetClock),
+        )
+      : [];
+  const existingTargets =
+    ["TRANSFER", "MERGE"].includes(mode) && batchCampusId
+      ? data.batches
+          .filter(
+            (candidate) =>
+              candidate.id !== id &&
+              candidate.campusId === batchCampusId &&
+              ["PLANNED", "PUBLISHED", "POSTPONED"].includes(
+                candidate.status,
+              ) &&
+              (candidate.status !== "PUBLISHED" ||
+                Boolean(candidate.courierId)) &&
+              batchStart(candidate) > targetClock &&
+              (mode !== "MERGE" ||
+                (candidate.date === batch?.date &&
+                  (candidate.slotId && batch.slotId
+                    ? candidate.slotId === batch.slotId
+                    : candidate.time === batch.time) &&
+                  Boolean(candidate.courierId))),
+          )
+          .sort((first, second) => batchStart(first) - batchStart(second))
+      : [];
+  const nextTargetStart = Math.min(
+    ...transferSlots.map((slot) =>
+      Math.min(deliverySlotStart(slot), deliverySlotStart(slot, false)),
+    ),
+    ...existingTargets.map(batchStart),
+  );
+  useEffect(() => {
+    if (!Number.isFinite(nextTargetStart)) return;
+    const delay = Math.min(
+      Math.max(0, nextTargetStart - Date.now()),
+      2 ** 31 - 1,
+    );
+    const timer = window.setTimeout(() => setTargetClock(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [nextTargetStart, targetClock]);
+
+  const targetSlot = transferSlots.find((item) => target === `slot:${item.id}`);
+  const targetBatch = existingTargets.find((item) => item.id === target);
+  const transferWindow = targetSlot
+    ? deliverySlotWindow(targetSlot)
+    : targetBatch;
+  const transferDate = mode === "TRANSFER" ? transferWindow?.date : undefined;
+  const targetLabel = targetSlot
+    ? deliverySlotLabel(targetSlot)
+    : targetBatch &&
+      `${targetBatch.name} · ${targetBatch.date} · ${targetBatch.time}`;
+  const newBatchNeeded = targetSlot && !targetSlot.rescheduleWindow;
+  const hasTargets = existingTargets.length > 0 || transferSlots.length > 0;
+  const canContinue = !["TRANSFER", "MERGE"].includes(mode) || hasTargets;
   const scopeSignature = JSON.stringify({
     mode,
     id,
@@ -677,25 +680,24 @@ export function BatchDetail() {
     campus: batch?.campusId,
     members: batch?.orderIds,
     version: batch?.version,
-    targetBatch: data.batches.find((item) => item.id === target),
+    targetBatch,
+    targetSlot,
   });
-  const scopeRef = useRef(scopeSignature);
-  scopeRef.current = scopeSignature;
+  const customerConfirmed =
+    !!transferDate && confirmedTransferScope === scopeSignature;
+  const requestScope = JSON.stringify({
+    scopeSignature,
+    date,
+    time,
+    reason,
+    customerConfirmed,
+  });
+  const scopeRef = useRef(requestScope);
+  scopeRef.current = requestScope;
   useEffect(() => {
     setPreview(null);
     setCommitBlockers([]);
   }, [scopeSignature]);
-  useEffect(() => {
-    if (!target) return;
-    const source = data.batches.find((item) => item.id === id);
-    const destination = data.batches.find((item) => item.id === target);
-    if (
-      !source?.campusId ||
-      destination?.campusId !== source.campusId ||
-      ["DELIVERING", "COMPLETED", "CANCELLED"].includes(destination.status)
-    )
-      setTarget("");
-  }, [data.batches, id, target]);
   useEffect(() => {
     const source = data.batches.find((item) => item.id === id);
     if (!source) return;
@@ -724,6 +726,16 @@ export function BatchDetail() {
     });
   }, [data.batches, data.orders, data.buildings, id, mode]);
   if (!batch) return <Empty title="配送批次不存在" />;
+  const changesDeliveryDate = !!transferDate && transferDate !== batch.date;
+  const reschedulePresets =
+    mode === "RESCHEDULE" && batchCampusId
+      ? sameCampusSlots.filter(
+          (slot) =>
+            slot.enabled &&
+            slot.date === date &&
+            deliverySlotStart(slot, false) > targetClock,
+        )
+      : [];
   const orders = data.orders.filter((o) => batch.orderIds.includes(o.id));
   const batchCampusList = campusesOfBatch(
     data.campuses,
@@ -731,7 +743,6 @@ export function BatchDetail() {
     data.orders,
     batch,
   );
-  const batchCampusId = batch.campusId || "";
   const memberCampusIds = new Set(
     orders
       .map((order) => orderCampusId(data.buildings || [], order as any))
@@ -767,14 +778,18 @@ export function BatchDetail() {
     PUBLISH: "发布配送计划",
     START: "开始配送",
   };
-  const begin = (m: string) => {
+  const begin = (m: string, preselected?: string[]) => {
     setMode(m);
-    setSelected(m === "MERGE" ? batch.orderIds : []);
+    setSelected(preselected ?? (m === "MERGE" ? batch.orderIds : []));
+    setHours(batchTimeInputs(batch.time));
+    setTimeError("");
+    setTargetClock(Date.now());
     setCandidateCampus(m === "ADD" ? batchCampusId : "");
     setPreview(null);
     setCommitBlockers([]);
     setReason("");
     setTarget("");
+    setConfirmedTransferScope("");
   };
   const getPreview = async () => {
     if (
@@ -784,10 +799,20 @@ export function BatchDetail() {
       toast("请先选择订单", "warning");
       return;
     }
-    if (["TRANSFER", "MERGE"].includes(mode) && !target) {
-      toast("请选择目标批次", "warning");
+    const now = Date.now();
+    if (["TRANSFER", "MERGE"].includes(mode) && !(targetSlot || targetBatch)) {
+      toast("请选择可接收订单的目标", "warning");
       return;
     }
+    if (
+      (targetSlot && !adminDeliverySlotSelectable(targetSlot, now)) ||
+      (targetBatch && batchStart(targetBatch) <= now)
+    ) {
+      setTargetClock(now);
+      toast("所选配送时段已开始，请重新选择", "warning");
+      return;
+    }
+    if (changesDeliveryDate && !customerConfirmed) return;
     if (
       ["RESCHEDULE", "CANCEL", "DELETE", "TRANSFER", "SPLIT", "MERGE"].includes(
         mode,
@@ -797,8 +822,11 @@ export function BatchDetail() {
       toast("请填写操作原因", "warning");
       return;
     }
-    if (mode === "RESCHEDULE" && (!date || !time)) {
-      toast("请填写新的日期与时间", "warning");
+    if (
+      mode === "RESCHEDULE" &&
+      (!hours.start || !hours.end || hours.end <= hours.start)
+    ) {
+      setTimeError("结束时间须晚于开始时间");
       return;
     }
     let blockers: string[] = [];
@@ -839,32 +867,70 @@ export function BatchDetail() {
     if (mode === "DELETE" && batch.status === "DELIVERING")
       blockers.push("配送中批次不能直接删除，请先处理实际配送执行");
     if (!DEMO) {
+      if (previewing) return;
+      setPreviewing(true);
       try {
         const requestedScope = scopeRef.current;
         const plan = await mutation<{
           planId: string;
-          blockers: { message: string }[];
+          blockers: {
+            message: string;
+            code: string;
+            relatedId?: string | null;
+          }[];
         }>("/admin/batch-operations/preview", {
           action: mode,
           orderIds: selected,
           sourceBatchIds: [id],
-          targetBatchId: target || undefined,
-          versions: { [id!]: batch.version },
-          payload: { date, time, reason },
+          targetBatchId: targetBatch?.id,
+          versions: {
+            [id!]: batch.version,
+            ...(targetBatch ? { [targetBatch.id]: targetBatch.version } : {}),
+          },
+          payload: {
+            ...(mode === "RESCHEDULE" ? { date, time } : {}),
+            reason: reason.trim(),
+            ...(targetSlot
+              ? {
+                  targetSlotId: targetSlot.id,
+                  expectedWindow: deliverySlotExpectedWindow(targetSlot),
+                }
+              : {}),
+            ...(customerConfirmed ? { customerConfirmed } : {}),
+          },
         });
         if (scopeRef.current !== requestedScope) {
           toast("批次范围已变化，请重新预览", "warning");
           return;
         }
+        const pickupById = new Map(
+          orders.map((order) => [order.id, order.pickupCode]),
+        );
+        const blockerGroups = new Map<string, Set<string>>();
+        const transferOrderIds = new Set<string>();
+        for (const blocker of plan.blockers) {
+          const related = blocker.relatedId;
+          const pickup = related ? pickupById.get(related) : undefined;
+          const codes = blockerGroups.get(blocker.message) ?? new Set<string>();
+          if (pickup) codes.add(pickup);
+          blockerGroups.set(blocker.message, codes);
+          if (related && pickup && blocker.code === "DESTINATION_REQUIRED")
+            transferOrderIds.add(related);
+        }
         setPreview({
           id: plan.planId,
-          blockers: plan.blockers.map((b) => b.message),
+          blockers: [...blockerGroups].map(([message, codes]) =>
+            codes.size ? `${message}（${[...codes].join("、")}）` : message,
+          ),
+          transferOrderIds: [...transferOrderIds],
         });
         return;
       } catch (e) {
         toast((e as Error).message, "error");
-        return;
+      } finally {
+        setPreviewing(false);
       }
+      return;
     }
     setPreview({ id: crypto.randomUUID(), blockers });
   };
@@ -885,7 +951,8 @@ export function BatchDetail() {
           selected.includes(o.id) ? { ...o, batchId: undefined } : o,
         );
       else {
-        const targetId = mode === "SPLIT" ? crypto.randomUUID() : target;
+        const targetId =
+          mode === "SPLIT" || targetSlot ? crypto.randomUUID() : target;
         if (mode === "SPLIT")
           batches.push({
             ...source,
@@ -894,7 +961,23 @@ export function BatchDetail() {
             orderIds: selected,
             version: 1,
           });
-        else
+        else if (targetSlot) {
+          const window = deliverySlotWindow(targetSlot);
+          batches.push({
+            id: targetId,
+            name: targetSlot.name,
+            status: "PLANNED",
+            source: "AUTO",
+            isRegular: true,
+            date: window.date,
+            time: `${window.start} – ${window.end}`,
+            campusId: targetSlot.campusId,
+            slotId: targetSlot.id,
+            orderIds: selected,
+            courierId: "",
+            version: 1,
+          });
+        } else
           batches = batches.map((b) =>
             b.id === targetId
               ? { ...b, orderIds: [...b.orderIds, ...selected] }
@@ -1101,7 +1184,10 @@ export function BatchDetail() {
               {orders.map((o) => (
                 <tr key={o.id}>
                   <td>
-                    <OrderPickupCode pickup={adminPickupOf(o)} href={`${ADMIN}/orders/${o.id}`} />
+                    <OrderPickupCode
+                      pickup={adminPickupOf(o)}
+                      href={`${ADMIN}/orders/${o.id}`}
+                    />
                   </td>
                   <td>
                     <div className="batch-order-facts batch-order-contact">
@@ -1115,7 +1201,10 @@ export function BatchDetail() {
                         campus={campusOfOrder(data.campuses, data.buildings, o)}
                       />
                       <span>
-                        {data.buildings.find((b) => b.id === o.locationId)?.name}
+                        {
+                          data.buildings.find((b) => b.id === o.locationId)
+                            ?.name
+                        }
                       </span>
                     </div>
                   </td>
@@ -1243,6 +1332,12 @@ export function BatchDetail() {
                 {labels[mode]}将影响 {selected.length || batch.orderIds.length}{" "}
                 个订单。{reason && `原因：${reason}`}
               </Notice>
+              {mode === "TRANSFER" && targetLabel && (
+                <Notice>
+                  转入 {targetLabel}
+                  {newBatchNeeded && "。确认转移后，系统将自动生成批次。"}
+                </Notice>
+              )}
               {preview.blockers.length ? (
                 <div className="blocker-list">
                   {preview.blockers.map((b) => (
@@ -1280,10 +1375,17 @@ export function BatchDetail() {
                   )}
                 </Notice>
               )}
-              <div className="button-row">
+              <div className="order-slot-change-actions">
                 <Button variant="secondary" onClick={() => setPreview(null)}>
                   返回调整
                 </Button>
+                {!!preview.transferOrderIds?.length && (
+                  <Button
+                    onClick={() => begin("TRANSFER", preview.transferOrderIds)}
+                  >
+                    转移订单
+                  </Button>
+                )}
                 <Button
                   busy={
                     pendingActions[
@@ -1339,6 +1441,23 @@ export function BatchDetail() {
                     batchCampusId}
                 </p>
               )}
+              {mode === "TRANSFER" && candidates.length > 1 && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setConfirmedTransferScope("");
+                    setSelected(
+                      selected.length === candidates.length
+                        ? []
+                        : candidates.map((order) => order.id),
+                    );
+                  }}
+                >
+                  {selected.length === candidates.length
+                    ? "取消全选"
+                    : "全选订单"}
+                </Button>
+              )}
               {["ADD", "REMOVE", "TRANSFER", "SPLIT"].includes(mode) && (
                 <div className="select-orders">
                   {candidates.map((o) => (
@@ -1346,21 +1465,27 @@ export function BatchDetail() {
                       <input
                         type="checkbox"
                         checked={selected.includes(o.id)}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setConfirmedTransferScope("");
                           setSelected((s) =>
                             e.target.checked
                               ? [...s, o.id]
                               : s.filter((x) => x !== o.id),
-                          )
-                        }
+                          );
+                        }}
                       />
-                      <OrderPickupCode pickup={adminPickupOf(o)} href={`${ADMIN}/orders/${o.id}`} />
+                      <OrderPickupCode
+                        pickup={adminPickupOf(o)}
+                        href={`${ADMIN}/orders/${o.id}`}
+                      />
                       <span>
-                        {o.nickname} ·{" "}
-                        {
+                        {[
+                          o.nickname,
                           data.buildings.find((b) => b.id === o.locationId)
-                            ?.name
-                        }
+                            ?.name,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </span>
                       <Badge
                         status={
@@ -1372,63 +1497,143 @@ export function BatchDetail() {
                   {!candidates.length && <Empty title="没有可选择的订单" />}
                 </div>
               )}
-              {["TRANSFER", "MERGE"].includes(mode) && (
-                <Field label="目标批次">
+              {["TRANSFER", "MERGE"].includes(mode) && hasTargets && (
+                <Field
+                  label={mode === "TRANSFER" ? "转移目标" : "目标批次"}
+                  hint={
+                    mode === "TRANSFER" && targetLabel
+                      ? targetSlot
+                        ? `${targetLabel}。${newBatchNeeded ? "确认转移后，系统将自动生成批次。" : "订单将加入该时段的批次。"}`
+                        : `所选订单将按 ${targetBatch?.date} · ${targetBatch?.time} 配送。`
+                      : undefined
+                  }
+                >
                   <select
-                    value={target}
-                    onChange={(e) => setTarget(e.target.value)}
+                    value={targetSlot || targetBatch ? target : ""}
+                    onChange={(event) => {
+                      setTarget(event.target.value);
+                      setConfirmedTransferScope("");
+                    }}
                   >
-                    <option value="">请选择目标批次</option>
-                    {data.batches
-                      .filter((b) => {
-                        if (
-                          b.id === id ||
-                          ["DELIVERING", "COMPLETED", "CANCELLED"].includes(
-                            b.status,
-                          )
-                        ) {
-                          return false;
-                        }
-                        return !!batchCampusId && b.campusId === batchCampusId;
-                      })
-                      .map((b) => {
-                        const targetCampuses = campusesOfBatch(
-                          data.campuses,
-                          data.buildings,
-                          data.orders,
-                          b,
-                        );
-                        return (
-                          <option key={b.id} value={b.id}>
-                            {targetCampuses.length
-                              ? `${targetCampuses.map((item) => item.name).join(" / ")} · `
-                              : "校区待定 · "}
-                            {b.name}
+                    <option value="">
+                      {mode === "TRANSFER"
+                        ? "请选择配送时段或批次"
+                        : "请选择目标批次"}
+                    </option>
+                    {!!transferSlots.length && (
+                      <optgroup label="配送时段">
+                        {transferSlots.map((slot) => (
+                          <option key={slot.id} value={`slot:${slot.id}`}>
+                            {deliverySlotLabel(slot)}
                           </option>
-                        );
-                      })}
+                        ))}
+                      </optgroup>
+                    )}
+                    {!!existingTargets.length && (
+                      <optgroup label="已有批次">
+                        {existingTargets.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.date} · {item.time} · {item.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </Field>
               )}
-              {mode === "RESCHEDULE" && (
-                <div className="form-grid">
-                  <Field label="新日期">
-                    <input
-                      type="date"
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="新时段">
-                    <input
-                      value={time}
-                      onChange={(e) => setTime(e.target.value)}
-                      placeholder="例如 19:00 – 20:00"
-                    />
-                  </Field>
-                </div>
+              {mode === "TRANSFER" &&
+                !hasTargets &&
+                (slotsStatus?.loading ? (
+                  <Notice>正在加载配送时段…</Notice>
+                ) : slotsStatus?.error ? (
+                  <>
+                    <Notice type="error">
+                      配送时段加载失败，请刷新后重试。
+                    </Notice>
+                    <Button variant="secondary" onClick={() => void refresh()}>
+                      重新加载
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Notice>当前校区暂无可接收订单的配送时段或批次。</Notice>
+                    <Link className="btn secondary" to={`${ADMIN}/slots`}>
+                      管理配送时段
+                    </Link>
+                  </>
+                ))}
+              {mode === "MERGE" && !hasTargets && (
+                <Notice>
+                  当前没有可用的同校区、同时段批次。跨时段调整可以直接转移订单。
+                </Notice>
               )}
-              {!["ADD", "PUBLISH", "START"].includes(mode) && (
+              {mode === "MERGE" && !hasTargets && !!orders.length && (
+                <Button
+                  variant="secondary"
+                  onClick={() => begin("TRANSFER", batch.orderIds)}
+                >
+                  转移本批次订单
+                </Button>
+              )}
+              {changesDeliveryDate && (
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={customerConfirmed}
+                    onChange={(event) =>
+                      setConfirmedTransferScope(
+                        event.target.checked ? scopeSignature : "",
+                      )
+                    }
+                  />
+                  所选订单的客户均已同意新的配送日期
+                </label>
+              )}
+              {mode === "RESCHEDULE" && (
+                <>
+                  <p className="form-hint delivery-form-intro">
+                    配送日期 {date}。跨日调整可在「转移订单」中选择新时段。
+                  </p>
+                  {!!reschedulePresets.length && (
+                    <Field label="填入已配置的时段">
+                      <select
+                        value={
+                          reschedulePresets.find(
+                            (slot) =>
+                              slot.start === hours.start &&
+                              slot.end === hours.end,
+                          )?.id ?? ""
+                        }
+                        onChange={(event) => {
+                          const slot = reschedulePresets.find(
+                            (item) => item.id === event.target.value,
+                          );
+                          if (slot)
+                            setHours({ start: slot.start, end: slot.end });
+                          else setHours({ start: "", end: "" });
+                          setTimeError("");
+                        }}
+                      >
+                        <option value="">请选择时段或自行设置时间</option>
+                        {reschedulePresets.map((slot) => (
+                          <option key={slot.id} value={slot.id}>
+                            {deliverySlotLabel(slot, false)}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
+                  <DeliveryTimeInputs
+                    value={hours}
+                    onChange={(value) => {
+                      setHours(value);
+                      setTimeError("");
+                    }}
+                    error={timeError}
+                  />
+                </>
+              )}
+              {canContinue && !["ADD", "PUBLISH", "START"].includes(mode) && (
                 <Field label="操作原因（必填）">
                   <textarea
                     value={reason}
@@ -1440,10 +1645,16 @@ export function BatchDetail() {
               {mode === "START" && (
                 <Notice>开始配送前会重新核对全部订单的装袋与地址状态。</Notice>
               )}
-              <Button onClick={getPreview}>
-                预览操作影响
-                <ArrowRight size={16} />
-              </Button>
+              {canContinue && (
+                <Button
+                  busy={previewing}
+                  disabled={changesDeliveryDate && !customerConfirmed}
+                  onClick={getPreview}
+                >
+                  预览操作影响
+                  <ArrowRight size={16} />
+                </Button>
+              )}
             </>
           )}
         </Modal>

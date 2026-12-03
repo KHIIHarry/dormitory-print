@@ -219,7 +219,7 @@ def group_for_slot_campus(db, slot: DeliverySlot, campus: Campus) -> DeliveryGro
 
 
 def regular_batch_for_group(db, group: DeliveryGroup, slot: DeliverySlot,
-                            campus: Campus) -> DeliveryBatch:
+                            campus: Campus, *, replace_cancelled: bool = False) -> DeliveryBatch:
     batch = db.scalar(select(DeliveryBatch).where(
         DeliveryBatch.group_id == group.id,
         DeliveryBatch.is_regular.is_(True),
@@ -231,7 +231,8 @@ def regular_batch_for_group(db, group: DeliveryGroup, slot: DeliverySlot,
             active = db.scalar(select(DeliveryAssignment.id).where(
                 DeliveryAssignment.batch_id == batch.id,
                 DeliveryAssignment.active.is_(True)).limit(1))
-            if active is not None or batch_effective_sealed(slot):
+            reusable_cancelled = replace_cancelled and batch.status == 'CANCELLED'
+            if active is not None or (batch_effective_sealed(slot) and not reusable_cancelled):
                 raise DomainError('BATCH_NOT_ACCEPTING', '原批次不能继续接单，请协调配送安排', 409)
             batch.is_regular = False
             touch(batch)
@@ -692,26 +693,53 @@ def persist_seal_facts(db, slot: DeliverySlot, actor, reason: str) -> None:
 PRESTART_BATCH_STATUSES = ('PLANNED', 'POSTPONED', 'PUBLISHED')
 
 
-def _closed_slot_batch_status(db, slot: DeliverySlot, acceptance_status: str) -> str | None:
-    if acceptance_status not in (CUTOFF, SEALED) or not slot.enabled:
+ADMIN_RESCHEDULE_STATES = (OPEN, NOT_OPEN, CUTOFF, SEALED)
+
+
+def admin_reschedule_batch(db, slot: DeliverySlot, now: datetime,
+                           acceptance_status: str) -> DeliveryBatch | None:
+    if (acceptance_status not in ADMIN_RESCHEDULE_STATES or not slot.enabled
+            or slot.starts_at <= now or slot.occupied >= slot.capacity):
         return None
-    return db.scalar(select(DeliveryBatch.status).join(DeliveryGroup).where(
-        DeliveryGroup.slot_id == slot.id,
-        DeliveryGroup.campus_id == slot.campus_id,
-        DeliveryBatch.slot_id == slot.id,
+    from .delivery import _valid_courier
+
+    # Prefer the regular route when several batches can still take the order.
+    return next((batch for batch in db.scalars(slot_batches(slot.id).where(
         DeliveryBatch.campus_id == slot.campus_id,
+        DeliveryBatch.status.in_(PRESTART_BATCH_STATUSES),
+        DeliveryBatch.starts_at > now,
+    ).order_by(DeliveryBatch.is_regular.desc(), DeliveryBatch.starts_at, DeliveryBatch.id))
+                 if batch.status != 'PUBLISHED' or _valid_courier(db, batch.courier_id)), None)
+
+
+def _regular_reschedule_blocked(db, slot: DeliverySlot) -> bool:
+    active_assignment = select(DeliveryAssignment.id).where(
+        DeliveryAssignment.batch_id == DeliveryBatch.id,
+        DeliveryAssignment.active.is_(True)).exists()
+    return db.scalar(slot_batches(slot.id).with_only_columns(DeliveryBatch.id).where(
         DeliveryBatch.is_regular.is_(True),
-        DeliveryBatch.deleted_at.is_(None),
-    ))
+        DeliveryBatch.campus_id == slot.campus_id,
+        or_(DeliveryBatch.status != 'CANCELLED', active_assignment),
+    ).limit(1)) is not None
 
 
-def late_reschedule_selectable(db, slot: DeliverySlot, acceptance_status: str) -> bool:
-    """An existing batch can receive a paid admin move after closing bookings."""
-    return (slot.occupied < slot.capacity and
-            _closed_slot_batch_status(db, slot, acceptance_status) in PRESTART_BATCH_STATUSES)
+def admin_slot_reschedulable(db, slot: DeliverySlot, now: datetime, acceptance_status: str,
+                             batch: DeliveryBatch | None) -> bool:
+    if (not slot.enabled or slot.starts_at <= now or slot.occupied >= slot.capacity
+            or acceptance_status not in ADMIN_RESCHEDULE_STATES):
+        return False
+    if batch is not None:
+        return True
+    return acceptance_status in (OPEN, NOT_OPEN, CUTOFF) and not _regular_reschedule_blocked(db, slot)
 
 
-def _target_slot_problem(db, order, slot, now=None, *, admin_change=False) -> tuple[str, str] | None:
+def _batch_unavailable(batch: DeliveryBatch, now: datetime, *, admin_change: bool) -> bool:
+    limit = batch.starts_at if admin_change else batch.ends_at
+    return batch.deleted_at is not None or batch.status not in PRESTART_BATCH_STATUSES or now >= limit
+
+
+def _target_slot_problem(db, order, slot, now=None, *, admin_change=False,
+                         target_batch: DeliveryBatch | None = None) -> tuple[str, str] | None:
     """Return (code, message) when *slot* cannot receive this paid order."""
     now = now or utcnow()
     if slot is None or slot.id is None:
@@ -720,21 +748,22 @@ def _target_slot_problem(db, order, slot, now=None, *, admin_change=False) -> tu
         return 'SLOT_ARCHIVED', '配送时段已归档'
     if slot.open_at is None or slot.cutoff_at is None:
         return 'SLOT_CONFIG_MISSING', '配送时段尚未补齐接单规则'
-    state = slot_acceptance(db, slot, now)
-    batch_status = _closed_slot_batch_status(db, slot, state['status']) if admin_change else None
-    late_change = batch_status in PRESTART_BATCH_STATUSES
-    if batch_status is not None and not late_change:
-        return 'BATCH_NOT_ACCEPTING', '目标批次当前不能加入订单，请刷新后重新选择'
-    if slot.sealed_at is not None and not late_change:
-        return 'SLOT_SEALED', '配送时段已封批'
+    if now >= slot.starts_at and admin_change:
+        return 'SLOT_DEPARTED', '配送时段已开始，不能作为改期目标'
     if not slot.enabled:
         return 'SLOT_DISABLED', '配送时段已停用'
-    if now >= slot.cutoff_at and not late_change:
-        return 'SLOT_CUTOFF', '配送时段已截单'
-    if now >= slot.starts_at and not late_change:
-        return 'SLOT_DEPARTED', '配送时段已开始'
     if slot.occupied >= slot.capacity:
         return 'SLOT_FULL', '配送时段已满'
+    state = slot_acceptance(db, slot, now, service_open=True if admin_change else None)
+    if admin_change and target_batch is None:
+        target_batch = admin_reschedule_batch(db, slot, now, state['status'])
+        if target_batch is None and state['status'] in ADMIN_RESCHEDULE_STATES:
+            if _regular_reschedule_blocked(db, slot):
+                return 'BATCH_NOT_ACCEPTING', '目标批次当前不能加入订单，请刷新后重新选择'
+    if target_batch is not None and _batch_unavailable(target_batch, now, admin_change=admin_change):
+        return 'BATCH_NOT_ACCEPTING', '目标批次已开始或不能接收订单，请重新选择'
+    if not admin_change and now >= slot.starts_at:
+        return 'SLOT_DEPARTED', '配送时段已开始'
     campus = campus_for_order(db, order)
     if campus is None:
         return 'CAMPUS_CONFIG_MISSING', '订单缺少校区信息'
@@ -744,7 +773,8 @@ def _target_slot_problem(db, order, slot, now=None, *, admin_change=False) -> tu
         return 'SLOT_CAMPUS_MISMATCH', '订单与时段校区不一致'
     if slot.id == order.confirmed_slot_id:
         return 'SLOT_UNCHANGED', '目标时段与原安排相同'
-    if state['status'] != OPEN and not late_change:
+    if (state['status'] != OPEN and
+            (not admin_change or not admin_slot_reschedulable(db, slot, now, state['status'], target_batch))):
         return SLOT_ERRORS[state['status']]
     return None
 
@@ -837,8 +867,29 @@ def supersede_pending_changes(db, order: Order) -> bool:
     return bool(pending)
 
 
+def batch_slot_transfer_problem(db, order: Order, target: DeliveryBatch | None,
+                                slot_id: str) -> tuple[str, str] | None:
+    try:
+        _ensure_reschedulable(db, order)
+    except DomainError as error:
+        return error.code, error.message
+    assignment = _assignment_for_order(db, order)
+    if order.status == 'DELIVERY_EXCEPTION' or (assignment and assignment.status == 'EXCEPTION'):
+        return 'DELIVERY_EXCEPTION_OPEN', '请先处理当前配送异常，再调整时段'
+    source = db.get(DeliverySlot, order.confirmed_slot_id) if order.confirmed_slot_id else None
+    if source is None or not order.settlement_kind:
+        return 'ARRANGEMENT_NOT_CONFIRMED', '订单尚未确认配送时段'
+    if source.occupied < 1:
+        return 'OCCUPANCY_REVIEW_REQUIRED', '原时段占用数异常，请先核对'
+    return _target_slot_problem(db, order, db.get(DeliverySlot, slot_id),
+                                admin_change=True, target_batch=target)
+
+
 def apply_reschedule(db, actor, order: Order, slot_id: str, reason: str, *,
-                     proposal: DeliveryChange | None = None) -> None:
+                     proposal: DeliveryChange | None = None,
+                     target_batch: DeliveryBatch | None = None,
+                     expected_window: tuple[datetime, datetime] | None = None,
+                     batch_transfer: bool = False) -> DeliveryBatch | None:
     _ensure_reschedulable(db, order)
     if order.status == 'DELIVERY_EXCEPTION':
         raise DomainError('DELIVERY_EXCEPTION_OPEN', '请先处理当前配送异常，再调整时段', 409)
@@ -860,7 +911,8 @@ def apply_reschedule(db, actor, order: Order, slot_id: str, reason: str, *,
                     for sid in sorted({slot_id, source_id} - {None})}
     target = locked_slots[slot_id]
     source = locked_slots.get(source_id) if source_id and source_id != slot_id else None
-    problem = _target_slot_problem(db, order, target, admin_change=proposal is None)
+    problem = _target_slot_problem(db, order, target, admin_change=proposal is None,
+                                   target_batch=target_batch)
     if problem is not None:
         code, message = problem
         # The target may have been reserved after proposal; keep the pending
@@ -894,12 +946,21 @@ def apply_reschedule(db, actor, order: Order, slot_id: str, reason: str, *,
     release_reason = '客户确认配送调整' if proposal else '管理员调整配送时段'
     try:
         with db.begin_nested():
-            group = group_for_slot_campus(db, target, campus)
-            regular = regular_batch_for_group(db, group, target, campus)
-            target_batch = lock(db, DeliveryBatch, regular.id)
+            now = utcnow()
+            if target_batch is None and proposal is None:
+                state = slot_acceptance(db, target, now, service_open=True)
+                target_batch = admin_reschedule_batch(db, target, now, state['status'])
+            if target_batch is None:
+                group = group_for_slot_campus(db, target, campus)
+                target_batch = regular_batch_for_group(db, group, target, campus,
+                                                       replace_cancelled=proposal is None)
+            target_batch = lock(db, DeliveryBatch, target_batch.id)
             allowed = PRESTART_BATCH_STATUSES if proposal is None else ('PLANNED', 'POSTPONED')
-            if target_batch.deleted_at is not None or target_batch.status not in allowed:
+            if target_batch.status not in allowed or _batch_unavailable(
+                    target_batch, utcnow(), admin_change=proposal is None):
                 raise DomainError('BATCH_NOT_ACCEPTING', '目标批次当前不能加入订单，请刷新后重新选择', 409)
+            if expected_window is not None and (target_batch.starts_at, target_batch.ends_at) != expected_window:
+                raise DomainError('DELIVERY_WINDOW_CHANGED', '目标配送时间已变化，请刷新后重新选择', 409)
             if assignment is not None:
                 assignment.active = False
                 assignment.status = 'CANCELLED'
@@ -918,7 +979,8 @@ def apply_reschedule(db, actor, order: Order, slot_id: str, reason: str, *,
                       'source': 'RESCHEDULE',
                       'locationSnapshot': (assignment.data or {}).get('locationSnapshot')
                       if assignment is not None else None}))
-            touch(target_batch)
+            if not batch_transfer:
+                touch(target_batch)
             db.flush()
     except DomainError:
         raise
@@ -954,11 +1016,11 @@ def apply_reschedule(db, actor, order: Order, slot_id: str, reason: str, *,
             old_batch.data = {**(old_batch.data or {}), 'endedAt': utcnow().isoformat(),
                               'endedReason': release_reason}
             touch(old_batch)
-            cancel_queued_courier_dispatch(db, old_batch.id)
+            if not batch_transfer:
+                cancel_queued_courier_dispatch(db, old_batch.id)
         else:
             refresh_batch(db, old_batch.id)
-    effective = {**slot_snapshot(target), 'startsAt': target_batch.starts_at.isoformat(),
-                 'endsAt': target_batch.ends_at.isoformat()}
+    effective = slot_snapshot(target, batch=target_batch)
     applied = record_change(
         db, order, kind='RESCHEDULE_CONFIRMED' if proposal else 'RESCHEDULE_APPLIED',
         original=original, proposed=effective, reason=reason,
@@ -969,5 +1031,6 @@ def apply_reschedule(db, actor, order: Order, slot_id: str, reason: str, *,
         'at': utcnow().isoformat(), 'batchId': target_batch.id, 'batchName': target_batch.name}}
     from .growth import notify_courier_dispatch, notify_delivery_change
     notify_delivery_change(db, order, applied)
-    if target_batch.status == 'PUBLISHED':
+    if not batch_transfer and target_batch.status == 'PUBLISHED':
         notify_courier_dispatch(db, target_batch)
+    return target_batch

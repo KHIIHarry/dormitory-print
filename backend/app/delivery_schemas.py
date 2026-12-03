@@ -745,9 +745,16 @@ class SlotBatchWindow(DTO):
     end: str
 
 
+class SlotRescheduleWindow(SlotBatchWindow):
+    starts_at: datetime
+    ends_at: datetime
+
+
 class AdminSlotView(SlotView):
     edit_constraints: SlotEditConstraints
     batch_window: SlotBatchWindow | None = None
+    reschedule_window: SlotRescheduleWindow | None = None
+    admin_reschedule_selectable: bool = False
 
 
 class AdminSlotListView(DTO):

@@ -4,6 +4,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { Filter } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import {
+  Badge,
   Button,
   Empty,
   Field,
@@ -303,7 +304,7 @@ export function CustomerDetailPage() {
             <Notice>
               冻结仅限制新登录、新下单和使用优惠；既有订单继续按业务规则履约。
             </Notice>
-            <div className="button-row growth-section">
+            <div className="button-row growth-section customer-detail-actions">
               {Object.entries(customerActions).map(([key, label]) => (
                 <Button
                   key={key}
@@ -323,32 +324,49 @@ export function CustomerDetailPage() {
           </Panel>
           <Panel title="有权查看的订单">
             {customer.orders.length ? (
-              <div className="growth-table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th className="order-pickup-heading">提取码</th>
-                      <th>订单状态</th>
-                      <th>金额</th>
-                      <th>操作</th>
+              <div className="growth-table-wrap customer-accessible-orders">
+                <table role="table" aria-label="有权查看的订单">
+                  <thead role="rowgroup">
+                    <tr role="row">
+                      <th role="columnheader" scope="col" className="order-pickup-heading">
+                        提取码
+                      </th>
+                      <th role="columnheader" scope="col">
+                        订单状态
+                      </th>
+                      <th role="columnheader" scope="col">
+                        金额
+                      </th>
+                      <th role="columnheader" scope="col">
+                        操作
+                      </th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {customer.orders.map((o) => (
-                      <tr key={o.id}>
-                        <td><OrderPickupCode pickup={adminPickupOf(o)} href={`${ADMIN}/orders/${encodeURIComponent(o.id)}`} /></td>
-                        <td>{o.status}</td>
-                        <td>{yuan(o.totalCents)}</td>
-                        <td>
-                          <Link
-                            className="text-link"
-                            to={`${ADMIN}/orders/${encodeURIComponent(o.id)}`}
-                          >
-                            查看订单
-                          </Link>
-                        </td>
-                      </tr>
-                    ))}
+                  <tbody role="rowgroup">
+                    {customer.orders.map((order) => {
+                      const href = `${ADMIN}/orders/${encodeURIComponent(order.id)}`;
+                      return (
+                        <tr role="row" key={order.id}>
+                          <td role="cell">
+                            <OrderPickupCode
+                              pickup={adminPickupOf(order)}
+                              href={href}
+                            />
+                          </td>
+                          <td role="cell" className="customer-order-state">
+                            <Badge status={order.status} />
+                          </td>
+                          <td role="cell" className="customer-order-total">
+                            {yuan(order.totalCents)}
+                          </td>
+                          <td role="cell" className="customer-order-action">
+                            <Link className="text-link" to={href}>
+                              查看订单
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

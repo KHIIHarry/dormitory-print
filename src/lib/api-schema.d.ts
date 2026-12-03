@@ -4201,6 +4201,11 @@ export interface components {
              */
             acceptanceStatus: string;
             /**
+             * Adminrescheduleselectable
+             * @default false
+             */
+            adminRescheduleSelectable: boolean;
+            /**
              * Archived
              * @default false
              */
@@ -4258,6 +4263,7 @@ export interface components {
             pendingApplicationCount: number;
             /** Remaining */
             remaining: number;
+            rescheduleWindow?: components["schemas"]["SlotRescheduleWindow"] | null;
             /**
              * Sealreason
              * @default
@@ -9793,10 +9799,24 @@ export interface components {
         SlotChange: {
             /** Expectedversion */
             expectedVersion: number;
+            expectedWindow?: components["schemas"]["SlotChangeWindow"] | null;
             /** Reason */
             reason: string;
             /** Slotid */
             slotId: string;
+        };
+        /** SlotChangeWindow */
+        SlotChangeWindow: {
+            /**
+             * Endsat
+             * Format: date-time
+             */
+            endsAt: string;
+            /**
+             * Startsat
+             * Format: date-time
+             */
+            startsAt: string;
         };
         /** SlotDeleteInput */
         SlotDeleteInput: {
@@ -9920,6 +9940,29 @@ export interface components {
             reason: string;
             /** Slotid */
             slotId: string;
+        };
+        /** SlotRescheduleWindow */
+        SlotRescheduleWindow: {
+            /** Batchid */
+            batchId: string;
+            /** Date */
+            date: string;
+            /** End */
+            end: string;
+            /**
+             * Endsat
+             * Format: date-time
+             */
+            endsAt: string;
+            /** Start */
+            start: string;
+            /**
+             * Startsat
+             * Format: date-time
+             */
+            startsAt: string;
+            /** Weekday */
+            weekday: string;
         };
         /** SlotSealCommit */
         SlotSealCommit: {

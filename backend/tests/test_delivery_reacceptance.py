@@ -572,7 +572,7 @@ def test_direct_change_uses_target_batch_eta_and_cancels_empty_published_source(
 
 
 @pytest.mark.parametrize('target_state', [
-    'SEALED', 'CUTOFF', 'PAST_TIME', 'DELIVERING', 'FULL', 'NO_BATCH',
+    'SEALED', 'CUTOFF', 'PAST_TIME', 'DELIVERING', 'FULL',
 ])
 def test_admin_late_reschedule_requires_an_unstarted_batch_with_room(
         db, admin_client, api, staff_factory, smtp_server, settings_allow_local, target_state):
@@ -590,19 +590,18 @@ def test_admin_late_reschedule_requires_an_unstarted_batch_with_room(
                              cutoff_offset=1 if target_state == 'SEALED' else -0.5)
     if target_state == 'SEALED':
         target.sealed_at = utcnow()
-    if target_state != 'NO_BATCH':
-        group = group_for_slot_campus(db, target, world.campus)
-        batch = regular_batch_for_group(db, group, target, world.campus)
-        batch.status = 'DELIVERING' if target_state == 'DELIVERING' else 'PUBLISHED'
-        batch.courier_id = courier.id
-        member = another_order(db, world, confirmed_slot_id=target.id,
-                               status='READY_FOR_DELIVERY', settlement_kind='CASH_MANUAL')
-        db.add(DeliveryAssignment(order_id=member.id, batch_id=batch.id, courier_id=courier.id,
-                                  status='STARTED' if target_state == 'DELIVERING' else 'PLANNED'))
-        target.occupied = 1
-        if target_state == 'FULL':
-            target.capacity = 1
-        previous_version = batch.version
+    group = group_for_slot_campus(db, target, world.campus)
+    batch = regular_batch_for_group(db, group, target, world.campus)
+    batch.status = 'DELIVERING' if target_state == 'DELIVERING' else 'PUBLISHED'
+    batch.courier_id = courier.id
+    member = another_order(db, world, confirmed_slot_id=target.id,
+                           status='READY_FOR_DELIVERY', settlement_kind='CASH_MANUAL')
+    db.add(DeliveryAssignment(order_id=member.id, batch_id=batch.id, courier_id=courier.id,
+                              status='STARTED' if target_state == 'DELIVERING' else 'PLANNED'))
+    target.occupied = 1
+    if target_state == 'FULL':
+        target.capacity = 1
+    previous_version = batch.version
     source_assignment = assignment_for(db, order)
     db.commit()
 
@@ -616,7 +615,7 @@ def test_admin_late_reschedule_requires_an_unstarted_batch_with_room(
     response = api(admin_client, path, change, key='late-reschedule')
     db.expire_all()
 
-    if target_state in ('SEALED', 'CUTOFF', 'PAST_TIME'):
+    if target_state in ('SEALED', 'CUTOFF'):
         assert response.status_code == 200, response.text
         assert api(admin_client, path, change, key='late-reschedule').status_code == 200
         assert slot_view['lateRescheduleSelectable'] is True
@@ -646,7 +645,8 @@ def test_admin_late_reschedule_requires_an_unstarted_batch_with_room(
     else:
         assert response.status_code == 409, response.text
         assert response.json()['error']['code'] == {
-            'DELIVERING': 'BATCH_NOT_ACCEPTING', 'FULL': 'SLOT_FULL', 'NO_BATCH': 'SLOT_CUTOFF',
+            'DELIVERING': 'BATCH_NOT_ACCEPTING', 'FULL': 'SLOT_FULL',
+            'PAST_TIME': 'SLOT_DEPARTED',
         }[target_state]
         assert slot_view['lateRescheduleSelectable'] is False
         assert order.confirmed_slot_id == world.slot.id and source_assignment.active
@@ -715,9 +715,11 @@ def test_published_batch_changes_notify_only_the_affected_couriers(
     source.courier_id = assignment.courier_id = source_courier.id
     target = None
     if expected_target:
+        target_slot = (configured_slot(db, campus=world.campus, offset_hours=54)
+                       if action == 'TRANSFER' else world.slot)
         target = DeliveryBatch(name='目标批次', campus_id=world.campus.id,
-                               slot_id=world.slot.id, courier_id=target_courier.id,
-                               starts_at=source.starts_at, ends_at=source.ends_at,
+                               slot_id=target_slot.id, courier_id=target_courier.id,
+                               starts_at=target_slot.starts_at, ends_at=target_slot.ends_at,
                                status='PUBLISHED', data={})
         db.add(target)
     original = notify_courier_dispatch(db, source)
@@ -727,6 +729,8 @@ def test_published_batch_changes_notify_only_the_affected_couriers(
     db.commit()
 
     payload = {'reason': '管理员调整配送'}
+    if action == 'TRANSFER':
+        payload['customerConfirmed'] = True
     if action == 'RESCHEDULE':
         local_start = source.starts_at.astimezone(ZoneInfo('Asia/Shanghai'))
         shift = timedelta(minutes=-5 if local_start.hour == 23 else 5)
@@ -840,3 +844,225 @@ def test_admin_can_keep_current_request_and_discard_legacy_proposal(db, admin_cl
     settle(db, order, admin_client_actor(admin_client.staff))
     assert order.confirmed_slot_id == world.slot.id
     assert world.slot.occupied == 1 and target.occupied == 0
+
+
+def test_order_reschedule_can_use_manual_batch_after_cutoff(db, admin_client, api, staff_factory):
+    world, order, _ = paid_order(db, admin_client)
+    target = configured_slot(db, campus=world.campus, offset_hours=12, open_offset=-2, cutoff_offset=-1)
+    courier = staff_factory(role='COURIER')
+    batch = DeliveryBatch(name='临时加开的配送', status='PLANNED', campus_id=world.campus.id,
+                          courier_id=courier.id, starts_at=target.starts_at + timedelta(minutes=5),
+                          ends_at=target.ends_at, slot_id=target.id, source='MANUAL', is_regular=False)
+    db.add(batch)
+    db.commit()
+
+    slots = api(admin_client, '/admin/slots', method='GET').json()['data']['items']
+    available = next(slot for slot in slots if slot['id'] == target.id)
+    assert available['lateRescheduleSelectable'] is True
+    assert available['rescheduleWindow']['batchId'] == batch.id
+
+    request = {'expectedVersion': order.version, 'slotId': target.id, 'reason': '已与客户确认加急配送'}
+    shown = available['rescheduleWindow']
+    request['expectedWindow'] = {'startsAt': shown['startsAt'], 'endsAt': shown['endsAt']}
+    batch.starts_at += timedelta(minutes=5)
+    db.commit()
+    changed = api(admin_client, f'/admin/orders/{order.id}/slot-change', request)
+    assert changed.status_code == 409, changed.text
+    assert changed.json()['error']['code'] == 'DELIVERY_WINDOW_CHANGED'
+    db.expire_all()
+    assert order.confirmed_slot_id == world.slot.id
+    assert (world.slot.occupied, target.occupied) == (1, 0)
+
+    request['expectedWindow']['startsAt'] = batch.starts_at.isoformat()
+    result = api(admin_client, f'/admin/orders/{order.id}/slot-change', request)
+    assert result.status_code == 200, result.text
+    db.expire_all()
+    assert order.confirmed_slot_id == target.id
+    assert assignment_for(db, order).batch_id == batch.id
+    assert (world.slot.occupied, target.occupied) == (0, 1)
+
+
+@pytest.mark.parametrize('cross_day', [False, True])
+def test_batch_transfer_updates_registered_slot_and_exact_target(
+        db, admin_client, api, staff_factory, cross_day):
+    from app.delivery_plan import arrangement_for_order, group_for_slot_campus, regular_batch_for_group
+
+    world, order, _ = paid_order(db, admin_client)
+    courier = staff_factory(role='COURIER')
+    source = db.get(DeliveryBatch, assignment_for(db, order).batch_id)
+    target_slot = configured_slot(db, campus=world.campus, open_offset=-2, cutoff_offset=-1)
+    shift = timedelta(days=int(cross_day))
+    target_slot.starts_at, target_slot.ends_at = source.starts_at + shift, source.ends_at + shift
+    local_start = target_slot.starts_at.astimezone(ZoneInfo('Asia/Shanghai'))
+    target_slot.date = local_start.date().isoformat()
+    window_shift = timedelta(minutes=-10 if local_start.hour == 23 else 10)
+    group = group_for_slot_campus(db, target_slot, world.campus)
+    regular_batch_for_group(db, group, target_slot, world.campus)
+    target = DeliveryBatch(name='指定的人工批次', status='PLANNED', campus_id=world.campus.id,
+                           group_id=group.id, courier_id=courier.id if cross_day else None, slot_id=target_slot.id,
+                           starts_at=target_slot.starts_at + window_shift,
+                           ends_at=target_slot.ends_at, source='MANUAL', is_regular=False)
+    db.add(target)
+    db.commit()
+    payment_id = db.scalars(select(Payment.id).where(Payment.order_id == order.id)).one()
+    arguments = {'orderIds': [order.id], 'targetBatchId': target.id}
+    if cross_day:
+        unconfirmed = preview(api, admin_client, source, 'TRANSFER', **arguments,
+                              payload={'reason': '客户加急'})
+        codes = {blocker['code'] for blocker in unconfirmed.json()['data']['blockers']}
+        assert 'CUSTOMER_CONFIRMATION_REQUIRED' in codes
+    planned = preview(api, admin_client, source, 'TRANSFER', **arguments,
+                      payload={'reason': '客户加急', 'customerConfirmed': cross_day})
+    assert planned.status_code == 200, planned.text
+    assert not planned.json()['data']['blockers'], planned.text
+    committed = api(admin_client, '/admin/batch-operations/commit',
+                    {'planId': planned.json()['data']['planId']})
+    assert committed.status_code == 200, committed.text
+    db.expire_all()
+    assert order.confirmed_slot_id == target_slot.id
+    assert assignment_for(db, order).batch_id == target.id
+    assert arrangement_for_order(db, order)['effective']['startsAt'] == target.starts_at.isoformat()
+    assert (world.slot.occupied, target_slot.occupied) == (0, 1)
+    assert db.scalars(select(Payment.id).where(Payment.order_id == order.id)).one() == payment_id
+    assert db.scalar(select(DeliveryChange.id).where(
+        DeliveryChange.order_id == order.id, DeliveryChange.kind == 'RESCHEDULE_APPLIED'))
+
+
+def test_batch_transfer_rechecks_available_capacity_at_commit(db, admin_client, api, staff_factory):
+    world, order, _ = paid_order(db, admin_client)
+    assignment = assignment_for(db, order)
+    source = db.get(DeliveryBatch, assignment.batch_id)
+    target_slot = configured_slot(db, campus=world.campus, offset_hours=30, capacity=1)
+    courier = staff_factory(role='COURIER')
+    target = DeliveryBatch(
+        name='剩余一个名额', status='PLANNED', campus_id=world.campus.id,
+        courier_id=courier.id, slot_id=target_slot.id, starts_at=target_slot.starts_at,
+        ends_at=target_slot.ends_at, source='MANUAL', is_regular=False)
+    db.add(target)
+    db.commit()
+
+    planned = preview(api, admin_client, source, 'TRANSFER', orderIds=[order.id],
+                      targetBatchId=target.id, payload={'reason': '经与客户沟通调整配送'})
+    assert not planned.json()['data']['blockers'], planned.text
+    target_slot.occupied = 1
+    db.commit()
+
+    response = api(admin_client, '/admin/batch-operations/commit',
+                   {'planId': planned.json()['data']['planId']})
+    assert response.status_code == 409, response.text
+    assert 'SLOT_FULL' in {
+        blocker['code'] for blocker in response.json()['error']['details']['blockers']}
+    db.expire_all()
+    assert assignment.active and assignment.batch_id == source.id
+    assert order.confirmed_slot_id == world.slot.id
+    assert (world.slot.occupied, target_slot.occupied) == (1, 1)
+
+
+@pytest.mark.parametrize('slot_backed', [False, True])
+def test_new_delivery_batch_rejects_windows_that_already_started(db, admin_client, api, slot_backed):
+    world = make_world(db)
+    starts_at = utcnow() - timedelta(minutes=5)
+    ends_at = starts_at + timedelta(hours=1)
+    payload = {'name': '已经开始的时间', 'campusId': world.campus.id}
+    if slot_backed:
+        world.slot.starts_at, world.slot.ends_at = starts_at, ends_at
+        db.commit()
+        payload['slotId'] = world.slot.id
+    else:
+        payload.update(startsAt=starts_at.isoformat(), endsAt=ends_at.isoformat())
+    response = api(admin_client, '/admin/batches', payload)
+    assert response.status_code == 409, response.text
+    assert response.json()['error']['code'] == 'BATCH_WINDOW_STARTED'
+    assert db.scalars(select(DeliveryBatch)).all() == []
+
+
+@pytest.mark.parametrize('batch_transfer', [False, True])
+@pytest.mark.parametrize('slot_state', ['NOT_OPEN', 'CUTOFF', 'CUTOFF_CANCELLED'])
+def test_admin_can_move_paid_order_to_future_slot_without_a_batch(
+        db, admin_client, api, batch_transfer, slot_state):
+    from app.delivery_plan import group_for_slot_campus, regular_batch_for_group
+    from app.models import AuditLog
+
+    not_open = slot_state == 'NOT_OPEN'
+    world, order, _ = paid_order(db, admin_client)
+    source = db.get(DeliveryBatch, assignment_for(db, order).batch_id)
+    open_offset, cutoff_offset = (8, 36) if not_open else (-2, -1)
+    target = configured_slot(db, campus=world.campus, offset_hours=54,
+                             open_offset=open_offset, cutoff_offset=cutoff_offset)
+    if slot_state == 'CUTOFF_CANCELLED':
+        group = group_for_slot_campus(db, target, world.campus)
+        old_batch = regular_batch_for_group(db, group, target, world.campus)
+        old_batch.status = 'CANCELLED'
+    db.commit()
+    admin_slots = admin_client.get('/api/v1/admin/slots').json()['data']['items']
+    target_view = next(row for row in admin_slots if row['id'] == target.id)
+    assert target_view['acceptanceStatus'] == ('NOT_OPEN' if not_open else 'CUTOFF')
+    assert target_view['adminRescheduleSelectable'] is True
+    assert target_view['rescheduleWindow'] is None
+    public_slots = admin_client.get('/api/v1/public/slots').json()['data']['items']
+    assert target.id not in {row['id'] for row in public_slots}
+    expected_window = {'startsAt': target.starts_at.isoformat(), 'endsAt': target.ends_at.isoformat()}
+    if batch_transfer:
+        options = {'targetSlotId': target.id, 'reason': '客户同意改至未来时段', 'expectedWindow': expected_window}
+        no_consent = preview(api, admin_client, source, 'TRANSFER', orderIds=[order.id], payload=options)
+        assert 'CUSTOMER_CONFIRMATION_REQUIRED' in {
+            item['code'] for item in no_consent.json()['data']['blockers']}
+        planned = preview(api, admin_client, source, 'TRANSFER', orderIds=[order.id],
+                          payload={**options, 'customerConfirmed': True})
+        assert not planned.json()['data']['blockers'], planned.text
+        assert db.scalar(select(DeliveryBatch).where(
+            DeliveryBatch.slot_id == target.id, DeliveryBatch.status != 'CANCELLED')) is None
+        response = api(admin_client, '/admin/batch-operations/commit',
+                       {'planId': planned.json()['data']['planId']})
+    else:
+        response = api(admin_client, f'/admin/orders/{order.id}/slot-change', {
+            'expectedVersion': order.version, 'slotId': target.id, 'reason': '客户已确认',
+            'expectedWindow': expected_window})
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    batch = db.scalars(select(DeliveryBatch).where(
+        DeliveryBatch.slot_id == target.id, DeliveryBatch.status != 'CANCELLED')).one()
+    if slot_state == 'CUTOFF_CANCELLED':
+        assert old_batch.status == 'CANCELLED' and not old_batch.is_regular
+    assert batch.is_regular and batch.source == 'AUTO' and batch.status == 'PLANNED'
+    assert order.confirmed_slot_id == target.id and assignment_for(db, order).batch_id == batch.id
+    assert (world.slot.occupied, target.occupied) == (0, 1)
+    if batch_transfer:
+        result = response.json()['data']
+        assert batch.id in {item['id'] for item in result['batches']}
+        audit_record = db.scalars(select(AuditLog).where(AuditLog.action == 'BATCH_OPERATION_COMMITTED',
+                                                        AuditLog.target_id == result['planId'])).one()
+        assert set(audit_record.data['batchIds']) == {source.id, batch.id}
+
+
+def test_expired_empty_batch_cleanup_keeps_pending_delivery_and_history(db, admin_client, api):
+    from app.delivery import archive_expired_empty_batches
+
+    world, order, _ = paid_order(db, admin_client)
+    active = db.get(DeliveryBatch, assignment_for(db, order).batch_id)
+    now = utcnow()
+    old_end = now - timedelta(hours=25)
+    active.starts_at, active.ends_at = old_end - timedelta(hours=1), old_end
+    idle, recent = [
+        DeliveryBatch(name=name, campus_id=world.campus.id, status='PLANNED',
+                      starts_at=end - timedelta(hours=1), ends_at=end, data={})
+        for name, end in [('历史空批次', old_end), ('当天空批次', now - timedelta(hours=2))]
+    ]
+    db.add_all([idle, recent])
+    db.flush()
+    historical = DeliveryAssignment(order_id=order.id, batch_id=idle.id, status='CANCELLED', active=False)
+    db.add(historical)
+    db.flush()
+
+    assert archive_expired_empty_batches(db, now) == 1
+    db.flush()
+    assert idle.status == 'CANCELLED' and idle.data['autoArchivedAt'] == now.isoformat()
+    assert active.status == recent.status == 'PLANNED'
+    assert db.get(DeliveryAssignment, historical.id).status == 'CANCELLED'
+    assert archive_expired_empty_batches(db, now) == 0
+    db.commit()
+    rows = api(admin_client, '/admin/batches', method='GET').json()['data']['items']
+    assert idle.id not in {row['id'] for row in rows}
+    assert active.id in {row['id'] for row in rows}
+    detail = api(admin_client, f'/admin/batches/{idle.id}', method='GET')
+    assert detail.status_code == 200 and detail.json()['data']['status'] == 'CANCELLED'

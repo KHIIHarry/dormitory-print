@@ -207,11 +207,14 @@ def maintenance():
     _database()
     from .maintenance import _close_expired_orders, maintenance_sweep
     from .account_lifecycle import run_due_deletions
+    from .delivery import archive_expired_empty_batches
 
     # Commit order deadlines before attempting file cleanup. Backups can hold
     # the storage lock and cleanup errors must not roll back closed orders.
     with SessionLocal.begin() as session:
-        closed = _close_expired_orders(session, utcnow())
+        now = utcnow()
+        closed = _close_expired_orders(session, now)
+        archived_batches = archive_expired_empty_batches(session, now)
 
     try:
         with SessionLocal.begin() as session:
@@ -221,8 +224,8 @@ def maintenance():
         if error.code != 'TRANSIENT_IO' or (error.details or {}).get('lock') != 'maintenance':
             raise
         logger.info('storage_maintenance_deferred: backup or restore holds the storage lock')
-        return {'closedOrders': closed, 'storageMaintenanceDeferred': True}
-    return {'closedOrders': closed, **result}
+        return {'closedOrders': closed, 'archivedBatches': archived_batches, 'storageMaintenanceDeferred': True}
+    return {'closedOrders': closed, 'archivedBatches': archived_batches, **result}
 
 
 @celery_app.task(name='dormprint.delivery-publication')

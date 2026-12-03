@@ -3,7 +3,7 @@ import secrets
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import Field, StrictBool, StrictInt, field_validator
+from pydantic import AwareDatetime, Field, StrictBool, StrictInt, field_validator
 from sqlalchemy import and_, func, or_, select
 
 from .config import get_config, public_config
@@ -98,10 +98,16 @@ class SlotProposal(DTO):
     reason:str=Field(min_length=1,max_length=1000)
 
 
+class SlotChangeWindow(DTO):
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+
+
 class SlotChange(DTO):
     expected_version:StrictInt
     slot_id:str
     reason:str=Field(min_length=1,max_length=300)
+    expected_window: SlotChangeWindow | None = None
 
 
 class SlotAgreement(DTO):
@@ -1336,7 +1342,9 @@ def change_order_slot(order_id: str, body: SlotChange, db=Depends(get_db),
                           field_errors={'reason': ['请填写时段变更原因']})
     previous = order.confirmed_slot_id or pending_slot_id(order)
     if order.settlement_kind:
-        apply_reschedule(db, actor, order, body.slot_id, reason)
+        window = body.expected_window
+        apply_reschedule(db, actor, order, body.slot_id, reason,
+                         expected_window=(window.starts_at, window.ends_at) if window else None)
     else:
         if (order.status != 'PENDING_CONFIRMATION' or order.deleted_at
                 or order.refund_locked or order.close_at <= utcnow()):
