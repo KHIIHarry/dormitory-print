@@ -3,7 +3,7 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { createServer, type ViteDevServer } from "vite";
 import { createDemo } from "../../src/lib/demo";
 
-test.use({ serviceWorkers: "block" });
+test.use({ serviceWorkers: "block", hasTouch: false, isMobile: false });
 
 let server: ViteDevServer;
 let baseURL: string;
@@ -413,6 +413,179 @@ test("打印中心和任务详情显示每项任务的双面翻转方向", async
   await page.getByRole("link", { name: "返回打印中心" }).click();
   await expectQueue(["V2RQJ", "T8DUW", "R9KPF", "B7XFM"]);
   await expect(second).toHaveAttribute("aria-expanded", "true");
+});
+
+test.describe("触屏打开打印 PDF", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 390, height: 844 },
+  });
+
+  for (const reprint of [false, true]) {
+    test(
+      reprint
+        ? "补打登记后打开补打 PDF，返回可确认结果"
+        : "尝试记录成功后打开最终 PDF，失败时留在任务页",
+      async ({ page }) => {
+        const { config } = createDemo();
+        const taskPath = "/api/v1/admin/print-tasks/mobile-task";
+        const actionPath = taskPath + (reprint ? "/reprints" : "/attempts");
+        const pdfPath =
+          "/api/v1/assets/" +
+          (reprint ? "reprint-mobile" : "final-mobile") +
+          "/content";
+        const task = {
+          id: "mobile-task",
+          orderId: "order-mobile",
+          pickupCode: "M8PDF",
+          fileId: "file-mobile",
+          fileName: "手机打印.pdf",
+          kind: "DOCUMENT",
+          bindingType: "NONE",
+          status: reprint ? "COMPLETED" : "PENDING",
+          active: true,
+          artifactId: "final-mobile",
+          artifactSha256: "b".repeat(64),
+          pages: 1,
+          sheetCount: 1,
+          copies: 1,
+          sides: "SINGLE",
+          colorMode: "BW",
+          pageRange: "1",
+          flip: "NONE",
+          openAttemptId: null as string | null,
+          lastAttempt: null,
+          reprints: [] as { attemptId: string; artifactId: string }[],
+          orderStatus: "PENDING_PRINT",
+          orderVersion: 12,
+          actualStartedAt: "2026-11-12T01:00:00+00:00",
+          sheetCatalog: [],
+        };
+        const fixture = await PDFDocument.create();
+        fixture.addPage();
+        const bytes = Buffer.from(await fixture.save());
+        let writes = 0;
+        let allowRecord!: () => void;
+        const recordGate = new Promise<void>((resolve) => {
+          allowRecord = resolve;
+        });
+        await page.context().route("**/api/v1/**", async (route) => {
+          const request = route.request();
+          const path = new URL(request.url()).pathname;
+          if (path.startsWith("/api/v1/assets/")) {
+            // Assert browser navigation independently of native PDF viewer availability.
+            if (request.isNavigationRequest())
+              return route.fulfill({
+                contentType: "text/html",
+                body: "<h1>PDF navigation fixture</h1>",
+              });
+            return route.fulfill({
+              contentType: "application/pdf",
+              body: bytes,
+            });
+          }
+          if (path === actionPath) {
+            writes++;
+            if (!reprint && writes === 1)
+              return route.fulfill({
+                status: 422,
+                json: {
+                  error: { code: "PRINT_PAUSED", message: "测试暂停打印" },
+                },
+              });
+            await recordGate;
+            task.openAttemptId = "mobile-attempt";
+            task.status = "ATTEMPTED";
+            task.orderVersion++;
+            if (reprint)
+              task.reprints = [
+                { attemptId: task.openAttemptId, artifactId: "reprint-mobile" },
+              ];
+            return route.fulfill({
+              json: {
+                data: {
+                  attemptId: task.openAttemptId,
+                  artifactId: reprint ? "reprint-mobile" : "final-mobile",
+                },
+              },
+            });
+          }
+          const data =
+            path === taskPath
+              ? task
+              : path === "/api/v1/auth/me"
+                ? {
+                    id: "admin",
+                    role: "ADMIN",
+                    capabilities: ["*"],
+                    emailVerified: true,
+                  }
+                : path === "/api/v1/admin/config" ||
+                    path === "/api/v1/public/config"
+                  ? config
+                  : { items: [] };
+          return route.fulfill({ json: { data } });
+        });
+
+        await page.goto(`${baseURL}/manage/print/mobile-task`);
+        const button = page.getByRole("button", {
+          name: reprint ? "建立补打并记录尝试" : "记录打印尝试并打开 PDF",
+        });
+        if (reprint) {
+          await page.getByLabel("补打原因（必填）").fill("原纸张损坏");
+        } else {
+          const direct = page.getByRole("link", {
+            name: "打开最终 PDF",
+            exact: true,
+          });
+          const opened = page.waitForEvent("popup");
+          await direct.click();
+          const popup = await opened;
+          await expect(popup).toHaveURL(baseURL + pdfPath);
+          await popup.close();
+          expect(writes).toBe(0);
+
+          await button.click();
+          await expect(
+            page.getByRole("alert").filter({ hasText: "测试暂停打印" }),
+          ).toBeVisible();
+          await expect(page).toHaveURL(/\/manage\/print\/mobile-task$/);
+        }
+
+        const requested = page.waitForRequest(
+          (request) => new URL(request.url()).pathname === actionPath,
+        );
+        await button.tap();
+        const request = await requested;
+        try {
+          expect(request.postDataJSON()).toMatchObject(
+            reprint
+              ? { expectedVersion: 12, mode: "WHOLE", reason: "原纸张损坏" }
+              : { expectedVersion: 12, artifactId: "final-mobile" },
+          );
+          await expect(page).toHaveURL(/\/manage\/print\/mobile-task$/);
+          expect(page.context().pages()).toHaveLength(1);
+        } finally {
+          allowRecord();
+        }
+        await expect(page).toHaveURL(baseURL + pdfPath);
+        await expect(
+          page.getByRole("heading", { name: "PDF navigation fixture" }),
+        ).toBeVisible();
+        await page.goBack();
+        await expect(
+          page.getByRole("button", { name: "确认记录当前尝试" }),
+        ).toBeEnabled();
+        await expect(
+          page.getByRole("link", {
+            name: reprint ? "打开补打 PDF" : "打开最终 PDF",
+          }),
+        ).toHaveAttribute("href", pdfPath);
+        expect(writes).toBe(reprint ? 1 : 2);
+      },
+    );
+  }
 });
 
 test("我的订单空状态在整个列表内居中", async ({ page }, info) => {

@@ -7,7 +7,7 @@ import {
 } from "./order-pickup-code";
 import { taskStatus, aggregatePrintStatus } from "../lib/print-state";
 import { useQueries, type QueryFunctionContext } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Link,
   useNavigate,
@@ -1045,6 +1045,7 @@ function useRemote<T>(path: string | null) {
   const [loading, setLoading] = useState(!!path);
   const [error, setError] = useState("");
   const [sequence, setSequence] = useState(0);
+  const reload = useCallback(() => setSequence((value) => value + 1), []);
   useEffect(() => {
     if (!path) {
       setData(null);
@@ -1072,7 +1073,7 @@ function useRemote<T>(path: string | null) {
     data,
     loading,
     error,
-    reload: () => setSequence((value) => value + 1),
+    reload,
   };
 }
 
@@ -1523,6 +1524,28 @@ export function PrintTask() {
   return DEMO ? DemoPrintTask() : <ServerPrintTask />;
 }
 
+function preparePrintPdfNavigation() {
+  // Keep the task in the foreground while a touch browser records the attempt.
+  if (window.matchMedia("(pointer: coarse)").matches) {
+    return {
+      open: (url: string) => {
+        window.location.assign(url);
+        return true;
+      },
+    };
+  }
+  const tab = window.open("about:blank", "_blank");
+  if (tab) tab.opener = null;
+  return {
+    open: (url: string) => {
+      if (!tab || tab.closed) return false;
+      tab.location.href = url;
+      return true;
+    },
+    close: () => tab?.close(),
+  };
+}
+
 function ServerPrintTask() {
   const { id } = useParams();
   const { data: storeData, refresh, toast } = useStore();
@@ -1530,6 +1553,14 @@ function ServerPrintTask() {
     id ? `/admin/print-tasks/${encodeURIComponent(id)}` : null,
   );
   const task = taskState.data;
+  const reloadTask = taskState.reload;
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) reloadTask();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, [reloadTask]);
   const order = task
     ? storeData.orders.find((row) => row.id === task.orderId)
     : undefined;
@@ -1553,7 +1584,6 @@ function ServerPrintTask() {
     "COMPLETED",
   );
   const [attemptId, setAttemptId] = useState("");
-  const [reprintArtifactId, setReprintArtifactId] = useState("");
   const [reprintMode, setReprintMode] = useState<ReproMode>("WHOLE");
   const [sheetIds, setSheetIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -1562,7 +1592,6 @@ function ServerPrintTask() {
     setAttemptId(task?.openAttemptId || "");
   }, [task?.id, task?.openAttemptId]);
   useEffect(() => {
-    setReprintArtifactId("");
     setSheetIds([]);
     setReason("");
     setStartDialog(false);
@@ -1594,6 +1623,9 @@ function ServerPrintTask() {
     );
   const fileName = task.fileName?.trim() || "文件名未记录";
   const orderFile = order?.files.find((item) => item.id === task.fileId);
+  const reprintArtifactId = task.reprints?.find(
+    (reprint) => reprint.attemptId === task.openAttemptId,
+  )?.artifactId;
   const pdfUrl = printAssetUrl(reprintArtifactId || task.artifactId);
   const completed = task.status === "COMPLETED";
   const identification = task.kind === "IDENTIFICATION";
@@ -1625,8 +1657,7 @@ function ServerPrintTask() {
     }
   };
   const startAttempt = async () => {
-    const win = window.open("about:blank", "_blank");
-    if (win) win.opener = null;
+    const pdf = preparePrintPdfNavigation();
     setBusy(true);
     setIssue("");
     try {
@@ -1638,12 +1669,12 @@ function ServerPrintTask() {
         },
       );
       setAttemptId(attempt.attemptId);
-      if (win) win.location.href = pdfUrl;
-      else toast("打印窗口被拦截，请点击“打开最终 PDF”后手动打印并返回确认", "warning");
-      await taskState.reload();
-      await refresh();
+      reloadTask();
+      if (!pdf.open(pdfUrl))
+        toast("打印窗口被拦截，请点击“打开最终 PDF”后手动打印并返回确认", "warning");
+      void refresh();
     } catch (cause) {
-      win?.close();
+      pdf.close?.();
       reportIssue(cause);
     } finally {
       setBusy(false);
@@ -1711,8 +1742,7 @@ function ServerPrintTask() {
       "实际打印结果已记录",
     );
   const submitReprint = async () => {
-    const win = window.open("about:blank", "_blank");
-    if (win) win.opener = null;
+    const pdf = preparePrintPdfNavigation();
     setBusy(true);
     setIssue("");
     try {
@@ -1728,16 +1758,15 @@ function ServerPrintTask() {
           reason,
         ),
       });
-      setReprintArtifactId(result.artifactId);
       setAttemptId(result.attemptId);
-      const url = printAssetUrl(result.artifactId);
-      if (win) win.location.href = url;
-      else toast("补打窗口被拦截，请点击上方补打 PDF 手动打印", "warning");
-      await taskState.reload();
-      await refresh();
-      toast("补打已建立，请打印补打 PDF 后确认结果");
+      reloadTask();
+      if (pdf.open(printAssetUrl(result.artifactId)))
+        toast("补打已建立，请打印补打 PDF 后确认结果");
+      else
+        toast("补打窗口被拦截，请点击上方补打 PDF 手动打印", "warning");
+      void refresh();
     } catch (cause) {
-      win?.close();
+      pdf.close?.();
       reportIssue(cause);
     } finally {
       setBusy(false);
@@ -1826,7 +1855,8 @@ function ServerPrintTask() {
               </a>
               {!task.openAttemptId && !attemptId && (
                 <Button
-                  disabled={completed || busy || refundLocked || !identificationCanPrint}
+                  busy={busy}
+                  disabled={completed || refundLocked || !identificationCanPrint}
                   onClick={startAttempt}
                 >
                   记录打印尝试并打开 PDF
