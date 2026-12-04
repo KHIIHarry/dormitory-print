@@ -1,3 +1,4 @@
+import { workRank } from "../lib/work-queue";
 import { SearchSuggestions } from "../components/search-suggestions";
 import "./production.css";
 import {
@@ -136,11 +137,13 @@ function useProductionOrders(
   orders: Order[],
   requiredFiles: { orderId: string; fileId: string }[],
   loadingOrders: boolean,
+  requireFiles = true,
 ) {
   const byId = new Map(orders.map((order) => [order.id, order]));
   const missingOrderIds = new Set<string>();
   for (const { orderId, fileId } of requiredFiles) {
-    if (!byId.get(orderId)?.files?.some((file) => file.id === fileId))
+    const order = byId.get(orderId);
+    if (!order || (requireFiles && !order.files?.some((file) => file.id === fileId)))
       missingOrderIds.add(orderId);
   }
   const results = useQueries({
@@ -185,8 +188,9 @@ function DemoPrintCenter() {
           .includes(search.toLowerCase()),
     );
   const sortedTasks = [...tasks].sort((a, b) => {
-    const byCompletion = Number(a.orderComplete) - Number(b.orderComplete);
-    if (byCompletion || view !== "type") return byCompletion;
+    const byPriority = workRank(a.orderComplete, a.o.priority) -
+      workRank(b.orderComplete, b.o.priority);
+    if (byPriority || view !== "type") return byPriority;
     return (a.f.segments[0]?.colorMode || "").localeCompare(
       b.f.segments[0]?.colorMode || "",
     );
@@ -682,14 +686,14 @@ function DemoPrintTask() {
     </>
   );
 }
-function bindingQueueRank(status: string, printStatus: string, readOnly = false) {
-  if (readOnly || status === "COMPLETED") return 2;
-  return printStatus === "COMPLETED" ? 0 : 1;
+function bindingQueueRank(status: string, printStatus: string, priority?: boolean, readOnly = false) {
+  const finished = readOnly || status === "COMPLETED";
+  return workRank(finished, priority) * 2 + Number(!finished && printStatus !== "COMPLETED");
 }
 
-function packingQueueRank(status: string, ready: boolean) {
-  if (status === "PACKED") return 2;
-  return ready ? 0 : 1;
+function packingQueueRank(status: string, ready: boolean, priority?: boolean) {
+  const finished = status === "PACKED";
+  return workRank(finished, priority) * 2 + Number(!finished && !ready);
 }
 
 function DemoBindingCenter() {
@@ -709,8 +713,8 @@ function DemoBindingCenter() {
       o.files.filter((f) => f.bindingType !== "NONE").map((f) => ({ o, f })),
     )
     .sort((a, b) =>
-      bindingQueueRank(a.f.bindingStatus, a.f.printStatus) -
-      bindingQueueRank(b.f.bindingStatus, b.f.printStatus),
+      bindingQueueRank(a.f.bindingStatus, a.f.printStatus, a.o.priority) -
+      bindingQueueRank(b.f.bindingStatus, b.f.printStatus, b.o.priority),
     );
   return (
     <>
@@ -871,8 +875,8 @@ function DemoPackingCenter() {
     )
     .map((order) => ({ order, ready: canPack(order.files) }))
     .sort((a, b) =>
-      packingQueueRank(a.order.packingStatus, a.ready) -
-      packingQueueRank(b.order.packingStatus, b.ready),
+      packingQueueRank(a.order.packingStatus, a.ready, a.order.priority) -
+      packingQueueRank(b.order.packingStatus, b.ready, b.order.priority),
     );
   return (
     <>
@@ -1134,7 +1138,7 @@ const orderPrintStates = [
 ] as const;
 
 function ServerPrintCenter() {
-  const { data, toast } = useStore();
+  const { data, toast, resources } = useStore();
   const [params] = useSearchParams();
   const selectedOrderId = params.get("order");
   const [opened, setOpened] = useState(
@@ -1174,9 +1178,14 @@ function ServerPrintCenter() {
     return () => window.clearTimeout(timer);
   }, [pendingJobs, queue.loading, queue.error, refreshQueue]);
 
+  const orderById = useProductionOrders(
+    data.orders,
+    [...(queue.data?.tasks ?? []), ...(historicalQueue.data?.tasks ?? [])],
+    !!resources?.orders?.loading,
+    false,
+  );
   const orders = useMemo(() => {
     const tasksByOrder = new Map<string, PrintTaskView[]>();
-    const orderById = new Map(data.orders.map((order) => [order.id, order]));
     for (const task of [
       ...(historicalQueue.data?.tasks.filter(
         (task) => task.orderId === historicalOrderId,
@@ -1240,18 +1249,20 @@ function ServerPrintCenter() {
         attempted,
         exception,
         progress,
+        priority: sorted[0].orderPriority ?? order?.priority,
       };
     })
       .filter((order) => !campus || order.campus?.id === campus)
       .sort(
         (a, b) =>
-          Number(a.progress === "COMPLETED") - Number(b.progress === "COMPLETED"),
+          workRank(a.progress === "COMPLETED", a.priority) -
+          workRank(b.progress === "COMPLETED", b.priority),
       );
   }, [
     campus,
     data.buildings,
     data.campuses,
-    data.orders,
+    orderById,
     historicalOrderId,
     historicalQueue.data?.tasks,
     pendingJobs,
@@ -2110,8 +2121,8 @@ function ServerBindingCenter() {
       return campusOfOrder(storeData.campuses, storeData.buildings, order)?.id === campus;
     })
     .sort((a, b) =>
-      bindingQueueRank(a.status, a.printStatus, a.readOnly) -
-      bindingQueueRank(b.status, b.printStatus, b.readOnly),
+      bindingQueueRank(a.status, a.printStatus, a.orderPriority ?? orders.get(a.orderId)?.priority, a.readOnly) -
+      bindingQueueRank(b.status, b.printStatus, b.orderPriority ?? orders.get(b.orderId)?.priority, b.readOnly),
     );
   const complete = async (task: BindingTaskView) => {
     setBusyId(task.id);
@@ -2290,8 +2301,8 @@ function ServerPackingCenter() {
       return campusOfOrder(data.campuses, data.buildings, order)?.id === campus;
     })
     .sort((a, b) =>
-      packingQueueRank(a.status, a.checklist.blockers.length === 0) -
-      packingQueueRank(b.status, b.checklist.blockers.length === 0),
+      packingQueueRank(a.status, a.checklist.blockers.length === 0, a.orderPriority ?? orders.get(a.orderId)?.priority) -
+      packingQueueRank(b.status, b.checklist.blockers.length === 0, b.orderPriority ?? orders.get(b.orderId)?.priority),
     );
   return (
     <>

@@ -26,6 +26,7 @@ from app.core import (
     touch,
 )
 from app.db import get_db
+from app.work_queue import order_priority, work_rank
 from app.models import (
     Artifact,
     Asset,
@@ -949,6 +950,7 @@ def _task_dto(
     return PrintTaskDTO(
         id=task.id,
         order_id=task.order_id,
+        order_priority=order_priority(order) if order else False,
         pickup_code=order.pickup_code if order else '',
         admin_pickup=admin_order_pickup(order, actor) if actor and order else None,
         file_id=task.file_id or '',
@@ -1005,6 +1007,7 @@ def _binding_dto(db, task: BindingTask, actor: Actor | None = None, order: Order
     return BindingTaskDTO(
         id=task.id,
         order_id=task.order_id,
+        order_priority=order_priority(order) if order else False,
         pickup_code=order.pickup_code if order else '',
         admin_pickup=admin_order_pickup(order, actor) if actor and order else None,
         file_id=task.file_id,
@@ -1022,6 +1025,7 @@ def _packing_dto(db, order: Order, packing: PackingTask, actor: Actor | None = N
     return PackingTaskDTO(
         id=packing.id,
         order_id=order.id,
+        order_priority=order_priority(order),
         pickup_code=order.pickup_code,
         admin_pickup=admin_order_pickup(order, actor) if actor else None,
         status=packing.status,
@@ -1106,7 +1110,13 @@ def list_print_tasks(
         rows.append((task, order))
     order_positions = {order_id: position for position, order_id in
                        enumerate(dict.fromkeys(order.id for _, order in rows))}
-    rows.sort(key=lambda row: (order_positions[row[1].id], row[0].file_id is not None))
+    unfinished = {order.id for task, order in rows
+                  if task.file_id is not None and task.status != 'COMPLETED'}
+    rows.sort(key=lambda row: (
+        work_rank(row[1].id not in unfinished, order_priority(row[1])),
+        order_positions[row[1].id],
+        row[0].file_id is not None,
+    ))
     names = _original_file_names(db, list(files.values()))
     tasks = [
         _task_dto(db, task, order, files.get(task.file_id), names.get(task.file_id, ''), actor=actor)
@@ -1605,6 +1615,10 @@ def list_binding_tasks(
             continue
         view = _binding_dto(db, task, actor, order)
         tasks.append(view.model_copy(update={'read_only': not in_queue}))
+    tasks.sort(key=lambda task: (
+        work_rank(task.read_only or task.status == 'COMPLETED', task.order_priority),
+        task.print_status != 'COMPLETED',
+    ))
     return ok(BindingQueueDTO(tasks=tasks))
 
 
@@ -1706,6 +1720,10 @@ def list_packing_tasks(
         if order.status not in PRODUCTION_STATUSES:
             continue
         tasks.append(_packing_dto(db, order, packing, actor))
+    tasks.sort(key=lambda task: (
+        work_rank(task.status == 'PACKED', task.order_priority),
+        bool(task.checklist.blockers),
+    ))
     return ok(PackingQueueDTO(tasks=tasks))
 
 

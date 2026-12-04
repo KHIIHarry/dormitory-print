@@ -115,8 +115,12 @@ export function BatchProof({
   const selectedOrders = orders.filter(
     (order) => chosen.includes(order.id) && !blockersFor(order).length,
   );
-  const firstSelected = selectedOrders[0];
-  const anchorAssignment = firstSelected ? assignmentIdFor(firstSelected) : "";
+  // Photo ownership follows the same order ID even if the execution queue is reprioritized.
+  const photoAnchor = selectedOrders.reduce<DeliveryOrderView | undefined>(
+    (first, order) => !first || order.id < first.id ? order : first,
+    undefined,
+  );
+  const anchorAssignment = photoAnchor ? assignmentIdFor(photoAnchor) : "";
 
   const identity = staff?.id || (DEMO ? "demo" : null);
   const photoDraft = useDeliveryPhotos(

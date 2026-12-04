@@ -1,3 +1,4 @@
+import { batchWorkRank, deliveryOrderWorkRank } from "../lib/work-queue";
 import { formatDisplayTime } from "../lib/display-format";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -107,7 +108,7 @@ export function CourierHome() {
           hasCourierTasks(batch) &&
           batch.date === date &&
           (!status || batch.status === status),
-      )
+      ).sort((a, b) => batchWorkRank(a, data.orders) - batchWorkRank(b, data.orders))
     : [];
   const orderCount = batches.reduce(
     (total, batch) => total + batch.orderIds.length,
@@ -288,6 +289,10 @@ export function CourierBatch() {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
   const [proofBuilding, setProofBuilding] = useState<string | null>(null);
+  const proofPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (proofBuilding) proofPanel.current?.scrollIntoView({ block: "nearest" });
+  }, [proofBuilding]);
   const batch = data.batches.find(
     (b) =>
       b.id === id && hasCourierTasks(b) && (role === "ADMIN" || !DEMO || b.courierId === "staff-2"),
@@ -298,8 +303,24 @@ export function CourierBatch() {
   if (!batch) return <UnavailableCourierTask title="该批次暂无可访问任务" />;
   const adminCapable = canAdminDeliver(role, staff?.capabilities);
   const mayDeliver = role !== "ADMIN" || adminCapable;
-  const orders = data.orders.filter((o) => batch.orderIds.includes(o.id));
-  const buildings = Array.from(new Set(orders.map((o) => o.locationId)));
+  const orders = data.orders.filter((o) => batch.orderIds.includes(o.id))
+    .sort((a, b) => deliveryOrderWorkRank(a) - deliveryOrderWorkRank(b));
+  const groups = new Map<string, { buildingId: string; orders: Order[]; showProof: boolean }>();
+  const activeBuildings = new Set<string>();
+  for (const order of orders) {
+    const rank = deliveryOrderWorkRank(order);
+    const buildingId = order.locationId;
+    const key = `${rank}:${buildingId}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.orders.push(order);
+    } else {
+      const showProof = rank < 2 && !activeBuildings.has(buildingId);
+      groups.set(key, { buildingId, orders: [order], showProof });
+      if (showProof) activeBuildings.add(buildingId);
+    }
+  }
+  const proofOrder = orders.find((order) => order.locationId === proofBuilding);
   const start = async () => {
     if (starting) return;
     setStarting(true);
@@ -371,18 +392,30 @@ export function CourierBatch() {
       {batch.status === "DELIVERING" && startError ? (
         <Notice type="error" reveal>{startError}</Notice>
       ) : null}
-      {buildings.map((buildingId) => {
-        const buildingOrders = orders.filter(
-          (o) => o.locationId === buildingId,
-        );
+      {batch.status === "DELIVERING" && proofBuilding && proofOrder && (
+        <div ref={proofPanel}>
+          <BatchProof
+            key={`${batch.id}:${proofBuilding}:${batch.publicationWithdrawnAt || ""}`}
+            batchId={batch.id}
+            buildingId={proofBuilding}
+            buildingName={courierBuildingName(proofOrder, data.buildings)}
+            role={role || "COURIER"}
+            limits={locationLimits(data.config)}
+            onClose={() => setProofBuilding(null)}
+            onConfirmed={refresh}
+          />
+        </div>
+      )}
+      {Array.from(groups, ([key, { buildingId, orders: buildingOrders, showProof }]) => {
         const buildingName = courierBuildingName(buildingOrders[0], data.buildings);
         return (
-          <section className="courier-building-group" key={buildingId}>
+          <section className="courier-building-group" key={key}>
             <h2>
               <MapPin size={19} />
               {buildingName}
               <span>{buildingOrders.length} 单</span>
-              {batch.status === "DELIVERING" && !DEMO && mayDeliver ? (
+              {(showProof || (proofBuilding === buildingId && !activeBuildings.has(buildingId))) &&
+              batch.status === "DELIVERING" && !DEMO && mayDeliver ? (
                 <Button
                   variant="secondary"
                   className="courier-batch-proof-toggle"
@@ -426,20 +459,6 @@ export function CourierBatch() {
                 </div>
               </Link>
             ))}
-            {batch.status === "DELIVERING" && proofBuilding === buildingId ? (
-              <BatchProof
-                key={`${batch.id}:${buildingId}:${batch.publicationWithdrawnAt || ""}`}
-                batchId={batch.id}
-                buildingId={buildingId}
-                buildingName={buildingName}
-                role={role || "COURIER"}
-                limits={locationLimits(data.config)}
-                onClose={() => setProofBuilding(null)}
-                onConfirmed={async () => {
-                  await refresh();
-                }}
-              />
-            ) : null}
           </section>
         );
       })}

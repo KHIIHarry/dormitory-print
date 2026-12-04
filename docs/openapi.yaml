@@ -2561,6 +2561,11 @@
             ],
             "title": "Groupid"
           },
+          "hasPriorityOrders": {
+            "default": false,
+            "title": "Haspriorityorders",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -2917,6 +2922,11 @@
           "orderId": {
             "title": "Orderid",
             "type": "string"
+          },
+          "orderPriority": {
+            "default": false,
+            "title": "Orderpriority",
+            "type": "boolean"
           },
           "orderStatus": {
             "default": "",
@@ -6340,6 +6350,11 @@
           "pickupCode": {
             "title": "Pickupcode",
             "type": "string"
+          },
+          "priority": {
+            "default": false,
+            "title": "Priority",
+            "type": "boolean"
           },
           "productionSummary": {
             "anyOf": [
@@ -12494,6 +12509,11 @@
             "title": "Orderid",
             "type": "string"
           },
+          "orderPriority": {
+            "default": false,
+            "title": "Orderpriority",
+            "type": "boolean"
+          },
           "orderStatus": {
             "default": "",
             "title": "Orderstatus",
@@ -14165,6 +14185,11 @@
           "orderId": {
             "title": "Orderid",
             "type": "string"
+          },
+          "orderPriority": {
+            "default": false,
+            "title": "Orderpriority",
+            "type": "boolean"
           },
           "orderStatus": {
             "default": "",

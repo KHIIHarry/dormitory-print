@@ -410,18 +410,10 @@ for (const surface of [
         page.locator(".admin-detail-banner .identification-progress"),
       ).toHaveText("订单识别页面进度 0/2");
     if (surface === "print") {
-      await expect(
-        page
-          .locator(".print-order-card")
-          .first()
-          .locator(".identification-progress"),
-      ).toHaveText("识别页 2/2");
-      await expect(
-        page
-          .locator(".print-order-card")
-          .nth(1)
-          .locator(".identification-progress"),
-      ).toHaveCount(0);
+      const cards = page.locator(".print-order-card");
+      await expect(cards.first().locator(".order-guest-icon")).toBeVisible();
+      await expect(cards.first().locator(".identification-progress")).toHaveCount(0);
+      await expect(cards.nth(1).locator(".identification-progress")).toHaveText("识别页 2/2");
     }
     for (const width of [320, 375, 390, 430, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
@@ -797,14 +789,15 @@ test("order management distinguishes print, binding, packing and delivery stages
   ] as const;
   await mount(page, "orders", false, states);
   const rows = page.locator("tbody tr");
-  await expect(rows.nth(0).locator(".badge")).toHaveText("待打印");
-  await expect(rows.nth(1).locator(".badge")).toHaveText("待装袋");
+  await expect(rows.nth(0).locator(".order-priority-star")).toBeVisible();
+  await expect(rows.nth(0).locator(".badge")).toHaveText("待装袋");
+  await expect(rows.nth(1).locator(".badge")).toHaveText("待打印");
   await expect(rows.nth(2).locator(".badge")).toHaveText("待装订");
   await expect(rows.nth(3).locator(".badge")).toHaveText("待配送");
   const filter = page.getByRole("combobox", { name: "订单状态" });
   await filter.selectOption({ label: "生产中" });
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(1).locator(".badge")).toHaveText("待装袋");
+  await expect(rows.nth(0).locator(".badge")).toHaveText("待装袋");
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     const metrics = await filter.evaluate((control) => {

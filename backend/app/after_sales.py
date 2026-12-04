@@ -3,13 +3,15 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field, StrictInt, model_validator
-from sqlalchemy import case as sql_case, func, select
+from sqlalchemy import func, select
 
 from .commerce import add_history, quote_view
 from .core import Actor, AdminOrderPickup, DTO, DomainError, Envelope, actor_dep, admin_order_pickup, audit, authorize_order, lock, ok, require_admin, touch
 from .db import get_db
 from .models import (AfterSale, BindingTask, BusinessException, DeliveryAssignment, DeliveryBatch, DeliveryProof,
     DeliverySlot, Order, PackingTask, PrintAttempt, PrintTask, Quote, Refund, utcnow)
+
+from .work_queue import order_work_rank_sql
 
 router=APIRouter()
 OPEN_STATUSES=('REQUESTED','REVIEW_PENDING','REFUND_APPROVED','REPRINTING','REPRINT_READY')
@@ -201,12 +203,14 @@ def customer_list(order_id:str,db=Depends(get_db),actor:Actor=Depends(actor_dep)
 @router.get('/admin/after-sales',response_model=Envelope[AdminCaseList])
 def admin_list(status:str|None=None,limit:int=Query(default=50,ge=1,le=100),db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     require_admin(actor,'payment.manage')
-    query=select(AfterSale).where(AfterSale.deleted_at.is_(None))
-    if status:query=query.where(AfterSale.status==status)
-    priority=sql_case((AfterSale.status.in_(OPEN_STATUSES),0),else_=1)
-    cases=list(db.scalars(query.order_by(priority,AfterSale.created_at.desc(),AfterSale.id).limit(limit)))
-    orders={order.id:order for order in db.scalars(select(Order).where(Order.id.in_({case.order_id for case in cases})))}
-    return ok({'items':[case_view(row,True,db=db,actor=actor,order=orders.get(row.order_id)) for row in cases],'nextCursor':None})
+    query = select(AfterSale, Order).outerjoin(Order, AfterSale.order_id == Order.id).where(
+        AfterSale.deleted_at.is_(None))
+    if status:
+        query = query.where(AfterSale.status == status)
+    rank = order_work_rank_sql(AfterSale.status.notin_(OPEN_STATUSES))
+    cases = db.execute(query.order_by(rank, AfterSale.created_at.desc(), AfterSale.id).limit(limit))
+    return ok({'items': [case_view(case, True, db=db, actor=actor, order=order) for case, order in cases],
+               'nextCursor': None})
 
 
 @router.get('/after-sales/{case_id}',response_model=Envelope[CaseView])

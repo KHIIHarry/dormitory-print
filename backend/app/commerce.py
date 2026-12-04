@@ -20,6 +20,7 @@ from .models import (AccessGrant, Account, Artifact, Asset, AuditLog, BindingTas
 from .growth_schemas import QuoteDTO
 from .mail_schemas import OrderEmailView
 from .supplementary_schemas import SupplementarySummaryDTO
+from .work_queue import FINISHED_ORDER_STATUSES, order_priority, order_work_rank, order_work_rank_sql
 
 router=APIRouter()
 STATUS=Literal['PENDING_CONFIRMATION','PENDING_PRINT','READY_FOR_DELIVERY','DELIVERING','DELIVERED','CANCELLED','DELIVERY_EXCEPTION']
@@ -613,7 +614,7 @@ def order_view(db,order,actor):
         'addressReview':bool(order.address_review or (assignment and assignment.address_review)),
         'actualStartedAt':order.actual_started_at.isoformat() if order.actual_started_at else None,'refundLocked':order.refund_locked,
         'note':order.note if actor.staff_role=='ADMIN' else '', 'customerNote':order.customer_note,
-        'priority':bool(data.get('priority',False)),'batchId':assignment.batch_id if assignment else None,
+        'priority':order_priority(order),'batchId':assignment.batch_id if assignment else None,
         'deliveryAssignmentId':assignment.id if assignment else None,'settlement':settlement,'proof':proof_view,
         'history':order_history(db,order),'allowedActions':actions,'blockers':blockers,'supplementary':extra_summary}
 
@@ -799,17 +800,38 @@ def _order_list(db,actor,admin=False,cursor=None,limit=50,**filters):
                                 Order.nickname.ilike(pattern), filename_matches))
     if filters.get('batch'):
         query=query.where(Order.id.in_(select(DeliveryAssignment.order_id).where(DeliveryAssignment.batch_id==filters['batch'],DeliveryAssignment.active.is_(True))))
+    rank = order_work_rank_sql(Order.status.in_(FINISHED_ORDER_STATUSES)) if admin else None
     if cursor:
-        anchor=db.get(Order,cursor)
+        anchor_id = cursor
+        saved_rank = None
+        if admin:
+            rank_text, separator, order_id = cursor.partition(':')
+            if separator and rank_text in ('0', '1', '2'):
+                saved_rank, anchor_id = int(rank_text), order_id
+        anchor = db.get(Order, anchor_id)
         if anchor:
-            query=query.where(or_(Order.created_at<anchor.created_at,and_(Order.created_at==anchor.created_at,Order.id<anchor.id)))
-    rows=list(db.scalars(query.order_by(Order.created_at.desc(),Order.id.desc()).limit(limit+1)))
+            older = or_(Order.created_at < anchor.created_at,
+                        and_(Order.created_at == anchor.created_at, Order.id < anchor.id))
+            if rank is not None:
+                # The anchor may be delivered or reprioritized after the page was read.
+                anchor_rank = saved_rank if saved_rank is not None else order_work_rank(anchor)
+                older = and_(Order.id != anchor.id,
+                             or_(rank > anchor_rank, and_(rank == anchor_rank, older)))
+            query = query.where(older)
+    sort = [Order.created_at.desc(), Order.id.desc()]
+    if rank is not None:
+        sort.insert(0, rank)
+    rows = list(db.scalars(query.order_by(*sort).limit(limit + 1)))
     items=[]
     for row in rows[:limit]:
         try:items.append(order_view(db,row,actor))
         except DomainError as error:
             if error.status!=404:raise
-    return {'items':items,'nextCursor':rows[limit-1].id if len(rows)>limit else None}
+    next_cursor = None
+    if len(rows) > limit:
+        anchor = rows[limit - 1]
+        next_cursor = f'{order_work_rank(anchor)}:{anchor.id}' if admin else anchor.id
+    return {'items': items, 'nextCursor': next_cursor}
 
 
 def require_order_admin(actor):

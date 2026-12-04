@@ -455,6 +455,7 @@ export type PrintTaskView = {
   adminPickup?: AdminOrderPickup | null;
   id: string;
   orderId: string;
+  orderPriority?: boolean;
   pickupCode: string;
   fileId: string;
   fileName: string;
@@ -494,6 +495,7 @@ export type BindingTaskView = {
   adminPickup?: AdminOrderPickup | null;
   id: string;
   orderId: string;
+  orderPriority?: boolean;
   pickupCode: string;
   fileId: string;
   fileName: string;
@@ -521,6 +523,7 @@ export type PackingTaskView = {
   adminPickup?: AdminOrderPickup | null;
   id: string;
   orderId: string;
+  orderPriority?: boolean;
   pickupCode: string;
   status: string;
   checklistVersion: number;

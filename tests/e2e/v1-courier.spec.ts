@@ -73,6 +73,7 @@ type CourierState = {
   singleProofStatus: number;
   batches?: Record<string, unknown>[];
   batchUnavailable?: boolean;
+  batchOrderIds?: string[];
 };
 
 const envelope = (data: unknown) => ({ data, requestId: "e2e-courier" });
@@ -134,7 +135,7 @@ const batch = (state: CourierState) => ({
   time: "19:00 – 20:00",
   courierId: "staff-2",
   status: state.batchStatus,
-  orderIds: ["ORD-1", "ORD-2"],
+  orderIds: state.batchOrderIds ?? ["ORD-1", "ORD-2"],
   version: state.batchVersion,
   publicationWithdrawnAt: state.publicationWithdrawnAt,
 });
@@ -1157,4 +1158,49 @@ test("offline capture is retained across reload and retries the saved photo", as
   expect(state.calls.find((call) => call.path === "/courier/orders/ORD-1/proof" && call.method === "POST")?.body).toMatchObject({
     photoAssetId: "asset-1", photoAssetIds: ["asset-1", "asset-2"],
   });
+});
+
+test("courier queues keep unfinished priority batches and orders above completed work", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-30T16:30:00Z"));
+  const state = initialState("DELIVERING");
+  state.batchOrderIds = ["ORD-1", "ORD-2", "ORD-3"];
+  const current = { ...batch(state), date: "2026-10-31" };
+  state.batches = [
+    { ...current, id: "done", name: "早间已完成批次", status: "COMPLETED", hasPriorityOrders: true },
+    { ...current, id: "regular", name: "普通待配送批次" },
+    { ...current, name: "优先待配送批次", hasPriorityOrders: true },
+  ];
+  state.orders = [
+    courierOrder("ORD-1", "assignment-1", "DELIVERED", { pickupCode: "FIN01", priority: true }),
+    courierOrder("ORD-2", "assignment-2", "DELIVERING", { pickupCode: "REG01" }),
+    courierOrder("ORD-3", "assignment-3", "DELIVERING", { pickupCode: "URG01", priority: true }),
+  ];
+  await installApi(page, state);
+  await page.goto(appUrl("/courier/"));
+  const batchLinks = page.locator('a[href^="/courier/batches/"]');
+  await expect(batchLinks).toHaveCount(3);
+  await expect(batchLinks.nth(0)).toContainText("优先待配送批次");
+  await expect(batchLinks.nth(1)).toContainText("普通待配送批次");
+  await expect(batchLinks.nth(2)).toContainText("早间已完成批次");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    await page.screenshot({ path: info.outputPath(`courier-priority-${width}.png`) });
+  }
+
+  await batchLinks.nth(0).click();
+  const orderLinks = page.locator('a.courier-order');
+  await expect(orderLinks).toHaveCount(3);
+  await expect(orderLinks.nth(0)).toContainText("URG01");
+  await expect(orderLinks.nth(1)).toContainText("REG01");
+  await expect(orderLinks.nth(2)).toContainText("FIN01");
+  const proofButton = page.getByRole("button", { name: "批量送达本楼栋" });
+  await expect(proofButton).toHaveCount(1);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    await page.screenshot({ path: info.outputPath(`courier-priority-orders-${width}.png`) });
+  }
 });

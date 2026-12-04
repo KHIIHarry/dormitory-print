@@ -36,6 +36,8 @@ from .core import (
     touch,
 )
 from .db import get_db
+from .work_queue import (FINISHED_BATCH_STATUSES, FINISHED_ORDER_STATUSES, order_priority,
+                         order_work_rank_sql, work_rank)
 from .campuses import (
     admin_campuses_data,
     admin_map_data,
@@ -430,6 +432,15 @@ def _batch_has_delivered(db, batch: DeliveryBatch) -> bool:
                      .limit(1)) is not None
 
 
+def _delivery_work_rank(assignment: DeliveryAssignment, order: Order) -> int:
+    finished = assignment.status in ('DELIVERED', 'CANCELLED') or order.status in FINISHED_ORDER_STATUSES
+    return work_rank(finished, order_priority(order))
+
+
+def _batch_work_rank(batch: dict) -> int:
+    return work_rank(batch['status'] in FINISHED_BATCH_STATUSES, batch['hasPriorityOrders'])
+
+
 def _batch_view(db, batch: DeliveryBatch, *, courier_tasks: list[tuple[DeliveryAssignment, Order]] | None = None) -> dict:
     tasks = courier_tasks if courier_tasks is not None else [
         (assignment, db.get(Order, assignment.order_id))
@@ -445,11 +456,14 @@ def _batch_view(db, batch: DeliveryBatch, *, courier_tasks: list[tuple[DeliveryA
     campus = db.get(Campus, batch.campus_id) if batch.campus_id else None
     prepared = 0
     delivered = 0
-    for _assignment, order in tasks:
+    has_priority_orders = False
+    for assignment, order in tasks:
         if order is not None:
             if not _order_blockers(db, order):
                 prepared += 1
             delivered += int(order.status == 'DELIVERED')
+            if not order.deleted_at and _delivery_work_rank(assignment, order) == 0:
+                has_priority_orders = True
     paid = len(assignments)
     slot = slot or (db.get(DeliverySlot, batch.slot_id) if batch.slot_id else None)
     unassigned = 0
@@ -503,6 +517,7 @@ def _batch_view(db, batch: DeliveryBatch, *, courier_tasks: list[tuple[DeliveryA
         'sealReason': batch.seal_reason or '',
         'paidCount': paid,
         'deliveredCount': delivered,
+        'hasPriorityOrders': has_priority_orders and batch.status not in FINISHED_BATCH_STATUSES,
         'preparedCount': prepared,
         'unpreparedCount': max(0, paid - prepared),
         'unassignedCount': unassigned,
@@ -1533,7 +1548,8 @@ def admin_batches(status: str | None = None, courier_id: str | None = None,
     batches = list(db.scalars(query.order_by(DeliveryBatch.starts_at, DeliveryBatch.id)))
     if date:
         batches = [batch for batch in batches if to_shanghai_date(batch.starts_at) == date]
-    return ok({'items': [_batch_view(db, batch) for batch in batches]})
+    views = [_batch_view(db, batch) for batch in batches]
+    return ok({'items': sorted(views, key=_batch_work_rank)})
 
 
 @router.get('/admin/batches/{batch_id}', response_model=Envelope[BatchView])
@@ -2928,7 +2944,8 @@ def courier_batches(date: date_type | None = None, status: CourierBatchStatus | 
     batches: dict[str, tuple[DeliveryBatch, list[tuple[DeliveryAssignment, Order]]]] = {}
     for batch, assignment, order in db.execute(query.order_by(DeliveryBatch.starts_at, DeliveryBatch.id, Order.id)):
         batches.setdefault(batch.id, (batch, []))[1].append((assignment, order))
-    return ok({'items': [_batch_view(db, batch, courier_tasks=tasks) for batch, tasks in batches.values()]})
+    views = [_batch_view(db, batch, courier_tasks=tasks) for batch, tasks in batches.values()]
+    return ok({'items': sorted(views, key=_batch_work_rank)})
 
 
 @router.get('/courier/batches/{batch_id}', response_model=Envelope[CourierBatchDetailView],
@@ -2940,6 +2957,7 @@ def courier_batch(batch_id: str, db=Depends(get_db), actor: Actor = Depends(acto
         raise DomainError('NOT_FOUND', '批次不存在或不可访问', 404)
     batch = rows[0][0]
     tasks = [(assignment, order) for _, assignment, order in rows]
+    tasks.sort(key=lambda item: _delivery_work_rank(*item))
     return ok({'batch': _batch_view(db, batch, courier_tasks=tasks),
                'orders': [delivery_order_view(db, order, actor, assignment=assignment)
                           for assignment, order in tasks]})
@@ -3471,14 +3489,16 @@ def admin_exceptions(status: str | None = None, order_id: str | None = None,
                      type: str | None = None, db=Depends(get_db),
                      actor: Actor = Depends(actor_dep)):
     require_admin(actor, 'delivery.manage')
-    query = select(BusinessException).where(visible_admin_exception())
+    query = select(BusinessException).outerjoin(Order, BusinessException.order_id == Order.id).where(
+        visible_admin_exception())
     if status:
         query = query.where(BusinessException.status == status)
     if order_id:
         query = query.where(BusinessException.order_id == order_id)
     if type:
         query = query.where(BusinessException.type == type)
-    rows = list(db.scalars(query.order_by(BusinessException.created_at.desc())))
+    rank = order_work_rank_sql(BusinessException.status.notin_(('OPEN', 'IN_PROGRESS')))
+    rows = list(db.scalars(query.order_by(rank, BusinessException.created_at.desc(), BusinessException.id)))
     return ok({'items': [_exception_view(row) for row in rows]})
 
 
@@ -3622,6 +3642,7 @@ def delivery_order_view(db, order: Order, actor: Actor, *, assignment: DeliveryA
         'version': order.version,
         'pickupCode': order.pickup_code,
         'status': order.status,
+        'priority': order_priority(order),
         'nickname': order.nickname,
         'phone': order.phone,
         'customerNote': order.customer_note or None,

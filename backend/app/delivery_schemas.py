@@ -798,6 +798,7 @@ class BatchView(DTO):
     seal_reason: str = ''
     paid_count: int = 0
     delivered_count: int = 0
+    has_priority_orders: bool = False
     prepared_count: int = 0
     unprepared_count: int = 0
     unassigned_count: int = 0
@@ -892,6 +893,7 @@ class DeliveryOrderView(DTO):
     version: int
     pickup_code: str
     status: str
+    priority: bool = False
     nickname: str | None = None
     phone: str | None = None
     customer_note: str | None = None

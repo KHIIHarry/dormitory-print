@@ -70,6 +70,11 @@ async function fixture(
         window.fixture.orderReads.push(id);
         return window.fixture.orderDetails[id];
       }
+      if(path.startsWith('/admin/orders?batch=') && window.fixture.batchMemberPages) {
+        const cursor=new URL(path, location.origin).searchParams.get('cursor');
+        window.fixture.calls.push({path});
+        return window.fixture.batchMemberPages[cursor || 'first'];
+      }
       if(path.includes('/admin/orders')) return {items:window.fixture.orders || []};
       if(path==='/admin/couriers') return {items:[{id:'c1',name:'配送员甲',role:'COURIER',enabled:true,status:'ACTIVE'}]};
       if(path==='/admin/binding-tasks') return {tasks:[
@@ -1558,4 +1563,28 @@ test("withdrawing a started batch requires confirmation and sends its version", 
       path: "/admin/batches/source/withdraw-publication",
       body: { expectedVersion: 5, confirmNoHandover: true, reason: "" },
     });
+});
+
+
+test("dispatch loads batch members beyond the general order page and sinks delivered orders", async ({ page }) => {
+  await fixture(page, "detail");
+  await page.evaluate(() => {
+    const state = (window as any).fixture;
+    const regular = state.data.orders[0];
+    const urgent = { ...regular, id: "urgent", pickupCode: "URG11", priority: true };
+    const delivered = { ...regular, id: "delivered", pickupCode: "FIN11", status: "DELIVERED", priority: true };
+    state.batchMemberPages = {
+      first: { items: [urgent], nextCursor: "0:urgent" },
+      "0:urgent": { items: [delivered], nextCursor: null },
+    };
+    state.data.batches[0].orderIds = [delivered.id, regular.id, urgent.id];
+    state.refresh();
+  });
+  const rows = page.locator(".batch-orders tbody tr");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("URG11");
+  await expect(rows.nth(1)).toContainText("P1");
+  await expect(rows.nth(2)).toContainText("FIN11");
+  expect(await page.evaluate(() => (window as any).fixture.calls.map(({ path }: { path: string }) => path)))
+    .toEqual(["/admin/orders?batch=source&limit=100", "/admin/orders?batch=source&limit=100&cursor=0%3Aurgent"]);
 });

@@ -1,8 +1,10 @@
+import { batchWorkRank, deliveryOrderWorkRank } from "../lib/work-queue";
 import { OrderPickupCode, adminPickupOf } from "./order-pickup-code";
 import { formatDisplayTime } from "../lib/display-format";
 import { slotBlockParts } from "../v1/customer";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,7 +26,7 @@ import {
   trashBlockers,
   type TrashBlocker,
 } from "../lib/trash-blockers";
-import { growthRequest } from "../growth/client";
+import { getIdentityGeneration, growthRequest } from "../growth/client";
 import { NumberInput } from "../components/number-input";
 import { campusOfOrder, campusesOfBatch, slotsForCampus } from "../lib/campus";
 import { CampusFilter, CampusTag, orderCampusId } from "./campus-filter";
@@ -43,7 +45,7 @@ import {
   useSlotDateFilter,
 } from "./slot-date-filter";
 import { batchPrimaryAction, canStartBatch } from "../lib/domain";
-import type { Batch, Campus, DataState, Slot } from "../lib/types";
+import type { Batch, Campus, DataState, Order, Slot } from "../lib/types";
 import {
   eligibleCouriers,
   type AdminOrderView,
@@ -163,7 +165,7 @@ export function Batches() {
         (batch.campusId
           ? batch.campusId === campus
           : batchCampuses(batch).some((item) => item.id === campus))),
-  );
+  ).sort((a, b) => batchWorkRank(a, data.orders) - batchWorkRank(b, data.orders));
   return (
     <>
       <PageHeading
@@ -586,10 +588,36 @@ function WithdrawPublication({
   );
 }
 
+async function loadBatchMembers(batchId: string, signal: AbortSignal) {
+  const orders: Order[] = [];
+  const seenCursors = new Set<string>();
+  const params = new URLSearchParams({ batch: batchId, limit: "100" });
+  for (;;) {
+    const { items, nextCursor } = await growthRequest<{ items: Order[]; nextCursor?: string }>(
+      `/admin/orders?${params}`,
+      { signal },
+    );
+    orders.push(...items);
+    if (!nextCursor || seenCursors.has(nextCursor)) return orders;
+    seenCursors.add(nextCursor);
+    params.set("cursor", nextCursor);
+  }
+}
+
 export function BatchDetail() {
   const { id } = useParams();
   const { data, act, toast, pendingActions, resources, refresh } = useStore();
   const batch = data.batches.find((b) => b.id === id);
+  const loadedOrders = new Map(data.orders.map((order) => [order.id, order]));
+  const missingOrderIds = batch?.orderIds.filter((orderId) => !loadedOrders.has(orderId)) ?? [];
+  const batchMembers = useQuery({
+    queryKey: ["dispatch-members", getIdentityGeneration(), id, batch?.version, missingOrderIds],
+    queryFn: ({ signal }) => loadBatchMembers(id!, signal),
+    enabled: !DEMO && !!id && missingOrderIds.length > 0 && !resources?.orders?.loading,
+  });
+  for (const order of batchMembers.data ?? []) {
+    if (!loadedOrders.has(order.id)) loadedOrders.set(order.id, order);
+  }
   const [edit, setEdit] = useState(false);
   const [withdrawal, setWithdrawal] = useState<Batch | null>(null);
   const [mode, setMode] = useState("");
@@ -736,7 +764,9 @@ export function BatchDetail() {
             deliverySlotStart(slot, false) > targetClock,
         )
       : [];
-  const orders = data.orders.filter((o) => batch.orderIds.includes(o.id));
+  const orders = Array.from(loadedOrders.values())
+    .filter((order) => batch.orderIds.includes(order.id))
+    .sort((a, b) => deliveryOrderWorkRank(a) - deliveryOrderWorkRank(b));
   const batchCampusList = campusesOfBatch(
     data.campuses,
     data.buildings,
@@ -752,7 +782,7 @@ export function BatchDetail() {
     memberCampusIds.size > 1 ||
     (!!batchCampusId &&
       [...memberCampusIds].some((value) => value !== batchCampusId));
-  const canStart = canStartBatch(orders) && !mixedCampus;
+  const canStart = orders.length === batch.orderIds.length && canStartBatch(orders) && !mixedCampus;
   const candidates =
     mode === "ADD"
       ? data.orders.filter((o) => {
@@ -1166,6 +1196,12 @@ export function BatchDetail() {
           </Button>
         }
       >
+        {batchMembers.isError && (
+          <Notice type="error">
+            部分批次订单读取失败。
+            <Button variant="text" onClick={() => void batchMembers.refetch()}>重试</Button>
+          </Notice>
+        )}
         <div className="table-scroll">
           <table>
             <thead>

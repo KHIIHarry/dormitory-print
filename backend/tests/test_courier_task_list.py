@@ -155,3 +155,38 @@ def test_unpublished_batch_cannot_execute_even_if_legacy_order_and_assignment_st
         response = api(assigned, f'{path}/{suffix}', {'expectedVersion': order.version, **fields})
         assert response.status_code == 409, response.text
         assert response.json()['error']['code'] == 'INVALID_TRANSITION'
+
+
+def test_delivery_priorities_follow_only_unfinished_orders_in_each_batch(
+        db, api, admin_client, client_factory, staff_factory):
+    from tests.test_delivery import default_delivery_start
+
+    courier = make_courier(staff_factory)
+    assigned = courier_client(client_factory, db, courier)
+    starts = default_delivery_start()
+    finished = make_ready_order(db, delivery_starts_at=starts)
+    regular = make_ready_order(db, delivery_starts_at=starts + timedelta(hours=1))
+    urgent = make_ready_order(db, delivery_starts_at=starts + timedelta(hours=2))
+    for order in (finished, urgent):
+        order.data = {**order.data, 'priority': True}
+    db.commit()
+
+    batches = []
+    for order, offset in ((finished, 0), (regular, 1), (urgent, 2)):
+        batch = create_batch_fixed(api, admin_client, courier, starts + timedelta(hours=offset), duration=3)
+        add_orders(api, admin_client, batch, [order.id])
+        batches.append(db.get(DeliveryBatch, batch['id']))
+
+    done, normal, rushed = batches
+    done.status, normal.status, rushed.status = 'COMPLETED', 'PUBLISHED', 'PUBLISHED'
+    finished.status = 'DELIVERED'
+    db.scalar(select(DeliveryAssignment).where(DeliveryAssignment.order_id == finished.id)).status = 'DELIVERED'
+    db.commit()
+
+    for client, path in ((assigned, '/courier/batches'), (admin_client, '/admin/batches')):
+        rows = items(api, client, path)
+        assert [(row['id'], row['hasPriorityOrders']) for row in rows] == [
+            (rushed.id, True), (normal.id, False), (done.id, False),
+        ]
+    detail = api(assigned, f'/courier/batches/{rushed.id}', method='GET')
+    assert detail.json()['data']['orders'][0]['priority'] is True

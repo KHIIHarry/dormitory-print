@@ -2962,3 +2962,25 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
     _settle_real(api, admin_client, next_order, key='website-link-default-settlement')
     fallback_job = db.query(Job).filter_by(kind='ORDER_IDENTIFICATION', target_id=next_order.id).one()
     assert fallback_job.data['website'] == identification_default_website_url()
+
+
+def test_production_queues_prioritize_open_work_and_sink_finished_priority_orders(db, admin_client, api):
+    regular = _seed(db, binding='CORNER')
+    finished = _seed(db, binding='CORNER', status='READY_FOR_DELIVERY', packing='PACKED')
+    urgent = _seed(db, binding='CORNER')
+    urgent.order.data = {**urgent.order.data, 'priority': True}
+    finished.order.data = {**finished.order.data, 'priority': True}
+    finished.tasks[0].status = 'COMPLETED'
+    binding = db.scalar(select(BindingTask).where(BindingTask.order_id == finished.order.id))
+    binding.status = 'COMPLETED'
+    db.commit()
+
+    expected = [urgent.order.id, regular.order.id, finished.order.id]
+    for queue in ('print', 'binding', 'packing'):
+        result = api(admin_client, f'/admin/{queue}-tasks', method='GET')
+        assert result.status_code == 200, result.text
+        tasks = result.json()['data']['tasks']
+        assert [task['orderId'] for task in tasks] == expected
+        assert [task['orderPriority'] for task in tasks] == [True, False, True]
+        if queue == 'print':
+            assert result.json()['data']['nextTaskId'] == urgent.tasks[0].id

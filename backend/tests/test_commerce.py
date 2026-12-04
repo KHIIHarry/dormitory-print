@@ -189,3 +189,41 @@ def test_admin_order_search_matches_current_filename(db, ready_preparation, admi
     result = admin_client.get('/api/v1/admin/orders', params={'q': 'TEST.PDF'})
     assert result.status_code == 200, result.text
     assert [item['id'] for item in result.json()['data']['items']] == [order.id]
+
+
+def test_admin_order_priority_applies_before_pagination_and_ends_on_delivery(
+        db, admin_client, account_factory, ready_preparation):
+    from tests.auth_helpers import make_order
+
+    account = account_factory()
+    priority = make_order(db, account.principal_id, 'PENDING_PRINT', total_cents=10)
+    regular = make_order(db, account.principal_id, 'READY_FOR_DELIVERY', total_cents=10)
+    finished_priority = make_order(db, account.principal_id, 'DELIVERED', total_cents=10)
+    finished = make_order(db, account.principal_id, 'CANCELLED', total_cents=10)
+    _, prep, _, _, _ = ready_preparation
+    quote_data = db.get(Quote, prep.quote_id).data
+    now = utcnow()
+    for hours, row in enumerate((finished, finished_priority, regular, priority)):
+        row.created_at = now - timedelta(hours=hours)
+        db.get(Quote, row.quote_id).data = dict(quote_data)
+    priority.data = finished_priority.data = {'priority': True}
+    db.commit()
+
+    first = admin_client.get('/api/v1/admin/orders?limit=2').json()['data']
+    assert [row['id'] for row in first['items']] == [priority.id, regular.id]
+    second = admin_client.get('/api/v1/admin/orders', params={
+        'limit': 2, 'cursor': first['nextCursor'],
+    }).json()['data']
+    assert [row['id'] for row in second['items']] == [finished.id, finished_priority.id]
+    assert second['nextCursor'] is None
+
+    priority_page = admin_client.get('/api/v1/admin/orders?limit=1').json()['data']
+    priority.status = 'DELIVERED'
+    db.commit()
+    next_page = admin_client.get('/api/v1/admin/orders', params={
+        'limit': 1, 'cursor': priority_page['nextCursor'],
+    }).json()['data']
+    assert [row['id'] for row in next_page['items']] == [regular.id]
+
+    updated = admin_client.get('/api/v1/admin/orders').json()['data']['items']
+    assert [row['id'] for row in updated] == [regular.id, finished.id, finished_priority.id, priority.id]

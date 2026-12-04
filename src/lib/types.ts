@@ -250,6 +250,7 @@ export type Batch = {
   status: string;
   orderIds: string[];
   deliveredCount?: number;
+  hasPriorityOrders?: boolean;
   allowedActions?: string[];
   publishedAutomatically?: boolean;
   publicationWithdrawnAt?: string | null;

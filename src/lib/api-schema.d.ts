@@ -4691,6 +4691,11 @@ export interface components {
             endsAt: string;
             /** Groupid */
             groupId?: string | null;
+            /**
+             * Haspriorityorders
+             * @default false
+             */
+            hasPriorityOrders: boolean;
             /** Id */
             id: string;
             /**
@@ -4840,6 +4845,11 @@ export interface components {
             id: string;
             /** Orderid */
             orderId: string;
+            /**
+             * Orderpriority
+             * @default false
+             */
+            orderPriority: boolean;
             /**
              * Orderstatus
              * @default
@@ -6050,6 +6060,11 @@ export interface components {
             phone?: string | null;
             /** Pickupcode */
             pickupCode: string;
+            /**
+             * Priority
+             * @default false
+             */
+            priority: boolean;
             /** Productionsummary */
             productionSummary?: {
                 [key: string]: unknown;
@@ -8198,6 +8213,11 @@ export interface components {
             /** Orderid */
             orderId: string;
             /**
+             * Orderpriority
+             * @default false
+             */
+            orderPriority: boolean;
+            /**
              * Orderstatus
              * @default
              */
@@ -8797,6 +8817,11 @@ export interface components {
             openAttemptId?: string | null;
             /** Orderid */
             orderId: string;
+            /**
+             * Orderpriority
+             * @default false
+             */
+            orderPriority: boolean;
             /**
              * Orderstatus
              * @default

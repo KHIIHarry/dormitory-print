@@ -459,6 +459,7 @@ class ReprintRecordDTO(DTO):
 class PrintTaskDTO(DTO):
     id: str
     order_id: str
+    order_priority: bool = False
     pickup_code: str = ''
     admin_pickup: AdminOrderPickup | None = None
     file_id: str
@@ -527,6 +528,7 @@ class ProductionStartDTO(DTO):
 class BindingTaskDTO(DTO):
     id: str
     order_id: str
+    order_priority: bool = False
     pickup_code: str = ''
     admin_pickup: AdminOrderPickup | None = None
     file_id: str
@@ -573,6 +575,7 @@ class ProductionChecklistDTO(DTO):
 class PackingTaskDTO(DTO):
     id: str
     order_id: str
+    order_priority: bool = False
     pickup_code: str = ''
     admin_pickup: AdminOrderPickup | None = None
     status: str
