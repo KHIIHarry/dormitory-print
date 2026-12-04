@@ -16,8 +16,13 @@ def work_rank(finished: bool, priority: bool) -> int:
     return 2 if finished else 0 if priority else 1
 
 
-def order_work_rank(order: Order) -> int:
-    return work_rank(order.status in FINISHED_ORDER_STATUSES, order_priority(order))
+def admin_order_rank(order: Order) -> int:
+    return int(order.status in FINISHED_ORDER_STATUSES or not order_priority(order))
+
+
+def admin_order_rank_sql():
+    pinned = Order.status.notin_(FINISHED_ORDER_STATUSES) & Order.data['priority'].as_boolean().is_(True)
+    return case((pinned, 0), else_=1)
 
 
 def order_work_rank_sql(finished):

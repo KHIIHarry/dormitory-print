@@ -1,4 +1,4 @@
-import { orderWorkRank } from "../lib/work-queue";
+import { adminOrderRank } from "../lib/work-queue";
 import { OrderFilesPanel } from "../components/order-files-panel";
 import { AmountInput } from "../components/amount-input";
 import { SearchSuggestions } from "../components/search-suggestions";
@@ -111,7 +111,7 @@ export function AdminOrders() {
       `${o.pickupCode} ${o.nickname} ${o.phone} ${o.files.map((f) => f.name).join(" ")}`
         .toLowerCase()
         .includes(q.trim().toLowerCase()),
-  ).sort((a, b) => orderWorkRank(a) - orderWorkRank(b));
+  ).sort((a, b) => adminOrderRank(a) - adminOrderRank(b));
   const [page, setPage] = useState(1);
   return (
     <>
@@ -232,7 +232,7 @@ export function AdminOrders() {
             全部订单{" "}
             <span className="muted">{ready ? filtered.length : "—"}</span>
           </h2>
-          <span className="muted">优先订单置顶 · 已完成沉底</span>
+          <span className="muted">进行中的优先单置顶 · 其余按下单时间</span>
         </div>
         {ready && resource && (
           <RefreshStatus

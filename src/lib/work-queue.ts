@@ -4,18 +4,19 @@ export function workRank(finished: boolean, priority?: boolean) {
   return finished ? 2 : priority ? 0 : 1;
 }
 
-export function orderWorkRank(order: Pick<Order, "status" | "priority">) {
-  return workRank(
-    order.status === "DELIVERED" || order.status === "CANCELLED",
-    order.priority,
-  );
+function orderFinished(status: Order["status"]) {
+  return status === "DELIVERED" || status === "CANCELLED";
+}
+
+export function adminOrderRank(order: Pick<Order, "status" | "priority">) {
+  return Number(orderFinished(order.status) || !order.priority);
 }
 
 export function deliveryOrderWorkRank(order: Order) {
   const status = order.assignment?.status;
   return status === "DELIVERED" || status === "CANCELLED"
     ? 2
-    : orderWorkRank(order);
+    : workRank(orderFinished(order.status), order.priority);
 }
 
 export function batchWorkRank(batch: Batch, orders: readonly Order[]) {

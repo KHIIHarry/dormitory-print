@@ -46,7 +46,7 @@ async function mount(
   page: Page,
   surface: Surface,
   restricted = false,
-  productionStates?: readonly (Pick<Order, "status" | "packingStatus"> & Partial<Pick<Order, "files">>)[],
+  productionStates?: readonly (Pick<Order, "status" | "packingStatus"> & Partial<Pick<Order, "files" | "priority">>)[],
 ) {
   const data = createDemo();
   const customer = {
@@ -1066,4 +1066,17 @@ test("customer detail shows Chinese order states and fits its actions at each wi
       path: info.outputPath(`customer-orders-${width}.png`),
     });
   }
+});
+
+
+test("order management returns a delivered priority order to normal chronological placement", async ({ page }) => {
+  await mount(page, "orders", false, [
+    { status: "DELIVERED", packingStatus: "PACKED", priority: true },
+    { status: "READY_FOR_DELIVERY", packingStatus: "PACKED", priority: false },
+    { status: "PENDING_PRINT", packingStatus: "READY", priority: true },
+    { status: "CANCELLED", packingStatus: "BLOCKED", priority: false },
+  ]);
+  await expect(page.locator("tbody tr .badge")).toHaveText([
+    "待装袋", "已送达", "待配送", "已撤销",
+  ]);
 });

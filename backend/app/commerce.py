@@ -20,7 +20,7 @@ from .models import (AccessGrant, Account, Artifact, Asset, AuditLog, BindingTas
 from .growth_schemas import QuoteDTO
 from .mail_schemas import OrderEmailView
 from .supplementary_schemas import SupplementarySummaryDTO
-from .work_queue import FINISHED_ORDER_STATUSES, order_priority, order_work_rank, order_work_rank_sql
+from .work_queue import admin_order_rank, admin_order_rank_sql, order_priority
 
 router=APIRouter()
 STATUS=Literal['PENDING_CONFIRMATION','PENDING_PRINT','READY_FOR_DELIVERY','DELIVERING','DELIVERED','CANCELLED','DELIVERY_EXCEPTION']
@@ -800,21 +800,22 @@ def _order_list(db,actor,admin=False,cursor=None,limit=50,**filters):
                                 Order.nickname.ilike(pattern), filename_matches))
     if filters.get('batch'):
         query=query.where(Order.id.in_(select(DeliveryAssignment.order_id).where(DeliveryAssignment.batch_id==filters['batch'],DeliveryAssignment.active.is_(True))))
-    rank = order_work_rank_sql(Order.status.in_(FINISHED_ORDER_STATUSES)) if admin else None
+    rank = admin_order_rank_sql() if admin else None
     if cursor:
         anchor_id = cursor
         saved_rank = None
         if admin:
             rank_text, separator, order_id = cursor.partition(':')
             if separator and rank_text in ('0', '1', '2'):
-                saved_rank, anchor_id = int(rank_text), order_id
+                # Older cursors used rank 2 for completed orders.
+                saved_rank, anchor_id = min(int(rank_text), 1), order_id
         anchor = db.get(Order, anchor_id)
         if anchor:
             older = or_(Order.created_at < anchor.created_at,
                         and_(Order.created_at == anchor.created_at, Order.id < anchor.id))
             if rank is not None:
                 # The anchor may be delivered or reprioritized after the page was read.
-                anchor_rank = saved_rank if saved_rank is not None else order_work_rank(anchor)
+                anchor_rank = saved_rank if saved_rank is not None else admin_order_rank(anchor)
                 older = and_(Order.id != anchor.id,
                              or_(rank > anchor_rank, and_(rank == anchor_rank, older)))
             query = query.where(older)
@@ -830,7 +831,7 @@ def _order_list(db,actor,admin=False,cursor=None,limit=50,**filters):
     next_cursor = None
     if len(rows) > limit:
         anchor = rows[limit - 1]
-        next_cursor = f'{order_work_rank(anchor)}:{anchor.id}' if admin else anchor.id
+        next_cursor = f'{admin_order_rank(anchor)}:{anchor.id}' if admin else anchor.id
     return {'items': items, 'nextCursor': next_cursor}
 
 

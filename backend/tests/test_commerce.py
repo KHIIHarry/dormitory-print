@@ -191,7 +191,7 @@ def test_admin_order_search_matches_current_filename(db, ready_preparation, admi
     assert [item['id'] for item in result.json()['data']['items']] == [order.id]
 
 
-def test_admin_order_priority_applies_before_pagination_and_ends_on_delivery(
+def test_admin_order_priority_ends_on_delivery_and_resumes_chronological_order(
         db, admin_client, account_factory, ready_preparation):
     from tests.auth_helpers import make_order
 
@@ -210,11 +210,11 @@ def test_admin_order_priority_applies_before_pagination_and_ends_on_delivery(
     db.commit()
 
     first = admin_client.get('/api/v1/admin/orders?limit=2').json()['data']
-    assert [row['id'] for row in first['items']] == [priority.id, regular.id]
+    assert [row['id'] for row in first['items']] == [priority.id, finished.id]
     second = admin_client.get('/api/v1/admin/orders', params={
         'limit': 2, 'cursor': first['nextCursor'],
     }).json()['data']
-    assert [row['id'] for row in second['items']] == [finished.id, finished_priority.id]
+    assert [row['id'] for row in second['items']] == [finished_priority.id, regular.id]
     assert second['nextCursor'] is None
 
     priority_page = admin_client.get('/api/v1/admin/orders?limit=1').json()['data']
@@ -223,7 +223,7 @@ def test_admin_order_priority_applies_before_pagination_and_ends_on_delivery(
     next_page = admin_client.get('/api/v1/admin/orders', params={
         'limit': 1, 'cursor': priority_page['nextCursor'],
     }).json()['data']
-    assert [row['id'] for row in next_page['items']] == [regular.id]
+    assert [row['id'] for row in next_page['items']] == [finished.id]
 
     updated = admin_client.get('/api/v1/admin/orders').json()['data']['items']
-    assert [row['id'] for row in updated] == [regular.id, finished.id, finished_priority.id, priority.id]
+    assert [row['id'] for row in updated] == [finished.id, finished_priority.id, regular.id, priority.id]
