@@ -233,15 +233,12 @@ export function SettingsPage() {
   const updateSegment = (id: string, p: Partial<Segment>) =>
     patch(updatePrintSegment(file, id, p));
   return (
-    <main className="flow-page">
+    <main className="flow-page print-setup-page">
       <Link to="/u/new" className="back-link">
         <ArrowLeft size={17} />
         返回上传
       </Link>
-      <PageHeading
-        title="设置你的打印方式"
-        description="每份文件独立设置，让每一页都恰到好处。"
-      />
+      <PageHeading title="设置你的打印方式" />
       <Steps step={1} />
       <div className="settings-layout">
         <aside className="file-sidebar">

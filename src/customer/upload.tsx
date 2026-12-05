@@ -10,7 +10,6 @@ import {
   Image,
   Plus,
   RefreshCw,
-  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -968,12 +967,12 @@ export function UploadPage() {
     };
   }, [draft]);
   return (
-    <main className="flow-page">
+    <main className="flow-page print-setup-page">
       <Link to="/u/" className="back-link">
         <ArrowLeft size={17} />
         返回首页
       </Link>
-      <PageHeading title="新建打印订单" description="从上传第一份资料开始。" />
+      <PageHeading title="新建打印订单" />
       <Steps step={0} />
       <div className="flow-grid">
         <Panel className="upload-panel">
@@ -1200,13 +1199,6 @@ export function UploadPage() {
             </ul>
             <Notice>上传后还可以调整打印参数，并预览最终效果。</Notice>
           </Panel>
-          <div className="privacy-note">
-            <ShieldCheck size={23} />
-            <div>
-              <b>你的资料，妥善对待</b>
-              <p>文件仅用于打印，私有资料不进入离线缓存。</p>
-            </div>
-          </div>
           {DEMO && (
             <div className="demo-help">
               没有文件也可以体验：点击“选择文件”右侧箭头，加载一份示例 PDF。

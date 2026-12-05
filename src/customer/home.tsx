@@ -9,17 +9,14 @@ import {
   FileCheck2,
   FileText,
   Image,
-  Leaf,
-  MapPin,
   PackageCheck,
   Printer,
-  ShieldCheck,
   Sparkles,
   Upload,
 } from "lucide-react";
 import { useStore } from "../lib/store";
 import { DEMO, money } from "../lib/api";
-import { LinkButton, Notice, Panel, SectionLink } from "../components/ui";
+import { LinkButton, SectionLink } from "../components/ui";
 import { RefreshStatus } from "../components/feedback";
 import { MotionFold } from "../components/motion-fold";
 export function Home() {
@@ -73,29 +70,10 @@ export function Home() {
             <br />
             成为简单的事<span>。</span>
           </h1>
-          <p>
-            从课堂笔记到期末复习，
-            <br />
-            把每一份努力，清晰地留在纸上。
-          </p>
           <LinkButton to="/u/new">
-            开始我的打印
-            <ArrowRight size={19} />
+            <span>开始我的打印</span>
+            <ArrowRight size={20} aria-hidden="true" />
           </LinkButton>
-          <div className="hero-trust">
-            <span>
-              <Check size={14} />
-              清晰打印
-            </span>
-            <span>
-              <Check size={14} />
-              按需装订
-            </span>
-            <span>
-              <Check size={14} />
-              校园直达
-            </span>
-          </div>
         </div>
         <div className="hero-caption">
           <span>FOR EVERY PAGE OF YOUR CAMPUS LIFE</span>
@@ -143,10 +121,7 @@ export function Home() {
         </div>
         <section className="services-section">
           <div className="section-heading">
-            <div>
-              <h2>你需要打印什么？</h2>
-              <p>选择一种服务，剩下的交给我们。</p>
-            </div>
+            <h2>你需要打印什么？</h2>
             <span className="muted desktop-only">
               小小的纸张，装着大大的认真
             </span>
@@ -156,7 +131,7 @@ export function Home() {
               <div className="service-icon">
                 <FileText size={28} />
               </div>
-              <div>
+              <div className="service-card-copy">
                 <h3>A4 文档打印</h3>
                 <p>课件 · 复习资料 · 论文报告</p>
                 <span>黑白 / 彩色 · 单面 / 双面</span>
@@ -179,7 +154,7 @@ export function Home() {
               <div className="service-icon">
                 <Image size={28} />
               </div>
-              <div>
+              <div className="service-card-copy">
                 <h3>5 寸照片打印</h3>
                 <p>定格校园生活的每个瞬间</p>
                 <span>自由裁剪 · 完整保留</span>
@@ -202,26 +177,22 @@ export function Home() {
         </section>
         <section className="home-workflow">
           <div className="section-heading">
-            <div>
-              <h2>简单四步，纸上见</h2>
-              <p>不用排队，把时间留给更重要的事。</p>
-            </div>
+            <h2>简单四步，纸上见</h2>
             <SectionLink to="/u/help">查看使用指南</SectionLink>
           </div>
           <div className="workflow-grid">
             {[
-              [Upload, "上传文件", "选择文件，PDF 排版更稳定"],
-              [Printer, "设置与预览", "按需设置，逐份核对最终效果"],
-              [FileCheck2, "微信确认", "提交订单，联系管理员付款"],
-              [PackageCheck, "安心收取", "查看安排，等待资料送达"],
-            ].map(([Icon, title, text], i) => (
-              <div className="workflow-step" key={String(title)}>
+              { Icon: Upload, title: "上传文件" },
+              { Icon: Printer, title: "设置与预览" },
+              { Icon: FileCheck2, title: "微信确认" },
+              { Icon: PackageCheck, title: "安心收取" },
+            ].map(({ Icon, title }, i) => (
+              <div className="workflow-step" key={title}>
                 <div className="workflow-icon">
-                  {typeof Icon !== "string" && <Icon size={23} />}
+                  <Icon size={23} aria-hidden="true" />
                   <b>{i + 1}</b>
                 </div>
-                <h3>{String(title)}</h3>
-                <p>{String(text)}</p>
+                <h3>{title}</h3>
               </div>
             ))}
           </div>
@@ -242,18 +213,8 @@ export function Home() {
                 <Check size={18} />
               </span>
             </div>
-            <div>
-              <span className="muted">你的每一页，都值得认真对待</span>
-              <h2>
-                清晰，是我们的
-                <br />
-                基本功。
-              </h2>
-              <p>
-                打印前确认最终 PDF，
-                <br />
-                打印后逐份核对、整理、装袋。
-              </p>
+            <div className="paper-note-copy">
+              <h2>清晰，是我们的基本功。</h2>
               <Link to="/u/help" className="text-link">
                 了解打印服务
                 <ArrowRight size={16} />
@@ -284,20 +245,6 @@ export function Home() {
             ))}
           </div>
         </section>
-        <div className="home-promise">
-          <span>
-            <ShieldCheck size={19} />
-            文件仅用于本次打印
-          </span>
-          <span>
-            <Leaf size={19} />
-            按需打印，减少浪费
-          </span>
-          <span>
-            <MapPin size={19} />
-            配送到校内楼栋
-          </span>
-        </div>
       </div>
     </main>
   );
