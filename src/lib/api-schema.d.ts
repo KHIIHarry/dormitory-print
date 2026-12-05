@@ -10909,6 +10909,7 @@ export interface components {
             /** Orderidentificationenabled */
             orderIdentificationEnabled?: boolean | null;
             /** Orderidentificationwebsiteurl */
+            orderIdentificationQrAssetId?: string | null;
             orderIdentificationWebsiteUrl?: string | null;
             pauses?: components["schemas"]["PauseConfig"] | null;
             /** Quoteminutes */
@@ -10931,6 +10932,7 @@ export interface components {
             /** Orderidentificationenabled */
             orderIdentificationEnabled?: boolean | null;
             /** Orderidentificationwebsiteurl */
+            orderIdentificationQrAssetId?: string | null;
             orderIdentificationWebsiteUrl?: string | null;
             pauses?: components["schemas"]["PauseConfig"] | null;
             /** Shortcodelength */

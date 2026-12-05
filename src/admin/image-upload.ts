@@ -14,10 +14,10 @@ export class AssetUpload {
     this.task.cancel();
     this.controller?.abort();
   }
-  async run(
-    send: (options: AssetUploadOptions) => Promise<{ url: string }>,
+  async run<Result extends { url: string }>(
+    send: (options: AssetUploadOptions) => Promise<Result>,
     state: (value: AssetUploadState) => void,
-    commit: (url: string) => void,
+    commit: (url: string, result: Result) => void,
     error: (error: unknown) => void,
   ) {
     const token = this.task.start();
@@ -41,7 +41,7 @@ export class AssetUpload {
             });
         },
       });
-      if (current()) commit(result.url);
+      if (current()) commit(result.url, result);
     } catch (e) {
       if (current()) error(e);
     } finally {

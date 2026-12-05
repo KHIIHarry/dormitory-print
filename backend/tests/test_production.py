@@ -1373,7 +1373,7 @@ def test_admin_without_production_capability_is_forbidden(db):
 
 
 # Mount commerce+auth only for the cross-module end-to-end route test.
-APP_MODULES = ['commerce', 'production', 'after_sales', 'auth', 'media']
+APP_MODULES = ['commerce', 'production', 'after_sales', 'auth', 'media', 'maintenance']
 
 
 def _seed_checkout(db):
@@ -2998,3 +2998,98 @@ def test_production_queues_prioritize_open_work_and_sink_finished_priority_order
         assert [task['orderPriority'] for task in tasks] == [True, False, True]
         if queue == 'print':
             assert result.json()['data']['nextTaskId'] == urgent.tasks[0].id
+
+
+def test_identification_uses_uploaded_square_qr_snapshotted_at_settlement(api, admin_client, client, db):
+    from io import BytesIO
+    from urllib.parse import unquote
+
+    import pymupdf
+    import qrcode
+    from PIL import Image
+
+    from app.jobs import run_one
+    from app.models import Asset, Job
+
+    order, _ = _seed_checkout(db)
+    config_path = '/admin/config/workflow'
+    section = api(admin_client, '/admin/config', method='GET').json()['data']['sections']['workflow']
+    share_url = 'https://example.test/share'
+    configured = api(admin_client, config_path, {
+        'expectedVersion': section['version'], 'orderIdentificationWebsiteUrl': share_url,
+    }, method='PATCH')
+    assert configured.status_code == 200, configured.text
+    section = configured.json()['data']
+    qr = qrcode.make('https://example.test/uploaded')
+    square = BytesIO()
+    qr.save(square, format='PNG')
+    rectangle = BytesIO()
+    Image.new('RGB', (100, 90), 'white').save(rectangle, format='PNG')
+
+    def upload(png):
+        return admin_client.post('/api/v1/assets', files={'file': ('qr.png', png.getvalue(), 'image/png')},
+            data={'purpose': 'PUBLIC_IDENTIFICATION_QR'}, headers={
+                'Origin': 'http://testserver', 'Idempotency-Key': uuid.uuid4().hex,
+                'X-CSRF-Token': unquote(admin_client.cookies['csrfToken']),
+            })
+
+    assert upload(rectangle).json()['error']['code'] == 'INVALID_IDENTIFICATION_QR'
+    uploaded = upload(square)
+    assert uploaded.status_code == 200, uploaded.text
+    asset_id = uploaded.json()['data']['assetId']
+    assert uploaded.json()['data']['status'] == 'READY'
+    assert admin_client.get(f'/api/v1/assets/{asset_id}/content').status_code == 200
+    assert client.get(f'/api/v1/assets/{asset_id}/content').status_code == 404
+
+    conflict = api(admin_client, config_path, {
+        'expectedVersion': section['version'], 'orderIdentificationQrAssetId': asset_id,
+        'orderIdentificationWebsiteUrl': 'https://example.test/conflict',
+    }, method='PATCH')
+    assert conflict.status_code == 422, conflict.text
+    saved = api(admin_client, config_path, {
+        'expectedVersion': section['version'], 'orderIdentificationEnabled': True,
+        'orderIdentificationQrAssetId': asset_id, 'shortCodeLength': 8,
+    }, method='PATCH')
+    assert saved.status_code == 200, saved.text
+    reloaded = api(admin_client, '/admin/config', method='GET').json()['data']['sections']['workflow']
+    assert reloaded['orderIdentificationQrAssetId'] == asset_id
+    assert reloaded['orderIdentificationWebsiteUrl'] == share_url
+    assert reloaded['shortCodeLength'] == 8
+    public = api(admin_client, '/public/config', method='GET').json()['data']
+    assert 'orderIdentificationQrAssetId' not in public
+    assert public['orderWebsiteUrl'] == share_url
+
+    def trash_qr():
+        asset = db.get(Asset, asset_id, populate_existing=True)
+        return api(admin_client, '/admin/trash', {
+            'targetType': 'ASSET', 'targetId': asset_id, 'expectedVersion': asset.version,
+            'reason': '清理旧二维码',
+        })
+
+    blocked = trash_qr()
+    assert blocked.status_code == 409, blocked.text
+    assert 'ASSET_IN_USE' in blocked.json()['error']['details']['blockers']
+    _settle_real(api, admin_client, order)
+    job = db.query(Job).filter_by(kind='ORDER_IDENTIFICATION', target_id=order.id).one()
+    assert job.data['qrAssetId'] == asset_id
+    assert 'website' not in job.data
+    link = api(admin_client, config_path, {
+        'expectedVersion': reloaded['version'], 'orderIdentificationWebsiteUrl': 'https://example.test/later',
+    }, method='PATCH')
+    assert link.status_code == 200, link.text
+    assert link.json()['data']['orderIdentificationQrAssetId'] is None
+    blocked = trash_qr()
+    assert blocked.status_code == 409, blocked.text
+    assert 'ASSET_IN_USE' in blocked.json()['error']['details']['blockers']
+    assert run_one(('ORDER_IDENTIFICATION',)) is True
+    queue = api(admin_client, f'/admin/print-tasks?orderId={order.id}', method='GET').json()['data']
+    pdf = admin_client.get(f"/api/v1/assets/{queue['tasks'][0]['artifactId']}/content")
+    assert pdf.status_code == 200, pdf.text
+    with pymupdf.open(stream=pdf.content, filetype='pdf') as document:
+        page = document[0]
+        images = [image for image in page.get_image_info() if image['bbox'][1] > 700]
+        assert len(images) == 1
+        assert images[0]['width'] == images[0]['height'] == qr.size[0]
+        assert all(len(path['items']) < 100 for path in page.get_drawings() if path['rect'].y0 > 700)
+    obsolete = trash_qr()
+    assert obsolete.status_code == 200, obsolete.text

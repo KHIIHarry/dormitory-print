@@ -266,15 +266,19 @@ export function configSectionPayload(
       min: 5,
       max: 12,
     });
+    const qrAssetId = config.orderIdentificationQrAssetId;
     return {
       expectedVersion,
       ...workflow,
+      ...(qrAssetId !== undefined ? { orderIdentificationQrAssetId: qrAssetId } : {}),
       ...(typeof config.orderIdentificationEnabled === "boolean"
         ? { orderIdentificationEnabled: config.orderIdentificationEnabled }
         : {}),
-      ...(typeof config.orderIdentificationWebsiteUrl === "string"
-        ? { orderIdentificationWebsiteUrl: validateIdentificationWebsite(config.orderIdentificationWebsiteUrl) }
-        : {}),
+      ...(qrAssetId
+        ? { orderIdentificationWebsiteUrl: "" }
+        : typeof config.orderIdentificationWebsiteUrl === "string"
+          ? { orderIdentificationWebsiteUrl: validateIdentificationWebsite(config.orderIdentificationWebsiteUrl) }
+          : {}),
       pauses: pauses(config.pauses),
     };
   }

@@ -23,7 +23,8 @@ DEFAULTS = {
     'contact': {'wechat':'','phone':'','qrUrl':'','displayName':'DormPrint','guide':''},
     'announcement': {'announcement':'','serviceEnabled':False},
     'workflow': {'unpaidTimeoutMinutes':None,'quoteMinutes':15,'locationMaxAgeSeconds':300,'locationMaxAccuracyMeters':100,
-        'shortCodeLength':5,'orderIdentificationEnabled':False,'orderIdentificationWebsiteUrl':'','pauses':{'newOrders':False,'fileProcessing':False,'production':False,'delivery':False}},
+        'shortCodeLength':5,'orderIdentificationEnabled':False,'orderIdentificationWebsiteUrl':'',
+        'orderIdentificationQrAssetId':None,'pauses':{'newOrders':False,'fileProcessing':False,'production':False,'delivery':False}},
     'retention': {'sourceDays':7,'finalDays':30,'proofDays':30,'draftHours':24,'exportHours':24,'trashHours':24},
     'map': {'mapUrl':'','mapVersion':1,'assetId':None},
     'volume-discounts': {'id':'volume-main','enabled':False,'description':'','effectiveAt':None,'tiers':[],'stackable':False},
@@ -32,15 +33,18 @@ DEFAULTS = {
 }
 
 
-def get_config(db, section):
+def get_config(db, section, *, read_lock=False):
     if section not in DEFAULTS:
         raise DomainError('UNKNOWN_CONFIG_SECTION', '配置分类不存在', 404)
-    row = db.scalar(select(ConfigSection).where(ConfigSection.section == section))
+    statement = select(ConfigSection).where(ConfigSection.section == section)
+    if read_lock:
+        statement = statement.with_for_update(read=True).execution_options(populate_existing=True)
+    row = db.scalar(statement)
     if not row:
         from sqlalchemy.dialects.postgresql import insert
         if db.bind.dialect.name=='postgresql':
             db.execute(insert(ConfigSection).values(section=section,data=deepcopy(DEFAULTS[section])).on_conflict_do_nothing(index_elements=['section']))
-            row=db.scalar(select(ConfigSection).where(ConfigSection.section==section))
+            row=db.scalar(statement)
         else:
             row = ConfigSection(section=section, data=deepcopy(DEFAULTS[section]))
             db.add(row)
@@ -179,6 +183,7 @@ class WorkflowPatch(DTO):
     short_code_length: StrictInt | None = Field(default=None,ge=5,le=12)
     order_identification_enabled: bool | None = None
     order_identification_website_url: str | None = Field(default=None, max_length=IDENTIFICATION_WEBSITE_MAX_BYTES)
+    order_identification_qr_asset_id: str | None = Field(default=None, min_length=1, max_length=64)
     pauses: PauseConfig | None = None
 
 
@@ -319,8 +324,10 @@ def config_patch(section:str, payload:dict, db=Depends(get_db), actor:Actor=Depe
     lock(db,ConfigSection,row.id,body.expected_version)
     update=body.model_dump(by_alias=True,exclude_unset=True,exclude={'expected_version'})
     if section != 'prices':
-        update={key:value for key,value in update.items() if value is not None}
-    data={**section_data(section,row),**update}
+        update={key:value for key,value in update.items() if value is not None
+                or (section == 'workflow' and key == 'orderIdentificationQrAssetId')}
+    previous = section_data(section, row)
+    data = {**previous, **update}
     if section=='photo':
         m=data['margins']
         if m['left']+m['right'] >= data['photoWidthMm'] or m['top']+m['bottom'] >= data['photoHeightMm']:
@@ -356,6 +363,22 @@ def config_patch(section:str, payload:dict, db=Depends(get_db), actor:Actor=Depe
                 raise DomainError('INVALID_IDENTIFICATION_WEBSITE',
                                   f'网站链接最多 {IDENTIFICATION_WEBSITE_MAX_BYTES} 字节，请缩短链接后重试', 422)
         data['orderIdentificationWebsiteUrl'] = url
+    if section == 'workflow':
+        qr_asset_id = update.get('orderIdentificationQrAssetId')
+        if qr_asset_id:
+            from .media import IDENTIFICATION_QR_PURPOSE
+            from .models import Asset
+            if 'orderIdentificationWebsiteUrl' in update and data['orderIdentificationWebsiteUrl']:
+                raise DomainError('IDENTIFICATION_QR_SOURCE_CONFLICT', '请选择网站链接或二维码图片其中一种', 422)
+            asset = db.scalar(select(Asset).where(Asset.id == qr_asset_id)
+                              .with_for_update().execution_options(populate_existing=True))
+            if (not asset or asset.purpose != IDENTIFICATION_QR_PURPOSE
+                    or asset.status != 'READY' or asset.deleted_at or not asset.storage_key):
+                raise DomainError('INVALID_IDENTIFICATION_QR', '请选择已上传的二维码图片', 422)
+            # Keep the website link available for order sharing and switching back.
+            data['orderIdentificationWebsiteUrl'] = previous['orderIdentificationWebsiteUrl']
+        elif 'orderIdentificationWebsiteUrl' in update:
+            data['orderIdentificationQrAssetId'] = None
     row.data=data
     touch(row)
     audit(db,actor,'CONFIG_UPDATED','CONFIG',section,data={'version':row.version,'fields':list(update)})

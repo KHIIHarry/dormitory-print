@@ -767,6 +767,10 @@ def _asset_for_read(db, actor: Actor, asset_id: str) -> Asset:
     asset = db.get(Asset, asset_id)
     if asset is None or asset.deleted_at is not None:
         raise DomainError('NOT_FOUND', '文件不存在或不可访问', 404)
+    if asset.purpose == IDENTIFICATION_QR_PURPOSE:
+        if _require_admin_purpose(actor, asset.purpose):
+            return asset
+        raise DomainError('NOT_FOUND', '文件不存在或不可访问', 404)
     if asset.purpose in PUBLIC_PURPOSES:
         return asset
     if asset.purpose == IDENTIFICATION_PURPOSE:
@@ -875,7 +879,7 @@ def _upload_session_for(db, actor: Actor, session_id: str) -> UploadSession:
 
 
 def _purpose_target(db, actor: Actor, purpose: str, assignment_id: str | None):
-    if purpose not in ALL_PURPOSES or purpose == IDENTIFICATION_QR_PURPOSE:
+    if purpose not in ALL_PURPOSES:
         raise DomainError('INVALID_PURPOSE', '文件用途无效', 422)
     if purpose in INTERNAL_PURPOSES:
         raise DomainError('INVALID_PURPOSE', '该文件用途只能由服务器生成', 422)
@@ -960,7 +964,8 @@ async def create_asset(
     services = _services(db)
     if purpose == 'PRINT_SOURCE':
         services = _require_file_processing_open(db)
-    limit = _max_upload_bytes(services)
+    limit = (_max_upload_bytes(services) if purpose != IDENTIFICATION_QR_PURPOSE
+             else min(4 * BYTES_PER_MB, get_settings().max_request_bytes))
     name = _clean_name(file.filename or 'upload')
     excel = _parse_excel_form(excelOptions)
     if excel is not None and _kind_from_filename(name) not in ('XLS', 'XLSX'):
@@ -974,16 +979,29 @@ async def create_asset(
             raise DomainError('EMPTY_FILE', '上传文件为空', 422)
         try:
             info = pdf_engine.inspect_upload(temporary, name, file.content_type or '')
-            if info.kind in IMAGE_KINDS and info.kind != 'SVG':
-                max_pixels = int(services.get('maxPixels') or 40_000_000)
-                pdf_engine.validate_image(temporary, info.kind, max_pixels=max_pixels)
-            if info.kind == 'SVG' and purpose not in PUBLIC_PURPOSES:
-                raise DomainError('FORMAT_DISABLED', 'SVG 仅支持公开图片上传', 415)
-            if not (info.kind == 'SVG' and purpose in PUBLIC_PURPOSES):
-                _format_allowed(services, info.kind)
-            if info.kind == 'SVG':
+            if purpose == IDENTIFICATION_QR_PURPOSE:
+                if info.kind != 'PNG':
+                    raise DomainError('INVALID_IDENTIFICATION_QR', '请上传裁剪后的正方形 PNG 二维码', 422)
+                image = pdf_engine.validate_image(temporary, 'PNG', max_pixels=1024 ** 2)
+                if image.width != image.height:
+                    raise DomainError('INVALID_IDENTIFICATION_QR', '请上传裁剪后的正方形 PNG 二维码', 422)
+                from PIL import Image
+
+                try:
+                    with Image.open(temporary) as png:
+                        png.load()
+                except OSError as error:
+                    raise DomainError('INVALID_IDENTIFICATION_QR', '二维码图片无法读取，请重新上传', 422) from error
+            elif info.kind == 'SVG':
+                if purpose not in PUBLIC_PURPOSES:
+                    raise DomainError('FORMAT_DISABLED', 'SVG 仅支持公开图片上传', 415)
                 size = temporary.stat().st_size
                 sha = pdf_engine.sha256_file(temporary)
+            else:
+                if info.kind in IMAGE_KINDS:
+                    max_pixels = int(services.get('maxPixels') or 40_000_000)
+                    pdf_engine.validate_image(temporary, info.kind, max_pixels=max_pixels)
+                _format_allowed(services, info.kind)
         except pdf_engine.EngineError as error:
             raise _engine_error(error) from error
 
@@ -1509,6 +1527,8 @@ def _content_response(asset: Asset, range_header: str | None) -> Response:
         'ETag': f'"{asset.sha256}"',
         'X-Content-Type-Options': 'nosniff',
     }
+    if asset.purpose == IDENTIFICATION_QR_PURPOSE:
+        headers['Cache-Control'] = 'private, no-store'
     if asset.mime == 'image/svg+xml':
         headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
     if partial:

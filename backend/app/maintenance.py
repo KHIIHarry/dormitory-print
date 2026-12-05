@@ -76,6 +76,7 @@ from .models import (
     BindingTask,
     BusinessException,
     Campaign,
+    ConfigSection,
     Coupon,
     DeliveryAssignment,
     DeliveryBatch,
@@ -355,7 +356,8 @@ def _order_active_blockers(db, order: Order) -> list[str]:
     return blockers
 
 
-def _asset_referenced(db, asset_id: str) -> bool:
+def _asset_referenced(db, asset: Asset) -> bool:
+    asset_id = asset.id
     checks = (
         select(OrderFile.id).where(OrderFile.asset_id == asset_id),
         select(Artifact.id).where(Artifact.asset_id == asset_id),
@@ -363,6 +365,16 @@ def _asset_referenced(db, asset_id: str) -> bool:
         select(UploadSession.id).where(UploadSession.asset_id == asset_id),
         select(Asset.id).where(Asset.normalized_asset_id == asset_id),
     )
+    if asset.purpose == 'PUBLIC_IDENTIFICATION_QR':
+        checks += (
+            select(ConfigSection.id).where(
+                ConfigSection.section == 'workflow',
+                ConfigSection.data['orderIdentificationQrAssetId'].as_string() == asset_id),
+            select(Job.id).where(
+                Job.kind == 'ORDER_IDENTIFICATION',
+                Job.status.in_(('QUEUED', 'PROCESSING', 'FAILED')),
+                Job.data['qrAssetId'].as_string() == asset_id),
+        )
     return any(db.scalar(query.limit(1)) for query in checks)
 
 
@@ -488,7 +500,7 @@ def _delete_blockers(db, target_type: str, target) -> list[str]:
     if target_type == 'ASSET':
         if target.deleted_at is not None:
             return ['ALREADY_DELETED']
-        if _asset_referenced(db, target.id):
+        if _asset_referenced(db, target):
             blockers.append('ASSET_IN_USE')
         return blockers
     if target_type == 'ACCOUNT':
@@ -1523,7 +1535,7 @@ def _purge_plan(db, entry: TrashEntry, target_type: str, target) -> dict:
                     })
         return plan
     if target_type == 'ASSET':
-        if _asset_referenced(db, target.id):
+        if _asset_referenced(db, target):
             raise DomainError('PURGE_BLOCKED', '资产仍被其他业务引用', 409,
                               {'blockers': ['ASSET_IN_USE']})
         plan['files'] = [target.storage_key] if target.storage_key else []
@@ -1890,7 +1902,7 @@ def _purge_recheck(db, target_type: str, target) -> None:
         if assignment_ids:
             blockers = _unsettled_wage_blockers(db, assignment_ids=assignment_ids)
     elif target_type == 'ASSET':
-        if _asset_referenced(db, target.id):
+        if _asset_referenced(db, target):
             blockers = ['ASSET_IN_USE']
     elif target_type == 'ACCOUNT':
         blockers = _account_deletion_blockers(db, target)
@@ -2392,7 +2404,7 @@ def _cleanup_orphan_assets(db, now: datetime) -> int:
             Asset.expires_at.isnot(None),
             Asset.expires_at <= now,
             Asset.purpose.notin_(PUBLIC_PURPOSES))):
-        if _asset_referenced(db, asset.id):
+        if _asset_referenced(db, asset):
             continue
         if asset.storage_key:
             try:

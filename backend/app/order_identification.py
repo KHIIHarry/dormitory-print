@@ -242,11 +242,14 @@ def render_identification(path, pickup_code, files, a4_sheets, photos, website, 
 
 
 def queue_identification(db, order):
-    config = section_data('workflow', get_config(db, 'workflow'))
+    # Hold the selected configuration until the job reference is committed.
+    config = section_data('workflow', get_config(db, 'workflow', read_lock=True))
     if config['orderIdentificationEnabled']:
+        qr_asset_id = config['orderIdentificationQrAssetId']
+        source = {'qrAssetId': qr_asset_id} if qr_asset_id else {'website': order_website_url(config)}
         enqueue_job(db, JOB_KIND, order.id, f'order-identification:{order.id}', {
             'contentRevision': order.content_revision,
-            'website': order_website_url(config),
+            **source,
         })
 
 
@@ -341,8 +344,9 @@ def process_identification(db, job):
     campus_name = snapshot.get('campusName') or (campus.name if campus else None) or '未记录校区'
     with TemporaryDirectory(dir=_root() / 'tmp') as tmp:
         path = Path(tmp) / FILE_NAME
+        website = job.data['website'] if qr_image is None else ''
         pages = render_identification(path, order.pickup_code, files, sheets, photos,
-                                      job.data['website'], qr_image=qr_image, campus_name=campus_name)
+                                      website, qr_image=qr_image, campus_name=campus_name)
         sha = pdf_engine.sha256_file(path)
         key = _artifact_key(job.id, sha)
         size = path.stat().st_size

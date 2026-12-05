@@ -60,6 +60,7 @@ import {
   type AssetUploadState,
 } from "./image-upload";
 import { CampusMapAdmin } from "./campus-map";
+import { IdentificationQrCrop } from "./identification-qr-crop";
 
 export function MapEditor() {
   return <CampusMapAdmin />;
@@ -432,8 +433,15 @@ function SettingsForm() {
   useEffect(() => () => imageUpload.current.cancel(), []);
   const [tab, setTab] = useState<ConfigSectionName | "decisions">("prices");
   const [config, setConfig] = useState<Record<string, any>>(
-    () => structuredClone(data.config) as Record<string, any>,
+    () => {
+      const initial = structuredClone(data.config) as unknown as AdminConfig;
+      return mergeConfigSection(initial, "workflow", initial.sections?.workflow ?? {});
+    },
   );
+  const [useUploadedQr, setUseUploadedQr] = useState(() => !!config.orderIdentificationQrAssetId);
+  const identificationQrInput = useRef<HTMLInputElement>(null);
+  const [qrCropFile, setQrCropFile] = useState<File>();
+  const [identificationQrError, setIdentificationQrError] = useState("");
   const [versions, setVersions] = useState(() =>
     sectionVersions(data.config as Record<string, any>),
   );
@@ -442,20 +450,22 @@ function SettingsForm() {
   const [saveError, setSaveError] = useState("");
   const patch = (change: Record<string, unknown>) =>
     setConfig((current) => ({ ...current, ...change }));
-  const websiteInput: string =
-    config.orderIdentificationWebsiteUrl ??
-    config.sections?.workflow?.orderIdentificationWebsiteUrl ??
-    "";
+  const websiteInput: string = config.orderIdentificationWebsiteUrl ?? "";
+  const identificationQrAssetId: string | null = config.orderIdentificationQrAssetId ?? null;
+  const uploadedQrPreview = identificationQrAssetId && (
+    DEMO ? identificationQrAssetId : assetContentPath(identificationQrAssetId)
+  );
   const defaultWebsite: string =
     config.orderIdentificationDefaultWebsiteUrl ??
-    config.sections?.workflow?.orderIdentificationDefaultWebsiteUrl ??
     (DEMO ? new URL("/u/", window.location.origin).href : "");
   let website = "";
   let websiteError = "";
-  try {
-    website = validateIdentificationWebsite(websiteInput) || defaultWebsite;
-  } catch (error) {
-    websiteError = (error as Error).message;
+  if (!useUploadedQr) {
+    try {
+      website = validateIdentificationWebsite(websiteInput) || defaultWebsite;
+    } catch (error) {
+      websiteError = (error as Error).message;
+    }
   }
   const previewWebsite = tab === "workflow" ? website : "";
   const [websitePreview, setWebsitePreview] = useState<{
@@ -478,6 +488,51 @@ function SettingsForm() {
   }, [previewWebsite]);
   const currentWebsitePreview =
     websitePreview?.website === previewWebsite ? websitePreview : undefined;
+  const identificationPreview = useUploadedQr ? uploadedQrPreview : currentWebsitePreview?.image;
+
+  const pickIdentificationQr = (file: File) => {
+    setIdentificationQrError("");
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)
+      && (file.type || !/\.(png|jpe?g|webp)$/i.test(file.name))) {
+      setIdentificationQrError("请选择 PNG、JPG 或 WebP 图片");
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      setIdentificationQrError("请选用不超过 20 MB 的图片");
+      return;
+    }
+    setQrCropFile(file);
+  };
+
+  const uploadIdentificationQr = async (file: File) => {
+    setIdentificationQrError("");
+    await imageUpload.current.run(
+      async (options) => {
+        if (DEMO) {
+          const url = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(new Error("无法读取裁剪图片"));
+            reader.readAsDataURL(file);
+          });
+          return { assetId: url, url };
+        }
+        const body = new FormData();
+        body.append("purpose", "PUBLIC_IDENTIFICATION_QR");
+        body.append("file", file);
+        const { assetId } = await request<{ assetId: string }>("/assets", {
+          method: "POST", body, ...options,
+        });
+        return { assetId, url: assetContentPath(assetId) };
+      },
+      setImageState,
+      (_url, { assetId }) => {
+        patch({ orderIdentificationQrAssetId: assetId });
+        setQrCropFile(undefined);
+      },
+      (error) => setIdentificationQrError((error as Error).message),
+    );
+  };
   const uploadQrFiles = async (files: File[]) => {
     if (qrUploadLock.current || imageState.busy) return;
     let file: File;
@@ -560,7 +615,9 @@ function SettingsForm() {
         throw new Error("配置版本尚未加载，请刷新页面后重试");
       const payload = configSectionPayload(
         tab,
-        config,
+        tab === "workflow"
+          ? { ...config, orderIdentificationQrAssetId: useUploadedQr ? identificationQrAssetId : null }
+          : config,
         DEMO ? 1 : sectionVersion!,
       );
       if (DEMO) {
@@ -649,7 +706,7 @@ function SettingsForm() {
               disabled={
                 imageState.busy ||
                 (!DEMO && !versionAvailable) ||
-                (tab === "workflow" && !!websiteError)
+                (tab === "workflow" && (useUploadedQr ? !identificationQrAssetId : !!websiteError))
               }
               onClick={() => setReview(true)}
             >
@@ -1118,38 +1175,85 @@ function SettingsForm() {
                 <input
                   type="checkbox"
                   checked={
-                    config.orderIdentificationEnabled ??
-                    config.sections?.workflow?.orderIdentificationEnabled ??
-                    false
+                    config.orderIdentificationEnabled ?? false
                   }
                   onChange={(event) => patch({ orderIdentificationEnabled: event.target.checked })}
                 />
               </label>
-              <section className="identification-qr" aria-label="网站二维码">
-                <div className="identification-qr-content">
-                  <Field
-                    label="网站链接"
-                    hint="自动生成识别页底部的二维码。留空时使用系统下单链接。"
-                    error={websiteError || undefined}
-                  >
-                    <input
-                      type="url"
-                      value={websiteInput}
-                      placeholder={defaultWebsite || "https://"}
-                      autoComplete="off"
-                      spellCheck={false}
-                      onChange={(event) =>
-                        patch({ orderIdentificationWebsiteUrl: event.target.value })
-                      }
-                    />
-                  </Field>
+              <section className="identification-qr" aria-label="识别页二维码">
+                <div className="identification-qr-mode">
+                  <b>识别页二维码</b>
+                  <div className="segmented-control" role="group" aria-label="二维码来源">
+                    <button
+                      type="button"
+                      className={!useUploadedQr ? "selected" : undefined}
+                      aria-pressed={!useUploadedQr}
+                      onClick={() => {
+                        setUseUploadedQr(false);
+                        setIdentificationQrError("");
+                      }}
+                    >网站链接</button>
+                    <button
+                      type="button"
+                      className={useUploadedQr ? "selected" : undefined}
+                      aria-pressed={useUploadedQr}
+                      onClick={() => setUseUploadedQr(true)}
+                    >上传图片</button>
+                  </div>
                 </div>
-                {currentWebsitePreview?.image && (
+                <div className="identification-qr-content">
+                  {useUploadedQr ? (
+                    <>
+                      <input
+                        hidden
+                        ref={identificationQrInput}
+                        type="file"
+                        accept=".png,.jpg,.jpeg,.webp"
+                        aria-label="选择二维码图片"
+                        onChange={(event) => {
+                          const file = event.currentTarget.files?.[0];
+                          event.currentTarget.value = "";
+                          if (file) pickIdentificationQr(file);
+                        }}
+                      />
+                      <Button variant="secondary" onClick={() => identificationQrInput.current?.click()}>
+                        <Upload size={17} />
+                        {uploadedQrPreview ? "更换二维码图片" : "选择二维码图片"}
+                      </Button>
+                      <p className="muted">支持 PNG、JPG、WebP，选择后可裁剪。</p>
+                      {!qrCropFile && identificationQrError && (
+                        <Notice type="error">{identificationQrError}</Notice>
+                      )}
+                    </>
+                  ) : (
+                    <Field
+                      label="网站链接"
+                      hint="自动生成识别页底部的二维码。留空时使用系统下单链接。"
+                      error={websiteError || undefined}
+                    >
+                      <input
+                        type="url"
+                        value={websiteInput}
+                        placeholder={defaultWebsite || "https://"}
+                        autoComplete="off"
+                        spellCheck={false}
+                        onChange={(event) =>
+                          patch({ orderIdentificationWebsiteUrl: event.target.value })
+                        }
+                      />
+                    </Field>
+                  )}
+                </div>
+                {identificationPreview && (
                   <div className="identification-qr-frame">
-                    <img src={currentWebsitePreview.image} alt="网站二维码预览" />
+                    <img
+                      src={identificationPreview}
+                      alt="网站二维码预览"
+                      onError={useUploadedQr ? () => setIdentificationQrError("二维码预览不可用，请重新上传图片") : undefined}
+                    />
                   </div>
                 )}
-                {currentWebsitePreview && !currentWebsitePreview.image && (
+                {!useUploadedQr && currentWebsitePreview && !identificationPreview && (
                   <p className="muted" role="status">二维码预览生成失败</p>
                 )}
               </section>
@@ -1255,6 +1359,18 @@ function SettingsForm() {
           )}
         </Panel>
       </div>
+      {qrCropFile && (
+        <IdentificationQrCrop
+          file={qrCropFile}
+          busy={imageState.busy}
+          error={identificationQrError}
+          onClose={() => {
+            setQrCropFile(undefined);
+            setIdentificationQrError("");
+          }}
+          onConfirm={uploadIdentificationQr}
+        />
+      )}
       {review && (
         <Modal title="确认配置变更" onClose={() => !busy && setReview(false)}>
           <Notice>

@@ -9024,3 +9024,90 @@ button.session-action svg { stroke-width: 1.7; }
   min-height: 44px;
   font-size: 16px;
 }
+
+.identification-qr-mode {
+  flex: 0 0 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.identification-qr-mode .segmented-control {
+  max-width: 100%;
+}
+
+.identification-qr-mode .segmented-control button {
+  min-height: 44px;
+  font-size: 14px;
+  letter-spacing: normal;
+}
+
+.identification-qr-content > .muted {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.identification-qr-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.identification-crop {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.identification-crop > p {
+  margin: 0;
+}
+
+.identification-crop-stage {
+  position: relative;
+  justify-self: center;
+  max-width: 100%;
+  overflow: hidden;
+  touch-action: none;
+  cursor: move;
+}
+
+.identification-crop-stage img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.identification-crop-frame {
+  position: absolute;
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px var(--primary) inset, 0 0 0 100vmax rgb(30 25 21 / 55%);
+}
+
+.identification-crop-frame:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -4px;
+}
+
+.identification-crop-size {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.identification-crop-size input {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  accent-color: var(--primary);
+  font-size: 16px;
+}
+
+.identification-crop-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}

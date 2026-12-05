@@ -45,8 +45,8 @@ async function mount(
       const data=createDemo();data.config.prices={bwSingle:40,bwDuplex:60,colorSingle:70,colorDuplex:95,photo:200,corner:5,side:10,delivery:250};
       if(${free === true})Object.keys(data.config.prices).forEach(k=>data.config.prices[k]=0);
       if(${free === "blank"}){data.config.prices.corner=null;data.config.prices.delivery=null;data.config.prices.bwSingle=0;}
-      Object.assign(data.config,{locationMaxAgeSeconds:300,locationMaxAccuracyMeters:100,shortCodeLength:5});
-      data.config.sections={prices:{version:1},workflow:{version:1,orderIdentificationDefaultWebsiteUrl:"https://print.example.test/u/"}};
+      Object.assign(data.config,{locationMaxAgeSeconds:300,locationMaxAccuracyMeters:100});
+      data.config.sections={prices:{version:1},workflow:{version:1,shortCodeLength:7,orderIdentificationDefaultWebsiteUrl:"https://print.example.test/u/"}};
       window.priceFixture={writes:[],store:{data,resources:{config:{hasData:true,loading:false}},refresh:async()=>{},toast:()=>{},act:async()=>true}};
       const policy={id:'p',version:1,enabled:false,effectiveAt:null,description:'',tiers:[]};
       const quote=buildQuote([{key:'binding',relatedId:'file',unit:'BOOKLET',quantity:3,unitPriceCents:5,amountCents:15,service:'BINDING'}],policy,[],{},null,undefined,${free === true ? 0 : 250});
@@ -314,5 +314,109 @@ test("generates a framed website QR from a workflow link", async ({ page }, info
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).priceFixture.writes.at(-1))).toMatchObject({
     path: "/admin/config/workflow", body: { orderIdentificationWebsiteUrl: "" },
+  });
+});
+
+test("workflow restores the saved pickup code length and saves it with other fields", async ({ page }) => {
+  await mount(page, "settings");
+  await page.getByRole("button", { name: "工作流与暂停", exact: true }).click();
+  await expect(page.getByLabel("提取码长度")).toHaveValue("7");
+  await page.getByLabel("定位最大误差（米）").fill("150");
+  await page.getByRole("button", { name: "预览并保存", exact: true }).click();
+  await page.getByRole("button", { name: "确认保存当前分区", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).priceFixture.writes.at(-1).body)).toMatchObject({
+    shortCodeLength: 7, locationMaxAccuracyMeters: 150,
+  });
+});
+
+test("workflow crops a rectangular QR image and saves just the selected source", async ({ page }, info) => {
+  await mount(page, "settings");
+  const original = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 480;
+    canvas.height = 300;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 480, 300);
+    ctx.fillStyle = "black";
+    for (let row = 0; row < 12; row++)
+      for (let col = 0; col < 12; col++)
+        if ((row * 7 + col * 3) % 5 < 3) ctx.fillRect(236 + col * 12, 70 + row * 12, 12, 12);
+    return canvas.toDataURL().split(",")[1];
+  });
+  const image = Buffer.from(original, "base64");
+  const assetId = "qr-test-asset";
+  let uploaded = Buffer.alloc(0);
+  await page.evaluate(() => {
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function (body) {
+      if (body instanceof FormData && body.get("purpose") === "PUBLIC_IDENTIFICATION_QR") {
+        const file = body.get("file") as File;
+        (window as any).croppedQrBytes = file.arrayBuffer().then((buffer) =>
+          Array.from(new Uint8Array(buffer)),
+        );
+      }
+      send.call(this, body);
+    };
+  });
+  await page.route("**/api/v1/assets", async (route) => {
+    const bytes = await page.evaluate(() => (window as any).croppedQrBytes);
+    uploaded = Buffer.from(bytes);
+    await route.fulfill({ json: { data: { assetId, status: "READY" } } });
+  });
+  await page.route(`**/api/v1/assets/${assetId}/content`, (route) =>
+    route.fulfill({ contentType: "image/png", body: uploaded })
+  );
+  await page.getByRole("button", { name: "工作流与暂停", exact: true }).click();
+  const link = page.getByRole("textbox", { name: "网站链接", exact: true });
+  await link.fill("https://example.test/before");
+  await page.getByRole("button", { name: "上传图片", exact: true }).click();
+  await expect(link).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "网站二维码预览" })).toHaveCount(0);
+  const save = page.getByRole("button", { name: "预览并保存", exact: true });
+  await expect(save).toBeDisabled();
+  await page.getByLabel("选择二维码图片").setInputFiles({ name: "qr.png", mimeType: "image/png", buffer: image });
+  const dialog = page.getByRole("dialog", { name: "裁剪二维码" });
+  await expect(dialog).toBeVisible();
+  const crop = dialog.getByLabel("二维码裁剪框");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 850 });
+    const frame = (await crop.boundingBox())!;
+    const img = (await dialog.getByRole("img").boundingBox())!;
+    expect(frame.height).toBeGreaterThan(44);
+    expect(Math.abs(frame.width - frame.height)).toBeLessThan(1);
+    expect(img.width / img.height).toBeCloseTo(480 / 300, 1);
+    expect(img.x).toBeGreaterThanOrEqual(0);
+    expect(img.x + img.width).toBeLessThanOrEqual(width + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    if (width === 390 || width === 1440)
+      await dialog.screenshot({ path: info.outputPath(`crop-${width}.png`), scale: "css" });
+  }
+  const before = (await crop.boundingBox())!.x;
+  await crop.press("ArrowRight");
+  expect((await crop.boundingBox())!.x).toBeGreaterThan(before);
+  await dialog.getByRole("button", { name: "上传裁剪图片", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(uploaded.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  expect(uploaded.readUInt32BE(16)).toBe(300);
+  expect(uploaded.readUInt32BE(20)).toBe(300);
+  const preview = page.getByRole("img", { name: "网站二维码预览" });
+  await expect(preview).toHaveAttribute("src", `/api/v1/assets/${assetId}/content`);
+  await save.click();
+  const confirm = page.getByRole("button", { name: "确认保存当前分区", exact: true });
+  await confirm.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).priceFixture.writes.at(-1).body)).toMatchObject({
+    orderIdentificationQrAssetId: assetId, orderIdentificationWebsiteUrl: "",
+  });
+  await page.getByRole("button", { name: "网站链接", exact: true }).click();
+  await link.fill("https://example.test/after");
+  await expect(preview).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await save.click();
+  await confirm.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).priceFixture.writes.at(-1).body)).toMatchObject({
+    orderIdentificationQrAssetId: null, orderIdentificationWebsiteUrl: "https://example.test/after",
   });
 });
