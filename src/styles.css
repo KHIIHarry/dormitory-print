@@ -6008,7 +6008,7 @@ select.campus-filter:focus {
     min-height: clamp(340px, 101vw, 430px);
   }
   .hero-content {
-    --hero-cta-width: clamp(160px, 48vw, 180px);
+    --hero-cta-width: clamp(180px, 54vw, 210px);
     position: static;
     padding-inline: clamp(20px, 6vw, 42px);
   }
@@ -6024,7 +6024,7 @@ select.campus-filter:focus {
   }
   .hero-cta {
     position: absolute;
-    left: clamp(20px, 6vw, 42px);
+    left: clamp(10px, 3vw, 16px);
     bottom: 72px;
     width: var(--hero-cta-width);
     z-index: 2;

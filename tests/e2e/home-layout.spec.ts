@@ -77,16 +77,18 @@ test("the home page keeps the print action prominent after removing the annotate
     });
     const mobile = width <= 767;
     if (mobile) {
-      expect(geometry.width).toBeGreaterThanOrEqual(159);
-      expect(geometry.width).toBeLessThanOrEqual(181);
-      expect(geometry.height).toBeGreaterThanOrEqual(55);
-      expect(geometry.height).toBeLessThanOrEqual(67);
+      expect(geometry.width).toBeGreaterThanOrEqual(175);
+      expect(geometry.width).toBeLessThanOrEqual(215);
+      expect(geometry.height).toBeGreaterThanOrEqual(60);
+      expect(geometry.height).toBeLessThanOrEqual(80);
       expect(geometry.bottomInset).toBeGreaterThanOrEqual(64);
       expect(geometry.bottomInset).toBeLessThanOrEqual(80);
       expect(geometry.top).toBeGreaterThan(
-        geometry.heroTop + geometry.heroHeight * 0.6,
+        geometry.heroTop + geometry.heroHeight * 0.55,
       );
-      expect(geometry.gap).toBeGreaterThanOrEqual(30);
+      expect(geometry.gap).toBeGreaterThanOrEqual(28);
+      expect(geometry.headingLeft - geometry.left).toBeGreaterThanOrEqual(4);
+      expect(geometry.headingLeft - geometry.left).toBeLessThanOrEqual(14);
     } else {
       expect(geometry.width).toBeGreaterThanOrEqual(230);
       expect(geometry.width).toBeLessThanOrEqual(250);
@@ -96,7 +98,9 @@ test("the home page keeps the print action prominent after removing the annotate
       expect(geometry.gap).toBeLessThanOrEqual(32);
     }
     expect(geometry.ratio).toBeCloseTo(1214 / 437, 1);
-    expect(geometry.left).toBeCloseTo(geometry.headingLeft, 1);
+    if (!mobile) {
+      expect(geometry.left).toBeCloseTo(geometry.headingLeft, 1);
+    }
     expect(geometry.boxRight).toBeLessThanOrEqual(geometry.heroRight);
     expect(geometry.top).toBeLessThan(geometry.heroBottom);
     expect(geometry.statusTop).toBeLessThanOrEqual(24);
