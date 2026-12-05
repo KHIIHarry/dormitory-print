@@ -256,6 +256,13 @@ test("generates a framed website QR from a workflow link", async ({ page }, info
   await expect(preview).toHaveCount(0);
   await expect(save).toBeDisabled();
 
+  const httpUrl = "http://print.example.test/campus?from=order%2Fsheet#upload";
+  await link.fill(httpUrl);
+  await expect(link).not.toHaveAttribute("aria-invalid", "true");
+  await expect(preview).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await expect(preview).not.toHaveAttribute("src", defaultQr!);
+  await expect(save).toBeEnabled();
+
   const url = "https://print.example.test/campus?from=order%2Fsheet#upload";
   await link.fill(url);
   await expect(preview).toHaveAttribute("src", /^data:image\/png;base64,/);

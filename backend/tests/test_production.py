@@ -2906,8 +2906,9 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
     assert section['orderIdentificationDefaultWebsiteUrl'] == identification_default_website_url()
     assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == identification_default_website_url()
     assert 'orderIdentificationQrUrl' not in section
-    for invalid in ('javascript:alert(1)', 'https://user:pass@example.test/', 'https://example.test/a b',
-                    'https:///example.test/', 'https://example.test/' + '页' * 90):
+    for invalid in ('javascript:alert(1)', 'ftp://example.test/', 'https://user:pass@example.test/',
+                    'https://example.test/a b', 'https:///example.test/', 'http:///example.test/',
+                    'http://', 'https://example.test/' + '页' * 90):
         response = api(admin_client, '/admin/config/workflow', {
             'expectedVersion': section['version'], 'orderIdentificationWebsiteUrl': invalid,
         }, method='PATCH')
@@ -2920,12 +2921,25 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
     assert saved.status_code == 200, saved.text
     assert saved.json()['data']['orderIdentificationWebsiteUrl'] == url
     assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == url
+    http_url = 'http://example.test/campus?from=order%2Fsheet#upload'
+    http_saved = api(admin_client, '/admin/config/workflow', {
+        'expectedVersion': saved.json()['data']['version'],
+        'orderIdentificationWebsiteUrl': f'  {http_url}  ',
+    }, method='PATCH')
+    assert http_saved.status_code == 200, http_saved.text
+    assert http_saved.json()['data']['orderIdentificationWebsiteUrl'] == http_url
+    assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == http_url
+    restored = api(admin_client, '/admin/config/workflow', {
+        'expectedVersion': http_saved.json()['data']['version'],
+        'orderIdentificationWebsiteUrl': url,
+    }, method='PATCH')
+    assert restored.status_code == 200, restored.text
     _settle_real(api, admin_client, order)
     job = db.query(Job).filter_by(kind='ORDER_IDENTIFICATION', target_id=order.id).one()
     assert job.data['website'] == url
 
     cleared = api(admin_client, '/admin/config/workflow', {
-        'expectedVersion': saved.json()['data']['version'],
+        'expectedVersion': restored.json()['data']['version'],
         'orderIdentificationWebsiteUrl': '',
     }, method='PATCH')
     assert cleared.status_code == 200, cleared.text

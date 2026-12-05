@@ -74,7 +74,9 @@ export function validateQrLink(
   try {
     url = new URL(value);
   } catch {
-    throw new QrLinkError("链接格式不正确，请粘贴完整的 HTTPS 链接");
+    throw new QrLinkError(
+      "链接格式不正确，请粘贴完整的网页链接（http 或 https）",
+    );
   }
 
   if (url.username || url.password) {
@@ -83,17 +85,17 @@ export function validateQrLink(
 
   const protocol = url.protocol.toLowerCase();
   if (protocol === "http:") {
-    if (!localHttpAllowed(url, options)) {
+    // Admin-entered custom links may point at an HTTP-only site. Order and
+    // invite links keep the stricter rule because they carry credentials.
+    if (options.kind !== "custom" && !localHttpAllowed(url, options)) {
       throw new QrLinkError(
-        options.kind === "custom"
-          ? "后台自定义链接必须使用 HTTPS"
-          : "本地 HTTP 链接仅限开发环境、当前来源的订单或邀请链接",
+        "本地 HTTP 链接仅限开发环境、当前来源的订单或邀请链接",
       );
     }
   } else if (protocol !== "https:") {
     throw new QrLinkError(
       options.kind === "custom"
-        ? "后台自定义链接必须使用 HTTPS"
+        ? "仅支持 http 或 https 链接"
         : "仅支持 HTTPS 链接",
     );
   }
@@ -110,8 +112,8 @@ export function validateQrLink(
 export function validateIdentificationWebsite(raw: string) {
   const value = raw.trim();
   if (!value) return "";
-  if (!/^https:\/\/[^/?#]/i.test(value) || value.includes("\\"))
-    throw new QrLinkError("请输入完整的 HTTPS 链接");
+  if (!/^https?:\/\/[^/?#]/i.test(value) || value.includes("\\"))
+    throw new QrLinkError("请输入完整的 http 或 https 链接");
   if (utf8ByteLength(value) > IDENTIFICATION_QR_MAX_BYTES)
     throw new QrLinkError("网站链接最多 240 字节，请缩短链接");
   return validateQrLink(value, { kind: "custom" });

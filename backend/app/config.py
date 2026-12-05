@@ -337,14 +337,21 @@ def config_patch(section:str, payload:dict, db=Depends(get_db), actor:Actor=Depe
         url = update['orderIdentificationWebsiteUrl'].strip()
         if url:
             try:
-                if (not url.lower().startswith('https://') or url[8:9] in ('', '/', '?', '#') or '\\' in url
+                lower = url.lower()
+                if lower.startswith('https://'):
+                    rest = url[8:]
+                elif lower.startswith('http://'):
+                    rest = url[7:]
+                else:
+                    raise ValueError
+                if (not rest or rest[0] in '/?#' or '\\' in url
                         or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url)):
                     raise ValueError
                 parsed = HttpUrl(url)
                 if parsed.username is not None or parsed.password is not None:
                     raise ValueError
             except ValueError as error:
-                raise DomainError('INVALID_IDENTIFICATION_WEBSITE', '请输入完整的 HTTPS 链接，链接中不能包含账号或密码', 422) from error
+                raise DomainError('INVALID_IDENTIFICATION_WEBSITE', '请输入完整的 http 或 https 链接，链接中不能包含账号或密码', 422) from error
             if len(url.encode('utf-8')) > IDENTIFICATION_WEBSITE_MAX_BYTES:
                 raise DomainError('INVALID_IDENTIFICATION_WEBSITE',
                                   f'网站链接最多 {IDENTIFICATION_WEBSITE_MAX_BYTES} 字节，请缩短链接后重试', 422)

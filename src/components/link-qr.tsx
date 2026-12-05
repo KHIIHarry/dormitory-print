@@ -8,7 +8,12 @@ import {
 } from "react";
 import { Check, Copy, Download, QrCode, ShieldCheck } from "lucide-react";
 import { getIdentityGeneration } from "../growth/client";
-import { QrLinkError, createQrDataUrl, validateQrLink } from "../lib/link-qr";
+import {
+  type LinkQrKind,
+  QrLinkError,
+  createQrDataUrl,
+  validateQrLink,
+} from "../lib/link-qr";
 import { Button, Modal, Notice } from "./ui";
 import "./link-qr.css";
 
@@ -18,12 +23,14 @@ export interface LinkQrButtonProps {
   label?: string;
   /** Adds a stronger warning for order-exclusive credential links. */
   sensitive?: boolean;
+  /** Must match how the value was accepted; custom links may use HTTP. */
+  kind?: LinkQrKind;
 }
 
-function validationOptions() {
+function validationOptions(kind: LinkQrKind) {
   const browser = typeof window !== "undefined";
   return {
-    kind: "order" as const,
+    kind,
     currentOrigin: browser ? window.location.origin : undefined,
     allowLocalHttp:
       browser && import.meta.env.DEV && window.location.protocol === "http:",
@@ -59,6 +66,7 @@ export function LinkQrButton({
   value,
   label = "预览链接二维码",
   sensitive = false,
+  kind = "order",
 }: LinkQrButtonProps) {
   const [open, setOpen] = useState(false);
   const [displayValue, setDisplayValue] = useState("");
@@ -153,7 +161,7 @@ export function LinkQrButton({
 
     let validated: string;
     try {
-      validated = validateQrLink(value, validationOptions());
+      validated = validateQrLink(value, validationOptions(kind));
     } catch (cause) {
       if (runId !== run.current) return;
       setLoading(false);

@@ -7,7 +7,7 @@ import "./admin.css";
 
 /**
  * Admin-only, local-only QR tool. It deliberately performs no API request and
- * accepts only legal HTTPS links entered by an administrator.
+ * accepts only http/https links entered by an administrator.
  */
 export function AdminQRCodeToolsPage() {
   const [input, setInput] = useState("");
@@ -51,14 +51,14 @@ export function AdminQRCodeToolsPage() {
         </Notice>
 
         <ol className="qr-tool-steps">
-          <li>复制你希望扫码打开的 HTTPS 网页链接。</li>
+          <li>复制你希望扫码打开的网页链接（http 或 https）。</li>
           <li>粘贴到下方，点击“校验并预览”。</li>
           <li>打开二维码预览并下载 PNG，即可放在海报或群公告里。</li>
         </ol>
         <div className="v1-qr-form">
           <Field
-            label="HTTPS 链接"
-            hint="请填写完整的 HTTPS 网页地址。二维码在本浏览器生成，不会上传到第三方。"
+            label="网页链接"
+            hint="请填写完整的网页地址，支持 http 和 https。二维码在本浏览器生成，不会上传到第三方。"
             error={error}
           >
             <input
@@ -90,9 +90,13 @@ export function AdminQRCodeToolsPage() {
             <div className="v1-qr-result" data-testid="admin-qr-result">
               <p>
                 <ShieldCheck size={16} aria-hidden="true" />
-                链接已通过 HTTPS 校验，可展开二维码预览并下载 PNG。
+                链接校验通过，可展开二维码预览并下载 PNG。
               </p>
-              <LinkQrButton value={accepted} label="预览并下载二维码" />
+              <LinkQrButton
+                value={accepted}
+                label="预览并下载二维码"
+                kind="custom"
+              />
             </div>
           )}
         </div>

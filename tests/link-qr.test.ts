@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import QRCode from "qrcode";
 import {
+  IDENTIFICATION_QR_MAX_BYTES,
   QR_MAX_BYTES,
   QrLinkError,
   createQrDataUrl,
   utf8ByteLength,
+  validateIdentificationWebsite,
   validateQrLink,
 } from "../src/lib/link-qr";
 
@@ -82,23 +84,31 @@ describe("链接二维码的链接校验", () => {
     }
   });
 
-  it("后台自定义链接只允许 HTTPS，不允许本机 HTTP 例外", () => {
-    expect(() =>
+  it("后台自定义链接接受 HTTP 与 HTTPS", () => {
+    expect(
       validateQrLink("http://localhost:5173/u/invite", {
         ...secure,
         kind: "custom",
-        currentOrigin: "http://localhost:5173",
-        allowLocalHttp: true,
       }),
-    ).toThrow(QrLinkError);
-    expect(() =>
-      validateQrLink("http://127.0.0.1:5173/u/order-link", {
+    ).toBe("http://localhost:5173/u/invite");
+    expect(
+      validateQrLink("http://xiaoliyou.com/", {
         ...secure,
         kind: "custom",
-        currentOrigin: "http://127.0.0.1:5173",
-        allowLocalHttp: true,
       }),
-    ).toThrow(QrLinkError);
+    ).toBe("http://xiaoliyou.com/");
+    expect(
+      validateQrLink("https://example.org/legal-notice", {
+        ...secure,
+        kind: "custom",
+      }),
+    ).toBe("https://example.org/legal-notice");
+    expect(() =>
+      validateQrLink("ftp://example.org/legal-notice", {
+        ...secure,
+        kind: "custom",
+      }),
+    ).toThrow("仅支持 http 或 https 链接");
   });
 
   it("仅开发模式允许与当前来源完全一致的本机 HTTP 订单/邀请链接", () => {
@@ -128,8 +138,8 @@ describe("链接二维码的链接校验", () => {
       ],
       ["http://example.com/u/order-link", local],
       [
-        "http://localhost:5173/u/order-link",
-        { ...local, kind: "custom" as const },
+        "http://localhost:5173/u/invite",
+        { ...local, kind: "invite" as const, allowLocalHttp: false },
       ],
     ] as const) {
       expect(() => validateQrLink(value, options)).toThrow(QrLinkError);
@@ -146,6 +156,49 @@ describe("链接二维码的链接校验", () => {
     expect(utf8ByteLength(tooLong)).toBe(QR_MAX_BYTES + 1);
     expect(() => validateQrLink(tooLong, secure)).toThrow(/2331/);
     expect(tooLong.length).toBe(QR_MAX_BYTES + 1);
+  });
+});
+
+describe("订单识别页网站链接", () => {
+  it("接受 http 与 https 的完整网页链接并原样保留", () => {
+    expect(validateIdentificationWebsite("http://xiaoliyou.com/")).toBe(
+      "http://xiaoliyou.com/",
+    );
+    expect(
+      validateIdentificationWebsite(
+        "  https://example.test/u/?a=1&b=%2F#section  ",
+      ),
+    ).toBe("https://example.test/u/?a=1&b=%2F#section");
+    expect(validateIdentificationWebsite("http://example.test:8080/u/")).toBe(
+      "http://example.test:8080/u/",
+    );
+    expect(validateIdentificationWebsite("   ")).toBe("");
+  });
+
+  it("拒绝非 http(s) 协议、缺少主机、账号密码和反斜杠", () => {
+    for (const value of [
+      "javascript:alert(1)",
+      "ftp://example.test/",
+      "mailto:a@example.test",
+      "http://",
+      "http:///example.test/",
+      "https:///example.test/",
+      "http://user:pass@example.test/",
+      "http://user@example.test/",
+      "http://example.test/a b",
+      "http://example.test\\a",
+    ]) {
+      expect(() => validateIdentificationWebsite(value)).toThrow(QrLinkError);
+    }
+  });
+
+  it("限制 240 字节，超出时明确失败", () => {
+    const prefix = "http://example.test/";
+    const atLimit =
+      prefix + "a".repeat(IDENTIFICATION_QR_MAX_BYTES - prefix.length);
+    expect(utf8ByteLength(atLimit)).toBe(IDENTIFICATION_QR_MAX_BYTES);
+    expect(validateIdentificationWebsite(atLimit)).toBe(atLimit);
+    expect(() => validateIdentificationWebsite(atLimit + "a")).toThrow(/240/);
   });
 });
 

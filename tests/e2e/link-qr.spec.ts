@@ -145,7 +145,8 @@ function harnessHtml(hash: string) {
       const config = window.__LINK_QR_HARNESS || {};
       const root = ReactDOM.createRoot(document.getElementById("root"));
       if (config.mode === "admin") {
-        root.render(React.createElement(AdminQRCodeToolsPage));
+        root.render(React.createElement("main", { className: "admin-content" },
+          React.createElement(AdminQRCodeToolsPage)));
       } else {
         root.render(React.createElement(LinkQrButton, {
           value: config.value,
@@ -322,9 +323,9 @@ test("private order link: no pre-click leak, exact QR PNG, purge on close and id
   expect(token).toBe(`token=${"Q".repeat(32)}&scope=order%2Fread`);
 });
 
-test("admin QR tool: HTTPS-only validation, local generation, exact fragment", async ({
+test("admin QR tool: http/https validation, local generation, exact fragment", async ({
   page,
-}) => {
+}, testInfo) => {
   const apiRequests: string[] = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname.startsWith("/api/")) {
@@ -336,16 +337,31 @@ test("admin QR tool: HTTPS-only validation, local generation, exact fragment", a
   const input = page.getByTestId("admin-qr-input");
   const check = page.getByTestId("admin-qr-check");
 
-  await input.fill("http://example.com/notice");
+  const httpValue = "http://example.com/notice";
+  await input.fill(httpValue);
   await check.click();
-  await expect(page.getByRole("alert")).toContainText(
-    "后台自定义链接必须使用 HTTPS",
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByTestId("admin-qr-result")).toBeVisible();
+  await expect(page.getByTestId("admin-qr-result")).toContainText(
+    "链接校验通过",
   );
+  await page.getByRole("button", { name: "预览并下载二维码" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "链接二维码预览" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("link-qr-value")).toHaveText(httpValue);
+  await expect(page.getByTestId("link-qr-image")).toBeVisible({
+    timeout: 15_000,
+  });
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("dialog", { name: "链接二维码预览" }),
+  ).toBeHidden();
 
   await input.fill("javascript:alert(1)");
   await check.click();
   await expect(page.getByRole("alert")).toContainText(
-    "后台自定义链接必须使用 HTTPS",
+    "仅支持 http 或 https 链接",
   );
 
   await input.fill(`https://example.com/${"a".repeat(2400)}`);
@@ -365,6 +381,85 @@ test("admin QR tool: HTTPS-only validation, local generation, exact fragment", a
   await expect(page.getByTestId("link-qr-image")).toBeVisible({
     timeout: 15_000,
   });
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("dialog", { name: "链接二维码预览" }),
+  ).toBeHidden();
+
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: width <= 430 ? 900 : 1000 });
+    const layout = await page.evaluate(() => {
+      const query = (selector: string) =>
+        document.querySelector<HTMLElement>(selector)!;
+      const box = (element: HTMLElement) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          left: rect.left,
+          right: rect.right,
+          width: rect.width,
+          height: rect.height,
+        };
+      };
+      const input = query('[data-testid="admin-qr-input"]');
+      const hint = query(".v1-qr-form .field small");
+      return {
+        viewport: window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+        input: box(input),
+        check: box(query('[data-testid="admin-qr-check"]')),
+        panel: box(query(".admin-content .panel")),
+        inputFontSize: parseFloat(getComputedStyle(input).fontSize),
+        hintScrollHeight: hint.scrollHeight,
+        hintClientHeight: hint.clientHeight,
+      };
+    });
+    expect(
+      layout.scrollWidth,
+      `horizontal overflow at ${width}px`,
+    ).toBeLessThanOrEqual(layout.clientWidth + 1);
+    for (const [name, rect] of [
+      ["input", layout.input],
+      ["check button", layout.check],
+      ["panel", layout.panel],
+    ] as const) {
+      expect(
+        rect.left,
+        `${name} left edge at ${width}px`,
+      ).toBeGreaterThanOrEqual(-1);
+      expect(
+        rect.right,
+        `${name} right edge at ${width}px`,
+      ).toBeLessThanOrEqual(layout.viewport + 1);
+    }
+    expect(
+      layout.input.height,
+      `input target at ${width}px`,
+    ).toBeGreaterThanOrEqual(44);
+    expect(
+      layout.check.height,
+      `button target at ${width}px`,
+    ).toBeGreaterThanOrEqual(44);
+    expect(
+      layout.hintClientHeight + 1,
+      `hint not clipped at ${width}px`,
+    ).toBeGreaterThanOrEqual(layout.hintScrollHeight);
+    if (width <= 430) {
+      expect(
+        layout.inputFontSize,
+        `editable font size at ${width}px`,
+      ).toBeGreaterThanOrEqual(16);
+    }
+    const contentHeight = await page.evaluate(() =>
+      Math.ceil(document.body.getBoundingClientRect().height),
+    );
+    await page.screenshot({
+      path: testInfo.outputPath(`qr-tool-${width}.png`),
+      clip: { x: 0, y: 0, width, height: contentHeight },
+      animations: "disabled",
+    });
+  }
+
   expect(apiRequests).toEqual([]);
 });
 
