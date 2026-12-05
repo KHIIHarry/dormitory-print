@@ -3866,6 +3866,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/reports/business": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Business Report */
+        get: operations["business_report_api_v1_admin_reports_business_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/reports/payroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payroll Report */
+        get: operations["payroll_report_api_v1_admin_reports_payroll_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -11180,6 +11214,266 @@ export interface components {
             fields: string[];
             /** Reason */
             reason: string;
+        };
+        /** Envelope[BusinessReport] */
+        Envelope_BusinessReport_: {
+            data: components["schemas"]["BusinessReport"];
+            /** Requestid */
+            requestId: string;
+        };
+        /** BusinessReport */
+        BusinessReport: {
+            /**
+             * Cumulativebalancecents
+             * @description Lifetime cash balance, including undated legacy archives.
+             */
+            cumulativeBalanceCents: number;
+            /**
+             * Heatmap
+             * @description Monday to Sunday, each with bins 00–08, 08–12, 12–18, 18–24 Shanghai time.
+             */
+            heatmap: number[][];
+            /**
+             * Legacyarchivecount
+             * @description Archived orders for which dated cash facts are unavailable.
+             */
+            legacyArchiveCount: number;
+            /** Month */
+            month: string | null;
+            /**
+             * Paperunitcostcents
+             * @description Weighted recorded procurement cost in cents per sheet.
+             */
+            paperUnitCostCents: number | null;
+            /** Rows */
+            rows: components["schemas"]["BusinessRow"][];
+            /** Year */
+            year: number;
+        };
+        /** BusinessRow */
+        BusinessRow: {
+            /**
+             * Bwfaces
+             * @default 0
+             */
+            bwFaces: number;
+            /**
+             * Cancelledorders
+             * @default 0
+             */
+            cancelledOrders: number;
+            /**
+             * Colorfaces
+             * @default 0
+             */
+            colorFaces: number;
+            /**
+             * Completedorders
+             * @default 0
+             */
+            completedOrders: number;
+            /**
+             * Inkcents
+             * @default 0
+             */
+            inkCents: number;
+            /**
+             * Orders
+             * @default 0
+             */
+            orders: number;
+            /**
+             * Othercents
+             * @default 0
+             */
+            otherCents: number;
+            /**
+             * Paidwagescents
+             * @default 0
+             */
+            paidWagesCents: number;
+            /**
+             * Papercents
+             * @default 0
+             */
+            paperCents: number;
+            /**
+             * Period
+             * @description Asia/Shanghai month (YYYY-MM) or day (YYYY-MM-DD).
+             */
+            period: string;
+            /**
+             * Printrevenuecents
+             * @description Net paid print-line revenue attributed to first successful production. Null when a required payment, quote or refund allocation cannot be verified.
+             * @default 0
+             */
+            printRevenueCents: number | null;
+            /**
+             * Processingorders
+             * @default 0
+             */
+            processingOrders: number;
+            /**
+             * Receivedcents
+             * @default 0
+             */
+            receivedCents: number;
+            /**
+             * Refundcents
+             * @default 0
+             */
+            refundCents: number;
+            /**
+             * Reprintfaces
+             * @description Already included in the black or color face totals.
+             * @default 0
+             */
+            reprintFaces: number;
+            /**
+             * Sheets
+             * @default 0
+             */
+            sheets: number;
+        };
+        /** Envelope[PayrollReport] */
+        Envelope_PayrollReport_: {
+            data: components["schemas"]["PayrollReport"];
+            /** Requestid */
+            requestId: string;
+        };
+        /** PayrollReport */
+        PayrollReport: {
+            detail: components["schemas"]["DetailPage"];
+            /** Employees */
+            employees: components["schemas"]["ReportEmployee"][];
+            /** Month */
+            month: string | null;
+            /** Needsconfigurationcount */
+            needsConfigurationCount: number;
+            /**
+             * Range
+             * @enum {string}
+             */
+            range: "period" | "all";
+            /** Rows */
+            rows: components["schemas"]["TrendRow"][];
+            /** Staff */
+            staff: components["schemas"]["ReportStaff"][];
+            totals: components["schemas"]["WageTotals"];
+            /** Year */
+            year: number;
+        };
+        /** DetailPage */
+        DetailPage: {
+            /** Items */
+            items: components["schemas"]["DetailItem"][];
+            /** Page */
+            page: number;
+            /**
+             * Pagesize
+             * @default 20
+             */
+            pageSize: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+        };
+        /** DetailItem */
+        DetailItem: {
+            /** Amountcents */
+            amountCents: number;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Occurredat
+             * Format: date-time
+             */
+            occurredAt: string;
+            /** Period */
+            period: string;
+            /** Settledat */
+            settledAt?: string | null;
+        };
+        /** ReportEmployee */
+        ReportEmployee: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** TrendRow */
+        TrendRow: {
+            /**
+             * Duecents
+             * @default 0
+             */
+            dueCents: number;
+            /**
+             * Paidcents
+             * @default 0
+             */
+            paidCents: number;
+            /** Period */
+            period: string;
+            /**
+             * Unpaidcents
+             * @default 0
+             */
+            unpaidCents: number;
+        };
+        /** ReportStaff */
+        ReportStaff: {
+            /**
+             * Duecents
+             * @default 0
+             */
+            dueCents: number;
+            /** Id */
+            id: string;
+            /**
+             * Lifetimepaidcents
+             * @default 0
+             */
+            lifetimePaidCents: number;
+            /** Name */
+            name: string;
+            /**
+             * Paidcents
+             * @default 0
+             */
+            paidCents: number;
+            /**
+             * Unpaidcents
+             * @default 0
+             */
+            unpaidCents: number;
+        };
+        /** WageTotals */
+        WageTotals: {
+            /**
+             * Duecents
+             * @default 0
+             */
+            dueCents: number;
+            /**
+             * Lifetimepaidcents
+             * @default 0
+             */
+            lifetimePaidCents: number;
+            /**
+             * Paidcents
+             * @default 0
+             */
+            paidCents: number;
+            /**
+             * Unpaidcents
+             * @default 0
+             */
+            unpaidCents: number;
         };
     };
     responses: never;
@@ -23858,6 +24152,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    business_report_api_v1_admin_reports_business_get: {
+        parameters: {
+            query: {
+                year: number;
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_BusinessReport_"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    payroll_report_api_v1_admin_reports_payroll_get: {
+        parameters: {
+            query?: {
+                year?: number | null;
+                month?: string | null;
+                staffId?: string | null;
+                range?: "period" | "all";
+                page?: number;
+                detail?: "entries" | "payments";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_PayrollReport_"];
                 };
             };
             /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */

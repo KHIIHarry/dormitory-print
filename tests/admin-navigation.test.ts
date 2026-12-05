@@ -8,16 +8,21 @@ import {
   visibleAdminGroups,
 } from "../src/admin/navigation";
 describe("后台分级导航", () => {
-  it("保留原有入口并纳入通知中心，各功能只出现一次", () => {
-    expect(adminNavigationItems).toHaveLength(27);
-    expect(new Set(adminNavigationItems.map((item) => item.to)).size).toBe(27);
+  it("保留各管理入口并加入报表分组，每个功能只出现一次", () => {
+    expect(adminNavigationItems).toHaveLength(29);
+    expect(new Set(adminNavigationItems.map((item) => item.to)).size).toBe(29);
     expect(adminNavGroups.map((group) => group.label)).toEqual([
+      "报表统计",
       "订单与生产",
       "配送管理",
       "客户与优惠",
       "系统与团队",
     ]);
-    expect(adminNavGroups[0].items.map((item) => item.label)).toEqual([
+    expect(
+      adminNavGroups
+        .find((group) => group.id === "orders")
+        ?.items.map((item) => item.label),
+    ).toEqual([
       "订单管理",
       "售后与退款",
       "打印中心",
@@ -27,6 +32,8 @@ describe("后台分级导航", () => {
     ]);
   });
   it.each([
+    ["reports/business", "经营分析", "reports"],
+    ["reports/payroll", "员工工资分析", "reports"],
     ["settings/mail", "邮件配置", "system"],
     ["settings/mail-templates", "邮件模板", "system"],
     ["settings/promotions", "优惠活动", "customers"],
@@ -60,16 +67,20 @@ describe("后台分级导航", () => {
 });
 
 it("细分能力仅显示获准管理工作区，邮件管理员看不到生产和调度", () => {
-  const mail=visibleAdminGroups(["mail.manage"]).flatMap(group=>group.items.map(item=>item.label));
+  const mail = visibleAdminGroups(["mail.manage"]).flatMap((group) =>
+    group.items.map((item) => item.label),
+  );
   expect(mail).toEqual(["链接二维码", "邮件配置", "邮件模板"]);
-  const production=visibleAdminGroups(["production.manage"]).flatMap(group=>group.items.map(item=>item.label));
+  const production = visibleAdminGroups(["production.manage"]).flatMap(
+    (group) => group.items.map((item) => item.label),
+  );
   expect(production).toContain("打印中心");
   expect(production).not.toContain("配送调度");
   expect(production).not.toContain("回收站");
 });
 
 it("后台根路径的尾斜线不改变授权，邮件管理员不会误进工作台", async () => {
-  const {adminNavAllowed}=await import('../src/admin/resources');
-  expect(adminNavAllowed(`${ADMIN}/`,['orders.manage'])).toBe(true);
-  expect(adminNavAllowed(`${ADMIN}/`,['mail.manage'])).toBe(false);
+  const { adminNavAllowed } = await import("../src/admin/resources");
+  expect(adminNavAllowed(`${ADMIN}/`, ["orders.manage"])).toBe(true);
+  expect(adminNavAllowed(`${ADMIN}/`, ["mail.manage"])).toBe(false);
 });

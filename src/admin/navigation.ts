@@ -2,6 +2,7 @@ import { matchPath } from "react-router-dom";
 import {
   Bell,
   CalendarDays,
+  ChartColumn,
   ChartNoAxesCombined,
   ClipboardList,
   FileCheck2,
@@ -17,6 +18,7 @@ import {
   Truck,
   User,
   Users,
+  Wallet,
   AlertTriangle,
   type LucideIcon,
 } from "lucide-react";
@@ -48,6 +50,15 @@ const item = (
 export const adminHome = item("工作台", "", ChartNoAxesCombined, true);
 export const adminAccount = item("个人账号", "account", User);
 export const adminNavGroups: readonly AdminNavGroup[] = [
+  {
+    id: "reports",
+    label: "报表统计",
+    icon: ChartColumn,
+    items: [
+      item("经营分析", "reports/business", ChartNoAxesCombined, true),
+      item("员工工资分析", "reports/payroll", Wallet, true),
+    ],
+  },
   {
     id: "orders",
     label: "订单与生产",

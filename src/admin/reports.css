@@ -1,0 +1,225 @@
+.admin-reports {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-reports .page-heading,
+.admin-reports .panel {
+  margin-block: 0;
+}
+
+.report-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.report-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--line, #e3e3e3);
+  border-radius: 12px;
+  color: inherit;
+  background: var(--surface, #fff);
+  text-align: center;
+}
+
+.report-tabs button[aria-pressed="true"] {
+  border-color: #d4a687;
+  background: #f7ebe2;
+  color: #854c32;
+  font-weight: 650;
+}
+
+.report-filters,
+.report-cost-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 190px));
+  align-items: start;
+  gap: 10px;
+}
+
+.report-filters > *,
+.report-cost-inputs > *,
+.report-panel-grid > *,
+.report-content > * {
+  min-width: 0;
+}
+
+.report-filters .field,
+.report-cost-inputs .field {
+  margin: 0;
+}
+
+.report-filters :is(select, input),
+.report-cost-inputs input {
+  min-width: 0;
+  width: 100%;
+}
+
+.report-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 152px), 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.admin-reports .report-stat {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+  padding: 12px;
+}
+
+.report-stat dt,
+.report-stat small,
+.report-pages > span,
+.report-caption {
+  color: var(--muted, #6e6259);
+}
+
+.report-stat dd {
+  margin: 0;
+  font:
+    650 clamp(16px, 2.5vw, 24px)/1.25 Sora,
+    system-ui,
+    sans-serif;
+  white-space: nowrap;
+}
+
+.report-negative {
+  color: #ac3947;
+}
+
+.report-content {
+  display: grid;
+  gap: 14px;
+}
+
+.report-panel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.report-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.report-table :is(th, td) {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--line, #e3e3e3);
+  text-align: end;
+}
+
+.report-table :is(th, td):first-child {
+  text-align: start;
+}
+
+.report-table td {
+  white-space: nowrap;
+}
+
+.report-table .report-table-action {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: #854c32;
+  font: inherit;
+  font-weight: 650;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.report-pages,
+.report-pages > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.report-pages {
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.report-breakdown {
+  margin: 0;
+}
+
+.report-breakdown > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line, #e3e3e3);
+}
+
+.report-breakdown dd {
+  margin: 0;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.report-link {
+  text-decoration: none;
+}
+
+@media (max-width: 767px) {
+  .report-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .report-tabs button {
+    padding-inline: 6px;
+    white-space: normal;
+  }
+
+  .report-filters,
+  .report-cost-inputs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .report-filter-month,
+  .report-filter-employee {
+    grid-column: 1 / -1;
+  }
+
+  .report-filters select,
+  .report-cost-inputs input {
+    min-height: 44px;
+    height: 44px;
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 375px) {
+  .report-table :is(th, td) {
+    padding-inline: 4px;
+  }
+}
+
+.report-table .report-wage-description {
+  white-space: normal;
+}

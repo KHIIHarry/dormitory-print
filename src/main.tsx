@@ -45,6 +45,9 @@ const AdminBenefits = lazy(() => import("./v1/benefits").then((m) => ({ default:
 const AdminQrTools = lazy(() => import("./v1/qr-tools").then((m) => ({ default: m.AdminQRCodeToolsPage })));
 const AdminPayroll = lazy(() => import("./v1/payroll").then((m) => ({ default: m.AdminPayrollPage })));
 const AdminFinance = lazy(() => import("./admin/finance").then((m) => ({ default: m.AdminFinance })));
+const AdminReportIndex = lazy(() => import("./admin/report-layout").then((m) => ({ default: m.ReportIndex })));
+const AdminBusinessReport = lazy(() => import("./admin/business-report").then((m) => ({ default: m.BusinessReportPage })));
+const AdminPayrollReport = lazy(() => import("./admin/payroll-report").then((m) => ({ default: m.PayrollReportPage })));
 const Upload = lazy(() =>
   import("./customer/upload").then((m) => ({ default: m.UploadPage })),
 );
@@ -433,6 +436,9 @@ function App() {
                   <Route path="data-operations" element={<AdminDataOperations />} />
                   <Route path="payroll" element={<AdminPayroll />} />
                   <Route path="finance" element={<AdminFinance />} />
+                  <Route path="reports" element={<AdminReportIndex />} />
+                  <Route path="reports/business" element={<AdminBusinessReport />} />
+                  <Route path="reports/payroll" element={<AdminPayrollReport />} />
                   <Route path="settings/benefits" element={<AdminBenefits />} />
                   <Route path="qr-tools" element={<AdminQrTools />} />
                   <Route path="print" element={<Print />} />

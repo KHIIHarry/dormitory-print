@@ -45,7 +45,9 @@ try {
   ).toBeVisible();
   await expect(page.locator(".finance-month time")).toHaveText(month);
   await expect(page.locator('input[type="month"]')).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "累计", exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "累计", exact: true }),
+  ).toHaveCount(0);
   await expect(page.locator(".finance-list > li")).toHaveCount(20);
   await page.getByRole("button", { name: "下一页", exact: true }).click();
   await expect(page.locator(".finance-list > li")).toHaveCount(3);
@@ -84,7 +86,9 @@ try {
   await row.getByLabel("作废原因").fill("验收后作废");
   await row.getByRole("button", { name: "确认作废", exact: true }).click();
   await expect(row.getByText("已作废", { exact: true })).toBeVisible();
-  response = await page.request.get(base + `/api/v1/admin/finance/summary?month=${month}`);
+  response = await page.request.get(
+    base + `/api/v1/admin/finance/summary?month=${month}`,
+  );
   data = (await response.json()).data;
   expect(data.paperPurchaseCents).toBe(2147483647 + 2200);
   expect(data.paperSheets).toBe(11500);
@@ -200,6 +204,43 @@ try {
     path: `${out}/personal-payroll-mobile.png`,
     fullPage: true,
   });
+  await mobile.getByRole("button", { name: "展开导航" }).tap();
+  await mobile.getByRole("button", { name: "报表统计", exact: true }).tap();
+  await mobile.getByRole("link", { name: "经营分析", exact: true }).tap();
+  await expect(
+    mobile.getByRole("heading", { name: "经营分析", exact: true }),
+  ).toBeVisible();
+  await expect(
+    mobile.locator("main").getByRole("link", { name: "员工工资分析" }),
+  ).toHaveCount(0);
+  await mobile.getByRole("button", { name: "收支分析", exact: true }).tap();
+  await mobile.getByRole("button", { name: "查看单日收支", exact: true }).tap();
+  const reportDay = mobile.getByRole("dialog");
+  await expect(reportDay.getByText("已发工资", { exact: true })).toBeVisible();
+  await expect(reportDay.getByText("¥120.00", { exact: true })).toBeVisible();
+  await reportDay.getByRole("button", { name: "关闭", exact: true }).tap();
+  await mobile.getByRole("button", { name: "展开导航" }).tap();
+  await mobile.getByRole("link", { name: "员工工资分析", exact: true }).tap();
+  await expect(mobile.locator(".admin-main")).not.toHaveAttribute("inert", "");
+  await expect(
+    mobile.getByRole("heading", { name: "员工工资分析", exact: true }),
+  ).toBeVisible();
+  const previousMonth = process.env.DORMPRINT_FINANCE_PREVIOUS_MONTH;
+  if (previousMonth.slice(0, 4) !== month.slice(0, 4)) {
+    await mobile.getByLabel("年份").selectOption(previousMonth.slice(0, 4));
+  }
+  await mobile.getByLabel("月份").selectOption(previousMonth);
+  await expect(mobile.getByLabel("月份")).toHaveValue(previousMonth);
+  const payTable = mobile.getByRole("table", { name: "员工工资汇总" });
+  await expect(payTable.locator("tbody td").nth(1)).toHaveText("¥120.00");
+  await payTable.getByRole("button").first().tap();
+  await mobile.getByRole("button", { name: "发放记录", exact: true }).tap();
+  await expect(mobile.getByRole("table", { name: "发放记录" })).toContainText(
+    previousMonth,
+  );
+  await expect(mobile.getByRole("table", { name: "发放记录" })).toContainText(
+    "¥120.00",
+  );
   await mobileContext.close();
   expect(errors).toEqual([]);
   console.log(

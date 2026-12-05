@@ -22,3 +22,28 @@ it("requires dedicated finance permission and loads no unrelated private data", 
     CAPABILITY_CATALOG.find((c) => c.key === "finance.manage")?.enforced,
   ).toBe(true);
 });
+
+it("shows exactly the permitted report links without broadening finance or payroll permissions", () => {
+  const reports = `${ADMIN}/reports`;
+  const links = (capabilities: string[]) =>
+    visibleAdminGroups(capabilities)
+      .find((group) => group.label === "报表统计")
+      ?.items.map(({ label, to }) => [label, to]);
+  expect(links(["*"])).toEqual([
+    ["经营分析", reports + "/business"],
+    ["员工工资分析", reports + "/payroll"],
+  ]);
+  expect(links(["finance.manage"])).toEqual([
+    ["经营分析", reports + "/business"],
+  ]);
+  expect(links(["payroll.manage"])).toEqual([
+    ["员工工资分析", reports + "/payroll"],
+  ]);
+  expect(links(["orders.view"])).toBeUndefined();
+  expect(adminNavAllowed(reports, ["payroll.manage"])).toBe(true);
+  expect(adminNavAllowed(reports + "/business", ["payroll.manage"])).toBe(
+    false,
+  );
+  expect(adminNavAllowed(reports + "/payroll", ["finance.manage"])).toBe(false);
+  expect(adminResources(reports + "/payroll", ["payroll.manage"])).toEqual([]);
+});

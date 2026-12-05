@@ -42,6 +42,9 @@ export function adminNavAllowed(
   const has = (...keys: string[]) =>
     keys.some((key) => capabilities.includes(key));
   if (["/account", "/qr-tools", "/notifications"].includes(relative)) return true;
+  if (relative === "/reports") return has("finance.manage", "payroll.manage");
+  if (relative === "/reports/business") return has("finance.manage");
+  if (relative === "/reports/payroll") return has("payroll.manage");
   if (relative.startsWith("/staff")) return has("staff.manage");
   if (relative.startsWith("/payroll")) return has("payroll.manage");
   if (relative === "/finance") return has("finance.manage");

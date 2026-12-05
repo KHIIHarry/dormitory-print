@@ -3093,6 +3093,191 @@
         "title": "Body_create_asset_api_v1_assets_post",
         "type": "object"
       },
+      "BusinessReport": {
+        "additionalProperties": false,
+        "properties": {
+          "cumulativeBalanceCents": {
+            "description": "Lifetime cash balance, including undated legacy archives.",
+            "title": "Cumulativebalancecents",
+            "type": "integer"
+          },
+          "heatmap": {
+            "description": "Monday to Sunday, each with bins 00–08, 08–12, 12–18, 18–24 Shanghai time.",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Heatmap",
+            "type": "array"
+          },
+          "legacyArchiveCount": {
+            "description": "Archived orders for which dated cash facts are unavailable.",
+            "title": "Legacyarchivecount",
+            "type": "integer"
+          },
+          "month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Month"
+          },
+          "paperUnitCostCents": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Weighted recorded procurement cost in cents per sheet.",
+            "title": "Paperunitcostcents"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/BusinessRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year",
+          "month",
+          "rows",
+          "cumulativeBalanceCents",
+          "legacyArchiveCount",
+          "paperUnitCostCents",
+          "heatmap"
+        ],
+        "title": "BusinessReport",
+        "type": "object"
+      },
+      "BusinessRow": {
+        "additionalProperties": false,
+        "properties": {
+          "bwFaces": {
+            "default": 0,
+            "title": "Bwfaces",
+            "type": "integer"
+          },
+          "cancelledOrders": {
+            "default": 0,
+            "title": "Cancelledorders",
+            "type": "integer"
+          },
+          "colorFaces": {
+            "default": 0,
+            "title": "Colorfaces",
+            "type": "integer"
+          },
+          "completedOrders": {
+            "default": 0,
+            "title": "Completedorders",
+            "type": "integer"
+          },
+          "inkCents": {
+            "default": 0,
+            "title": "Inkcents",
+            "type": "integer"
+          },
+          "orders": {
+            "default": 0,
+            "title": "Orders",
+            "type": "integer"
+          },
+          "otherCents": {
+            "default": 0,
+            "title": "Othercents",
+            "type": "integer"
+          },
+          "paidWagesCents": {
+            "default": 0,
+            "title": "Paidwagescents",
+            "type": "integer"
+          },
+          "paperCents": {
+            "default": 0,
+            "title": "Papercents",
+            "type": "integer"
+          },
+          "period": {
+            "description": "Asia/Shanghai month (YYYY-MM) or day (YYYY-MM-DD).",
+            "title": "Period",
+            "type": "string"
+          },
+          "printRevenueCents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0,
+            "description": "Net paid print-line revenue attributed to first successful production. Null when a required payment, quote or refund allocation cannot be verified.",
+            "title": "Printrevenuecents"
+          },
+          "processingOrders": {
+            "default": 0,
+            "title": "Processingorders",
+            "type": "integer"
+          },
+          "receivedCents": {
+            "default": 0,
+            "title": "Receivedcents",
+            "type": "integer"
+          },
+          "refundCents": {
+            "default": 0,
+            "title": "Refundcents",
+            "type": "integer"
+          },
+          "reprintFaces": {
+            "default": 0,
+            "description": "Already included in the black or color face totals.",
+            "title": "Reprintfaces",
+            "type": "integer"
+          },
+          "sheets": {
+            "default": 0,
+            "title": "Sheets",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "period",
+          "receivedCents",
+          "refundCents",
+          "paperCents",
+          "inkCents",
+          "otherCents",
+          "paidWagesCents",
+          "bwFaces",
+          "colorFaces",
+          "sheets",
+          "reprintFaces",
+          "printRevenueCents",
+          "orders",
+          "completedOrders",
+          "processingOrders",
+          "cancelledOrders"
+        ],
+        "title": "BusinessRow",
+        "type": "object"
+      },
       "ByteRange": {
         "additionalProperties": false,
         "properties": {
@@ -6605,6 +6790,85 @@
         "title": "DeliveryStaffView",
         "type": "object"
       },
+      "DetailItem": {
+        "additionalProperties": false,
+        "properties": {
+          "amountCents": {
+            "title": "Amountcents",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "occurredAt": {
+            "format": "date-time",
+            "title": "Occurredat",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "settledAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settledat"
+          }
+        },
+        "required": [
+          "id",
+          "period",
+          "occurredAt",
+          "kind",
+          "amountCents"
+        ],
+        "title": "DetailItem",
+        "type": "object"
+      },
+      "DetailPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DetailItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "pageSize": {
+            "default": 20,
+            "title": "Pagesize",
+            "type": "integer"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "title": "DetailPage",
+        "type": "object"
+      },
       "DiscountAllocation": {
         "additionalProperties": false,
         "properties": {
@@ -7220,6 +7484,24 @@
           "requestId"
         ],
         "title": "Envelope[BindingTaskDTO]",
+        "type": "object"
+      },
+      "Envelope_BusinessReport_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BusinessReport"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[BusinessReport]",
         "type": "object"
       },
       "Envelope_CampaignDTO_": {
@@ -8174,6 +8456,24 @@
           "requestId"
         ],
         "title": "Envelope[PasswordChangedResult]",
+        "type": "object"
+      },
+      "Envelope_PayrollReport_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PayrollReport"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[PayrollReport]",
         "type": "object"
       },
       "Envelope_PhotoConfigView_": {
@@ -12613,6 +12913,78 @@
         "title": "PauseConfig",
         "type": "object"
       },
+      "PayrollReport": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/DetailPage"
+          },
+          "employees": {
+            "items": {
+              "$ref": "#/components/schemas/ReportEmployee"
+            },
+            "title": "Employees",
+            "type": "array"
+          },
+          "month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Month"
+          },
+          "needsConfigurationCount": {
+            "title": "Needsconfigurationcount",
+            "type": "integer"
+          },
+          "range": {
+            "enum": [
+              "period",
+              "all"
+            ],
+            "title": "Range",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/TrendRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "staff": {
+            "items": {
+              "$ref": "#/components/schemas/ReportStaff"
+            },
+            "title": "Staff",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/WageTotals"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year",
+          "month",
+          "range",
+          "employees",
+          "rows",
+          "staff",
+          "totals",
+          "needsConfigurationCount",
+          "detail"
+        ],
+        "title": "PayrollReport",
+        "type": "object"
+      },
       "PayrollStaffDTO": {
         "additionalProperties": false,
         "description": "Minimal authorized payroll picker row; never exposes staff PII.",
@@ -15575,6 +15947,64 @@
           "confirmed"
         ],
         "title": "ReopenOrderInput",
+        "type": "object"
+      },
+      "ReportEmployee": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ReportEmployee",
+        "type": "object"
+      },
+      "ReportStaff": {
+        "additionalProperties": false,
+        "properties": {
+          "dueCents": {
+            "default": 0,
+            "title": "Duecents",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "lifetimePaidCents": {
+            "default": 0,
+            "title": "Lifetimepaidcents",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paidCents": {
+            "default": 0,
+            "title": "Paidcents",
+            "type": "integer"
+          },
+          "unpaidCents": {
+            "default": 0,
+            "title": "Unpaidcents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ReportStaff",
         "type": "object"
       },
       "ReprintInput": {
@@ -19397,6 +19827,35 @@
         "title": "TrashPreviewInput",
         "type": "object"
       },
+      "TrendRow": {
+        "additionalProperties": false,
+        "properties": {
+          "dueCents": {
+            "default": 0,
+            "title": "Duecents",
+            "type": "integer"
+          },
+          "paidCents": {
+            "default": 0,
+            "title": "Paidcents",
+            "type": "integer"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "unpaidCents": {
+            "default": 0,
+            "title": "Unpaidcents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "period"
+        ],
+        "title": "TrendRow",
+        "type": "object"
+      },
       "UploadSessionComplete": {
         "additionalProperties": false,
         "properties": {
@@ -20052,6 +20511,33 @@
           "createdAt"
         ],
         "title": "WageEntryDTO",
+        "type": "object"
+      },
+      "WageTotals": {
+        "additionalProperties": false,
+        "properties": {
+          "dueCents": {
+            "default": 0,
+            "title": "Duecents",
+            "type": "integer"
+          },
+          "lifetimePaidCents": {
+            "default": 0,
+            "title": "Lifetimepaidcents",
+            "type": "integer"
+          },
+          "paidCents": {
+            "default": 0,
+            "title": "Paidcents",
+            "type": "integer"
+          },
+          "unpaidCents": {
+            "default": 0,
+            "title": "Unpaidcents",
+            "type": "integer"
+          }
+        },
+        "title": "WageTotals",
         "type": "object"
       },
       "WorkflowConfigView": {
@@ -31704,6 +32190,206 @@
           }
         },
         "summary": "Refund Receipt"
+      }
+    },
+    "/admin/reports/business": {
+      "get": {
+        "operationId": "business_report_api_v1_admin_reports_business_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "year",
+            "required": true,
+            "schema": {
+              "maximum": 9999,
+              "minimum": 1,
+              "title": "Year",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_BusinessReport_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Business Report"
+      }
+    },
+    "/admin/reports/payroll": {
+      "get": {
+        "operationId": "payroll_report_api_v1_admin_reports_payroll_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9999,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Year"
+            }
+          },
+          {
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          },
+          {
+            "in": "query",
+            "name": "staffId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Staffid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "period",
+              "enum": [
+                "period",
+                "all"
+              ],
+              "title": "Range",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "detail",
+            "required": false,
+            "schema": {
+              "default": "entries",
+              "enum": [
+                "entries",
+                "payments"
+              ],
+              "title": "Detail",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_PayrollReport_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Payroll Report"
       }
     },
     "/admin/slots": {
