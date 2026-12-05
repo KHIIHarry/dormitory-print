@@ -4,6 +4,9 @@ import { fileURLToPath } from "node:url";
 
 const ADMIN_PATH_PATTERN = /^\/[a-zA-Z0-9/_-]+$/;
 
+/** Bump together with the manifest icon URLs when the artwork changes. */
+export const ICON_VERSION = "2";
+
 export function normalizeAdminBase(value = "/manage") {
   const path = `/${String(value || "")
     .trim()
@@ -38,13 +41,13 @@ export function generateManifest() {
       lang: "zh-CN",
       icons: [192, 512].flatMap((size) => [
         {
-          src: `/assets/icon-${size}.png`,
+          src: `/assets/icon-${size}.png?v=${ICON_VERSION}`,
           sizes: `${size}x${size}`,
           type: "image/png",
           purpose: "any",
         },
         {
-          src: `/assets/icon-${size}.png`,
+          src: `/assets/icon-${size}.png?v=${ICON_VERSION}`,
           sizes: `${size}x${size}`,
           type: "image/png",
           purpose: "maskable",

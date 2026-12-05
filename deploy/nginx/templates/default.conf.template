@@ -50,8 +50,8 @@ server {
         add_header Referrer-Policy "no-referrer" always;
     }
 
-    # PWA control files must not be cached, even though hashed assets are.
-    location ~ ^/(u|manage|courier)/(sw\.js|manifest\.webmanifest)$ {
+    # PWA control files (root and scoped aliases) must not be cached.
+    location ~ ^/(?:(u|manage|courier)/)?(sw\.js|manifest\.webmanifest)$ {
         try_files $uri =404;
         add_header Cache-Control "no-cache" always;
         add_header X-Content-Type-Options "nosniff" always;

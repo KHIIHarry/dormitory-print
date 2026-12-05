@@ -1,6 +1,9 @@
 import { ADMIN } from "./api";
 
 export const ROOT_MANIFEST_PATH = "/manifest.webmanifest";
+// Bump with the manifest icon URLs so browsers and CDNs refetch the install
+// metadata instead of reusing a previously cached manifest.
+export const ROOT_MANIFEST_URL = `${ROOT_MANIFEST_PATH}?v=2`;
 export const ROOT_SERVICE_WORKER_PATH = "/sw.js";
 
 type WorkerLike = { scriptURL: string } | null | undefined;
@@ -127,7 +130,7 @@ function applyRootManifest(document: ManifestDocument): void {
     link.rel = "manifest";
     document.head?.appendChild(link);
   }
-  link.href = ROOT_MANIFEST_PATH;
+  link.href = ROOT_MANIFEST_URL;
 }
 
 export type PwaBootstrapResult = {

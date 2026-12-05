@@ -4,6 +4,7 @@ import type { StaffSession } from "../src/growth/types";
 import { ADMIN } from "../src/lib/api";
 import {
   ROOT_MANIFEST_PATH,
+  ROOT_MANIFEST_URL,
   ROOT_SERVICE_WORKER_PATH,
   bootstrapUnifiedPwa,
   isLegacyDormPrintRegistration,
@@ -60,7 +61,9 @@ const registration = (
 
 describe("single installable DormPrint app", () => {
   it("generates one root manifest identity and only root install assets", async () => {
-    const { buildPwaAssets } = await import("../scripts/generate-pwa.mjs");
+    const { buildPwaAssets, ICON_VERSION } = await import(
+      "../scripts/generate-pwa.mjs"
+    );
     const assets = buildPwaAssets("/manage");
     const root = assets.files["manifest.webmanifest"];
     const manifest = JSON.parse(root);
@@ -77,6 +80,16 @@ describe("single installable DormPrint app", () => {
         expect.objectContaining({ sizes: "512x512" }),
       ]),
     );
+    for (const icon of manifest.icons) {
+      expect(icon.src).toMatch(
+        new RegExp(`^/assets/icon-(192|512)\\.png\\?v=${ICON_VERSION}$`),
+      );
+    }
+    const indexHtml = readFileSync(
+      new URL("../index.html", import.meta.url),
+      "utf8",
+    );
+    expect(indexHtml).toContain(`/assets/icon-192.png?v=${ICON_VERSION}`);
 
     expect(assets.legacyBases).toEqual(["/u", "/manage", "/courier"]);
     for (const path of [
@@ -241,7 +254,7 @@ describe("legacy service worker migration", () => {
       adminBase: "/manage",
     });
 
-    expect(link).toMatchObject({ href: ROOT_MANIFEST_PATH });
+    expect(link).toMatchObject({ href: ROOT_MANIFEST_URL });
     expect(calls).toEqual([[ROOT_SERVICE_WORKER_PATH, { scope: "/" }]]);
     expect(unregister).toHaveBeenCalledTimes(1);
     expect(result).toEqual({

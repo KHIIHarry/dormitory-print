@@ -17,7 +17,7 @@ test.describe("unified DormPrint app", () => {
       await page.goto(path);
       await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
         "href",
-        "/manifest.webmanifest",
+        "/manifest.webmanifest?v=2",
       );
       const manifest = await page.evaluate(async () =>
         (await fetch("/manifest.webmanifest")).json(),
