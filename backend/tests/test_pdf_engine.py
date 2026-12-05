@@ -963,10 +963,10 @@ def test_version_probe_subprocess_env_excludes_secrets(monkeypatch):
 
 
 def test_identification_pdf_paginates_complete_file_rows_and_repeats_pickup_code(tmp_path):
-    from app.order_identification import IdentificationFile, render_identification
+    from app.order_identification import IdentificationFile, IdentificationPart, render_identification
 
     files = [
-        IdentificationFile(f'文件 {index:03d} 课程资料.pdf', ('3',), 'CORNER')
+        IdentificationFile(f'文件 {index:03d} 课程资料.pdf', (IdentificationPart('', '3', 'BW', 'SINGLE'),), 'CORNER')
         for index in range(28)
     ]
     target = tmp_path / 'identification.pdf'
@@ -981,9 +981,9 @@ def test_identification_pdf_paginates_complete_file_rows_and_repeats_pickup_code
 
 
 def test_identification_pdf_places_delivery_campus_below_upload_copy(tmp_path):
-    from app.order_identification import IdentificationFile, render_identification, SCALE
+    from app.order_identification import IdentificationFile, IdentificationPart, render_identification, SCALE
     target = tmp_path / 'campus-identification.pdf'
-    render_identification(target, 'ABCDE', [IdentificationFile('课堂资料.pdf', ('1',), 'NONE')],
+    render_identification(target, 'ABCDE', [IdentificationFile('课堂资料.pdf', (IdentificationPart('', '1', 'BW', 'SINGLE'),), 'NONE')],
                           1, 0, 'https://print.example.test/u/', campus_name='崇明校区')
     with pymupdf.open(target) as document:
         page = document[0]
@@ -997,12 +997,56 @@ def test_identification_pdf_places_delivery_campus_below_upload_copy(tmp_path):
 
 
 def test_identification_pdf_preserves_long_delivery_campus_inside_footer(tmp_path):
-    from app.order_identification import IdentificationFile, render_identification, SCALE
+    from app.order_identification import IdentificationFile, IdentificationPart, render_identification, SCALE
     campus_name = '教学科研园区' * 20
     target = tmp_path / 'long-campus-identification.pdf'
-    render_identification(target, 'ABCDE', [IdentificationFile('课堂资料.pdf', ('1',), 'NONE')],
+    render_identification(target, 'ABCDE', [IdentificationFile('课堂资料.pdf', (IdentificationPart('', '1', 'BW', 'SINGLE'),), 'NONE')],
                           1, 0, 'https://print.example.test/u/', campus_name=campus_name)
     with pymupdf.open(target) as document:
         page = document[0]
         footer = page.get_textbox(pymupdf.Rect(54 * SCALE, 947 * SCALE, 607 * SCALE, 1105 * SCALE))
         assert '配送地点：' + campus_name in footer.replace('\n', '')
+
+
+def test_identification_pdf_keeps_long_segment_lists_inside_page_boundaries(tmp_path):
+    from app.order_identification import (
+        CONTINUATION_TABLE_BOTTOM, FIRST_TABLE_BOTTOM, SCALE,
+        IdentificationFile, IdentificationPart, render_identification,
+    )
+
+    segments = tuple(IdentificationPart(str(page), '1', 'BW', 'SINGLE') for page in range(1, 101))
+    target = tmp_path / 'long-segments.pdf'
+    render_identification(target, 'A7K2P', [IdentificationFile('课程资料.pdf', segments, 'SIDE')],
+                          100, 0, 'https://print.example.test/u/')
+    with pymupdf.open(target) as pdf:
+        assert len(pdf) > 1
+        assert pdf[0].search_for('第1页')
+        locations = [page.search_for(f'第{number}页') for number in range(1, 101) for page in pdf]
+        assert sum(map(len, locations)) == 100
+        for index, page in enumerate(pdf):
+            limit = FIRST_TABLE_BOTTOM if index == 0 else CONTINUATION_TABLE_BOTTOM
+            assert '颜色' in page.get_text() and '单双面' in page.get_text()
+            for number in range(1, 101):
+                for bounds in page.search_for(f'第{number}页'):
+                    assert bounds.y1 < limit * SCALE
+
+
+def test_identification_pdf_moves_wrapped_page_range_with_its_specs(tmp_path):
+    from app.order_identification import IdentificationFile, IdentificationPart, render_identification
+
+    short = [IdentificationPart(str(page), '1', 'BW', 'SINGLE') for page in range(1, 18)]
+    pages = ','.join(str(page) for page in range(21, 421, 2))
+    last = IdentificationPart(pages, '5', 'COLOR', 'DUPLEX')
+    target = tmp_path / 'wrapped-range.pdf'
+    render_identification(target, 'A7K2P', [IdentificationFile('课程资料.pdf', (*short, last), 'SIDE')],
+                          100, 0, 'https://print.example.test/u/')
+    with pymupdf.open(target) as pdf:
+        assert len(pdf) == 2
+        assert '彩色' not in pdf[0].get_text()
+        continuation = pdf[1].get_text()
+        assert '彩色' in continuation and '双面' in continuation
+        lines = continuation.splitlines()
+        first = next(i for i, line in enumerate(lines) if line.startswith('第21,'))
+        last = next(i for i, line in enumerate(lines) if line.endswith('419页'))
+        flattened = ''.join(line for line in lines[first:last + 1] if ',' in line)
+        assert flattened == f'第{pages}页'

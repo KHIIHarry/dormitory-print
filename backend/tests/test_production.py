@@ -2825,6 +2825,58 @@ def test_settlement_creates_private_identification_task_without_changing_order_f
     assert current['packingStatus'] == 'BLOCKED'
 
 
+@pytest.mark.parametrize(('legacy_range', 'page_map'), [
+    ({'sourcePages': [5, 6, 7, 8]}, []),
+    ({'rangeModel': '5-8'}, []),
+    ({}, [{'source_page': page} for page in range(5, 9)]),
+])
+def test_identification_prints_segment_specs_even_when_copies_match(
+    api, admin_client, db, legacy_range, page_map,
+):
+    import pymupdf
+    from app.jobs import run_one
+
+    order, first = _seed_checkout(db)
+    task = db.scalar(select(PrintTask).where(PrintTask.order_id == order.id))
+    first.settings = {**first.settings, 'range': '1-4', 'copies': 2, 'sequence': 1}
+    first.pages, first.sheets = 4, 8
+
+    final = Asset(
+        purpose='PRINT_FINAL', name='second.pdf', mime='application/pdf', size=100,
+        sha256='c' * 64, storage_key='fixtures/second.pdf', status='READY', pages=4,
+    )
+    db.add(final)
+    db.flush()
+    second = Artifact(
+        preparation_id=first.preparation_id, asset_id=final.id, client_file_id=first.client_file_id,
+        client_segment_id='segment-two', sha256=final.sha256, pages=4, sheets=4,
+        settings={'copies': 2, 'sequence': 2, 'colorMode': 'COLOR',
+                  'sides': 'DUPLEX', **legacy_range},
+        page_map=page_map,
+    )
+    db.add(second)
+    db.flush()
+    db.add(PrintTask(order_id=order.id, file_id=task.file_id,
+                     artifact_id=second.id, settings=dict(second.settings)))
+    db.commit()
+    _enable_order_identification(api, admin_client, db)
+    _settle_real(api, admin_client, order)
+    assert run_one(('ORDER_IDENTIFICATION',)) is True
+
+    queue = api(admin_client, f'/admin/print-tasks?orderId={order.id}', method='GET').json()['data']
+    sheet = next(row for row in queue['tasks'] if row['kind'] == 'IDENTIFICATION')
+    response = api(admin_client, f"/assets/{sheet['artifactId']}/content", method='GET')
+    assert response.status_code == 200, response.text
+    with pymupdf.open(stream=response.content, filetype='pdf') as document:
+        page = document[0]
+        assert page.get_text().count('分段') == 3
+        assert '颜色' in page.get_text() and '单双面' in page.get_text()
+        for label, color, sides in (('第1-4页', '黑白', '单面'), ('第5-8页', '彩色', '双面')):
+            row = page.search_for(label)[0]
+            cells = page.get_textbox(pymupdf.Rect(row.x0, row.y0 - 2, 470, row.y1 + 2))
+            assert cells.split() == [label, '2', color, sides]
+
+
 def test_identification_is_off_by_default_for_new_orders(api, admin_client, db):
     from app.models import Job
 

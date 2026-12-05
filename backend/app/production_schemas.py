@@ -91,6 +91,12 @@ def _page(value):
     return page if page > 0 else None
 
 
+def source_page_number(row):
+    return _page(next((row[key] for key in (
+        'sourcePageIndex', 'sourcePage', 'source_page', 'source', 'contentPage', 'page', 'sourceIndex',
+    ) if row.get(key) is not None), None))
+
+
 def sheet_catalog(artifact, task_settings: dict | None = None) -> list[dict]:
     """Physical sheet manifest for a print task.
 
@@ -119,24 +125,7 @@ def sheet_catalog(artifact, task_settings: dict | None = None) -> list[dict]:
             if sheet < 1:
                 continue
             side = str(row.get('side') or row.get('face') or '').upper()
-            page = _page(
-                next(
-                    (
-                        row[key]
-                        for key in (
-                            'sourcePageIndex',
-                            'sourcePage',
-                            'source_page',
-                            'source',
-                            'contentPage',
-                            'page',
-                            'sourceIndex',
-                        )
-                        if row.get(key) is not None
-                    ),
-                    None,
-                )
-            )
+            page = source_page_number(row)
             pdf_page = _page(
                 next(
                     (

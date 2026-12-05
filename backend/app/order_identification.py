@@ -1,6 +1,6 @@
 """Render and publish a private, non-billable order identification sheet."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,8 +14,12 @@ from sqlalchemy import select
 from . import pdf_engine
 from .config import get_config, order_website_url, section_data
 from .core import DomainError, enqueue_job
-from .media import IDENTIFICATION_PURPOSE, IDENTIFICATION_QR_PURPOSE, _artifact_key, _expiry_for, _root, _storage_path
+from .media import (
+    IDENTIFICATION_PURPOSE, IDENTIFICATION_QR_PURPOSE, _artifact_key, _expiry_for,
+    _range_label, _root, _storage_path,
+)
 from .models import Artifact, Asset, Job, Order, OrderFile, PrintTask
+from .production_schemas import source_page_number
 
 
 JOB_KIND = 'ORDER_IDENTIFICATION'
@@ -32,25 +36,50 @@ CONTINUATION_TABLE_BOTTOM = 1052
 FONT_SIZE = 16.5
 LINE_HEIGHT = 23
 ROW_HEIGHT = 46
+FIRST_SEGMENT_GAP = 35
+SEGMENT_GAP = 26
+PAGE_RANGE_SIZE = 15.5
+FILE_COLUMN_WIDTH = 303
+SPEC_COLUMNS = (('份数', 400), ('颜色', 486), ('单双面', 574))
+COLOR_LABELS = {'BW': '黑白', 'COLOR': '彩色'}
+SIDES_LABELS = {'SINGLE': '单面', 'DUPLEX': '双面'}
+SEGMENT_LABEL_INK = (0.34, 0.34, 0.34)
 QR_X, QR_Y, QR_SIZE = 629, 964, 108
+
+
+@dataclass(frozen=True)
+class IdentificationPart:
+    page_range: str
+    copies: str
+    color: str
+    sides: str
 
 
 @dataclass(frozen=True)
 class IdentificationFile:
     name: str
-    copies: tuple[str, ...]
+    parts: tuple[IdentificationPart, ...]
     binding: str
 
 
 @dataclass(frozen=True)
+class FileLine:
+    text: str
+    gap: int = LINE_HEIGHT
+    size: float = FONT_SIZE
+    part: IdentificationPart | None = None
+    segment_heading: bool = False
+
+
+@dataclass(frozen=True)
 class FileRow:
-    lines: tuple[str, ...]
-    copies: str
+    lines: tuple[FileLine, ...]
     binding: str
+    continuation: FileLine
 
     @property
     def height(self):
-        return ROW_HEIGHT + LINE_HEIGHT * (len(self.lines) - 1)
+        return ROW_HEIGHT + sum(line.gap for line in self.lines[1:])
 
 
 def _wrap(text, font, font_size, width):
@@ -67,8 +96,21 @@ def _wrap(text, font, font_size, width):
     return tuple(lines)
 
 
+def _wrap_page_range(text, font):
+    # Commas separate page numbers and ranges. Keep each such token intact.
+    lines = []
+    line = ''
+    for token in text.split(','):
+        candidate = f'{line}{token},'
+        if line and font.text_length(candidate, PAGE_RANGE_SIZE) > FILE_COLUMN_WIDTH:
+            lines.append(line)
+            line = ''
+        line += token + ','
+    lines.append(line.removesuffix(','))
+    return lines
+
+
 def _file_rows(files, font):
-    max_lines = 1 + (CONTINUATION_TABLE_BOTTOM - CONTINUATION_TABLE_TOP - ROW_HEIGHT) // LINE_HEIGHT
     for file in files:
         name = file.name or '文件名未记录'
         # PDF CJK text uses BMP code points. Keep uncommon characters
@@ -78,20 +120,60 @@ def _file_rows(files, font):
             and font.has_glyph(ord(character)) else f'U+{ord(character):04X}'
             for character in name
         )
-        lines = _wrap(printable, font, FONT_SIZE, 440)
-        copies = file.copies[0]
-        if len(file.copies) > 1:
-            lines += _wrap('；'.join(file.copies), font, FONT_SIZE, 440)
-            copies = '分段'
-        for offset in range(0, len(lines), max_lines):
-            yield FileRow(lines[offset:offset + max_lines], copies, file.binding)
+        names = _wrap(printable, font, FONT_SIZE, FILE_COLUMN_WIDTH)
+        segmented = len(file.parts) > 1
+        first_part = None if segmented else file.parts[0]
+        lines = [FileLine(names[0], part=first_part, segment_heading=segmented)]
+        lines.extend(FileLine(name_line) for name_line in names[1:])
+        if segmented:
+            for index, part in enumerate(file.parts, start=1):
+                label = f'第{part.page_range}页' if part.page_range else f'分段 {index}'
+                ranges = _wrap_page_range(label, font)
+                gap = FIRST_SEGMENT_GAP if index == 1 else SEGMENT_GAP
+                lines.append(FileLine(ranges[0], gap=gap, size=PAGE_RANGE_SIZE, part=part))
+                lines.extend(FileLine(line, size=PAGE_RANGE_SIZE) for line in ranges[1:])
+
+        suffix = '（续）'
+        truncated = _wrap(names[0], font, FONT_SIZE,
+                          FILE_COLUMN_WIDTH - font.text_length(suffix, FONT_SIZE))[0]
+        continuation = FileLine(f'{truncated}{suffix}', part=first_part, segment_heading=segmented)
+        yield FileRow(tuple(lines), file.binding, continuation)
+
+
+def _split_row(row, capacity):
+    height = ROW_HEIGHT
+    for index, line in enumerate(row.lines[1:], start=1):
+        height += line.gap
+        if height > capacity:
+            break
+    if row.continuation.segment_heading and row.lines[index].size == PAGE_RANGE_SIZE:
+        if row.lines[index].part is None:
+            start = next((i for i in range(index - 1, 0, -1) if row.lines[i].part), 0)
+            if start:
+                end = next((i for i in range(index + 1, len(row.lines)) if row.lines[i].part), len(row.lines))
+                segment_height = ROW_HEIGHT + sum(line.gap for line in row.lines[start:end])
+                if start > 1 and segment_height <= CONTINUATION_TABLE_BOTTOM - CONTINUATION_TABLE_TOP:
+                    index = start
+                else:
+                    # A range spanning a full page retains its settings with the remaining numbers.
+                    remainder = replace(row.lines[index], part=row.lines[start].part)
+                    row = replace(row, lines=(*row.lines[:index], remainder, *row.lines[index + 1:]))
+    return (
+        replace(row, lines=row.lines[:index]),
+        replace(row, lines=(row.continuation, *row.lines[index:])),
+    )
 
 
 def _paginate(rows):
     pages = [[]]
     y, bottom = FIRST_TABLE_TOP, FIRST_TABLE_BOTTOM
     for row in rows:
-        if y + row.height > bottom:
+        while row.height > bottom - y:
+            # Keep each complete file together when the page already has other rows.
+            # An oversized file on an empty page continues under its own heading.
+            if not pages[-1]:
+                first, row = _split_row(row, bottom - y)
+                pages[-1].append(first)
             pages.append([])
             y, bottom = CONTINUATION_TABLE_TOP, CONTINUATION_TABLE_BOTTOM
         pages[-1].append(row)
@@ -169,15 +251,17 @@ def render_identification(path, pickup_code, files, a4_sheets, photos, website, 
         for number, rows in enumerate(pages, start=1):
             page = pdf.new_page(width=pdf_engine.A4_WIDTH_PT, height=pdf_engine.A4_HEIGHT_PT)
             writer = pymupdf.TextWriter(page.rect)
+            label_writer = pymupdf.TextWriter(page.rect)
 
-            def put(value, x, y, size, font=regular, align='left'):
+            def put(value, x, y, size, font=regular, align='left', muted=False):
                 value = str(value)
                 width = font.text_length(value, size)
                 if align == 'right':
                     x -= width
                 elif align == 'center':
                     x -= width / 2
-                writer.append((x * SCALE, y * SCALE), value, font=font, fontsize=size * SCALE)
+                target = label_writer if muted else writer
+                target.append((x * SCALE, y * SCALE), value, font=font, fontsize=size * SCALE)
 
             if number == 1:
                 page.show_pdf_page(_rect(0, 0, 794, 151), header, 0)
@@ -222,20 +306,34 @@ def render_identification(path, pickup_code, files, a4_sheets, photos, website, 
                 _binding(page, x, legend_y, method, .67)
                 put(label, x + 19, legend_y + 13, 13)
             put('原始文件名', 56, y - 14, 14)
-            put('份数', 541, y - 14, 14, align='center')
+            for label, x in SPEC_COLUMNS:
+                put(label, x, y - 14, 14, align='center')
             put('装订方式', 682, y - 14, 14, align='center')
             _rule(page, 56, y, 738, y, width=1.35)
             for row in rows:
-                for offset, line in enumerate(row.lines):
-                    put(line, 56, y + 28 + offset * LINE_HEIGHT, FONT_SIZE)
-                number_font = bold if row.copies.isdigit() else regular
-                put(row.copies, 541, y + 28, 17, number_font, align='center')
-                _binding(page, 672, y + 10, row.binding)
+                baseline = y + 28
+                for index, line in enumerate(row.lines):
+                    if index:
+                        baseline += line.gap
+                    put(line.text, 56, baseline, line.size)
+                    if line.segment_heading:
+                        for _, x in SPEC_COLUMNS:
+                            put('分段', x, baseline, 15, align='center', muted=True)
+                    if line.part:
+                        part = line.part
+                        values = (part.copies, COLOR_LABELS.get(part.color, '—'),
+                                  SIDES_LABELS.get(part.sides, '—'))
+                        for (label, x), value in zip(SPEC_COLUMNS, values):
+                            font = bold if label == '份数' and value.isdigit() else regular
+                            put(value, x, baseline, 17, font, align='center')
+                _binding(page, 672, y + (row.height - 25) / 2, row.binding)
                 y += row.height
                 _rule(page, 56, y, 738, y, ROW_LINE, .85)
             if len(pages) > 1:
                 put(f'{number} / {len(pages)}', 738, 1090, 15, align='right')
             writer.write_text(page, color=INK)
+            if not label_writer.text_rect.is_empty:
+                label_writer.write_text(page, color=SEGMENT_LABEL_INK)
         pdf.subset_fonts()
         pdf.save(path, garbage=3, deflate=True, no_new_id=True)
     return len(pages)
@@ -267,6 +365,25 @@ def identification_progress(db, order):
     return None
 
 
+def _identification_part(artifact):
+    settings = artifact.settings or {}
+    page_range = settings.get('range') or settings.get('pageRange')
+    if not page_range:
+        pages = settings.get('sourcePages') or settings.get('rangeModel')
+        if isinstance(pages, str):
+            page_range = pages.strip()
+        else:
+            if not isinstance(pages, (list, tuple)):
+                pages = [source_page_number(row) for row in artifact.page_map or ()
+                         if isinstance(row, dict) and not row.get('blank')]
+            page_range = _range_label(page for page in pages if page)
+    return IdentificationPart(
+        page_range, str(settings.get('copies') or 1),
+        str(settings.get('colorMode') or settings.get('color_mode') or '').upper(),
+        str(settings.get('sides') or '').upper(),
+    )
+
+
 def _order_files(db, order):
     from .production import _original_file_names
 
@@ -289,15 +406,9 @@ def _order_files(db, order):
         ))
         if not parts:
             raise RuntimeError('Order file has no active print artifact')
-        counts = [str((artifact.settings or {}).get('copies') or 1) for artifact in parts]
-        if len(set(counts)) > 1:
-            copies = tuple(
-                f'{(artifact.settings or {}).get("range") or f"分段 {index}"} × {count}'
-                for index, (artifact, count) in enumerate(zip(parts, counts), start=1)
-            )
-        else:
-            copies = (counts[0],)
-        result.append(IdentificationFile(names[file.id], copies, file.binding_type))
+        result.append(IdentificationFile(
+            names[file.id], tuple(_identification_part(artifact) for artifact in parts), file.binding_type,
+        ))
         sheets = sum(artifact.sheets for artifact in parts)
         if file.kind == 'PHOTO':
             photos += sheets
