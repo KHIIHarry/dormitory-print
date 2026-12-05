@@ -1166,7 +1166,11 @@ export function UploadPage() {
             </div>
           )}
           <div className="flow-bottom">
-            <span className="muted">文件将分别设置，合并为一个订单</span>
+            <span className="muted">
+              文件将分别设置，
+              <br />
+              合并为一个订单
+            </span>
             <Button
               disabled={
                 busy ||

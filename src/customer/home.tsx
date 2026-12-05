@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useStore } from "../lib/store";
 import { DEMO, money } from "../lib/api";
-import { LinkButton, SectionLink } from "../components/ui";
+import { SectionLink } from "../components/ui";
 import { RefreshStatus } from "../components/feedback";
 import { MotionFold } from "../components/motion-fold";
 export function Home() {
@@ -54,26 +54,28 @@ export function Home() {
           />
         </picture>
         <div className="hero-shade" />
+        <div className="open-status">
+          <i className={configReady && config.serviceEnabled ? "" : "closed"} />
+          {!configReady
+            ? "正在读取营业状态…"
+            : config.serviceEnabled
+              ? "正在营业，今天也为你认真打印"
+              : "暂时休息中，历史订单仍可查询"}
+        </div>
         <div className="hero-content">
-          <div className="open-status">
-            <i
-              className={configReady && config.serviceEnabled ? "" : "closed"}
-            />
-            {!configReady
-              ? "正在读取营业状态…"
-              : config.serviceEnabled
-                ? "正在营业，今天也为你认真打印"
-                : "暂时休息中，历史订单仍可查询"}
-          </div>
           <h1>
             让打印，
             <br />
             成为简单的事<span>。</span>
           </h1>
-          <LinkButton to="/u/new">
-            <span>开始我的打印</span>
-            <ArrowRight size={20} aria-hidden="true" />
-          </LinkButton>
+          <Link className="hero-cta" to="/u/new">
+            <img
+              src="/assets/print-cta.webp"
+              width={1214}
+              height={437}
+              alt="开始我的打印"
+            />
+          </Link>
         </div>
         <div className="hero-caption">
           <span>FOR EVERY PAGE OF YOUR CAMPUS LIFE</span>
