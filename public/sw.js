@@ -1,5 +1,5 @@
 /* DormPrint root service worker: static assets only. */
-const CACHE = "dormprint-static-v1";
+const CACHE = "dormprint-static-v2";
 const OFFLINE_URL = "/offline.html";
 const PRECACHE = [OFFLINE_URL, "/assets/icon-192.png", "/assets/icon-512.png"];
 const STATIC_PATTERN = /\.(?:css|js|mjs|woff2?|ttf|otf|png|jpe?g|webp|avif|svg|gif|ico)$/i;

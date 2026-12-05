@@ -115,7 +115,7 @@ describe("single installable DormPrint app", () => {
     const { buildPwaAssets } = await import("../scripts/generate-pwa.mjs");
     const sw = buildPwaAssets("/manage").files["sw.js"];
 
-    expect(sw).toContain('const CACHE = "dormprint-static-v1"');
+    expect(sw).toContain('const CACHE = "dormprint-static-v2"');
     expect(sw).toContain('const OFFLINE_URL = "/offline.html"');
     expect(sw).toContain('url.pathname.startsWith("/api/")');
     expect(sw).toContain("url.search");
