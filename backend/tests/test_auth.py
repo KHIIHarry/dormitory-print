@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+import re
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
@@ -116,6 +117,7 @@ def test_customer_registration_requires_real_mail_and_stores_only_token_hash(cli
     db.expire_all()
     account = db.scalar(select(Account).where(Account.email == auth.normalize_email(email)))
     assert account is not None and account.status == 'PENDING_EMAIL'
+    assert re.fullmatch(r'[A-Za-z0-9]{16}', account.invite_code), account.invite_code
     challenge = db.get(OneTimeToken, data['registrationChallengeId'])
     assert challenge is not None
     assert len(challenge.token_hash) == 64

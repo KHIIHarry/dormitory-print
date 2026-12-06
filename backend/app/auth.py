@@ -92,6 +92,7 @@ from .core import (
     touch,
 )
 from .db import get_db
+from .invite_codes import generate_invite_code
 from .models import (
     AccessGrant,
     Account,
@@ -978,7 +979,7 @@ def customer_register(payload: RegisterInput, request: Request, response: Respon
             password_hash=hash_password(payload.password),
             status='PENDING_EMAIL',
             display_name='',
-            invite_code=secrets.token_urlsafe(16),
+            invite_code=generate_invite_code(),
             preferences={'orderCreated': False, 'orderStatusUpdated': False, 'referralReward': False},
         )
         db.add(account)
