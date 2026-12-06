@@ -513,3 +513,51 @@
   font-size: 12px;
   color: var(--primary, #94613c);
 }
+
+/* Keep the customer-facing account subpages on the same grid as the order list. */
+.account-page.account-page--content {
+  max-width: 1180px;
+  padding: 34px 0 15px;
+  min-height: 65vh;
+}
+
+.account-page.account-page--content .page-heading p {
+  color: #8b7664;
+}
+
+.account-page.account-page--content > .page-heading + .notice {
+  margin-top: 0;
+}
+
+@media (max-width: 1300px) {
+  .account-page.account-page--content {
+    margin-left: 40px;
+    margin-right: 40px;
+  }
+}
+
+@media (max-width: 767px) {
+  .account-page.account-page--content {
+    width: 100%;
+    margin: 0;
+    padding: 24px 20px 12px;
+    min-height: 60vh;
+  }
+
+  .account-page.account-page--content .page-heading {
+    flex-wrap: nowrap;
+    gap: 12px;
+  }
+
+  .account-page.account-page--content .page-heading p {
+    font-size: 11px;
+    line-height: 1.8;
+  }
+}
+
+@media (max-width: 374px) {
+  .account-page.account-page--content {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}

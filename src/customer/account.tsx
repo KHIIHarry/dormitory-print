@@ -1309,7 +1309,7 @@ function RewardsContent() {
     resource.data?.items.filter((coupon) => couponTab(coupon.status) === tab) ||
     [];
   return (
-    <div className="account-page">
+    <div className="account-page account-page--content">
       <PageHeading
         title="我的优惠"
         description="优惠资格以结算时报价为准，每单最多使用一张优惠券。"
@@ -1455,7 +1455,7 @@ function InviteContent() {
     REVERSAL_REVIEW: "纠错审核中",
   };
   return (
-    <div className="account-page">
+    <div className="account-page account-page--content">
       <PageHeading
         title="邀请好友"
         description="分享你的邀请码，奖励按照当前已启用的活动规则认定。"
