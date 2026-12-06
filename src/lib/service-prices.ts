@@ -7,5 +7,8 @@ export const SERVICE_PRICES = [
   { key: "photo", label: "5 寸照片", unit: "张" },
   { key: "corner", label: "左上角单钉", unit: "份" },
   { key: "side", label: "左侧双钉", unit: "份" },
+  { key: "paperclip", label: "回形针", unit: "枚" },
   { key: "delivery", label: "配送费", unit: "次" },
 ] as const;
+
+export const PRICE_LINE_UNITS = { SHEET: "张", BOOKLET: "份", PIECE: "枚" } as const;

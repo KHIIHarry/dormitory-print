@@ -1,5 +1,6 @@
 import { GuestOrderBoundary } from "../customer/guest-order-access";
 import { formatDisplayTime } from "../lib/display-format";
+import { PRICE_LINE_UNITS } from "../lib/service-prices";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -615,8 +616,8 @@ export function AfterSalesPanel({
                               ? "A4 打印"
                               : line.service === "PHOTO"
                                 ? "照片"
-                                : "装订"}{" "}
-                            · {line.quantity} 张/册 · {money(line.amountCents)}
+                                : line.unit === "PIECE" ? "回形针" : "装订"}{" "}
+                            · {line.quantity}{PRICE_LINE_UNITS[line.unit]} · {money(line.amountCents)}
                           </span>
                         </label>
                         {line.key in affected && (

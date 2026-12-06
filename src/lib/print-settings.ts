@@ -31,7 +31,8 @@ export function normalizePrintFile(file: PrintFile): PrintFile {
       ? { ...segment, sides: "SINGLE" as const, flip: "NONE" as const }
       : segment,
   );
-  const bindingType = file.bindingType !== "NONE" &&
+  const stapled = file.bindingType === "CORNER" || file.bindingType === "SIDE";
+  const bindingType = stapled &&
     isSingleSheetPerCopy({ pages: file.pages, segments })
       ? "NONE"
       : file.bindingType;

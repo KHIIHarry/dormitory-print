@@ -242,6 +242,7 @@ class FileView(DTO):
     segments:list[SegmentView]
     excluded_pages:list[int]
     binding_type:str
+    paperclip_count:int|None=None
     binding_status:str
     binding_task_id:str|None=None
     binding_version:int|None=None
@@ -532,6 +533,7 @@ def order_view(db,order,actor):
             'name':source.name if source else snap.get('name','内容已清理'),'size':source.size if source else 0,'pages':(source.pages or 1) if source else 0,
             'kind':file.kind,'status':'READY','segments':segments,'excludedPages':snap.get('excludedPages',[]),
             'bindingType':file.binding_type,'bindingStatus':binding.status if binding else 'NOT_REQUIRED',
+            'paperclipCount':snap.get('paperclipCount'),
             'bindingTaskId':binding.id if binding else None,'bindingVersion':binding.version if binding else None,
             'printStatus':aggregate,'photo':photo,'finalArtifacts':artifacts,'taskResults':results,'taskVersions':task_versions,
             'attemptIds':attempt_ids,'attemptVersions':attempt_versions,'artifactId':artifacts[0]['id'] if artifacts else None,

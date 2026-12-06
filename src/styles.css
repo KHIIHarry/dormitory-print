@@ -1899,6 +1899,19 @@ input[type="date"],
   padding: 17px 0 4px;
   border-top: 1px solid #f0eae4;
 }
+.segment-editor .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 520px) {
+  .segment-editor .field:has(> input, > select) {
+    grid-column: 1 / -1;
+  }
+}
+.segment-editor .field > small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #6f6155;
+}
 .segment-header {
   display: flex;
   align-items: center;
@@ -1994,6 +2007,129 @@ input[type="date"],
 .binding-options > .binding-card:disabled .binding-paper {
   opacity: 0.5;
 }
+.paperclip-option {
+  margin-top: 10px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fff;
+}
+.paperclip-option.selected {
+  border-color: var(--primary);
+  background: #fcf6f1;
+}
+.paperclip-select {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: inherit;
+  text-align: left;
+}
+.paperclip-select:disabled {
+  opacity: 1;
+  color: var(--muted);
+  background: #faf8f6;
+}
+.paperclip-select:disabled .paperclip-box { opacity: .5; }
+.paperclip-box {
+  flex: 0 0 auto;
+  width: 104px;
+  max-width: 42%;
+}
+.paperclip-select strong,
+.paperclip-select small {
+  display: block;
+}
+.paperclip-select strong { font-size: 15px; }
+.paperclip-select small {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.paperclip-settings {
+  margin: 0 16px;
+  border-top: 1px solid #ebddce;
+  padding: 4px 0 12px;
+  display: grid;
+  gap: 8px;
+}
+.paperclip-setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.paperclip-stepper {
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  grid-template-columns: repeat(3, 44px);
+}
+.paperclip-stepper::before {
+  content: "";
+  position: absolute;
+  inset: 7px 11px;
+  z-index: -1;
+  pointer-events: none;
+  border: 1px solid #e6d9cf;
+  border-radius: 8px;
+  background: white;
+}
+.paperclip-stepper button {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  border-radius: 8px;
+  color: #905631;
+}
+.paperclip-stepper button:hover:not(:disabled) { color: var(--ink); }
+.paperclip-stepper :focus-visible { outline-offset: -3px; }
+.paperclip-stepper input {
+  appearance: textfield;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.paperclip-stepper input::-webkit-inner-spin-button,
+.paperclip-stepper input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.paperclip-subtotal {
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+.paperclip-subtotal strong {
+  color: #905631;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.paperclip-amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.paperclip-amount svg { color: #a3613d; flex: none; }
+.paperclip-amount span { color: var(--ink); }
 .binding-section > .form-hint {
   margin-top: 8px;
   font-size: 12px;

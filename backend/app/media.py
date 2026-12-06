@@ -495,6 +495,7 @@ def preparation_view(db, preparation: Preparation) -> dict:
                 'pages': spec.get('pages'),
                 'excludedPages': list(spec.get('excludedPages') or []),
                 'bindingType': spec.get('bindingType') or 'NONE',
+                'paperclipCount': spec.get('paperclipCount'),
                 'segments': list(spec.get('segments') or []),
                 'copies': spec.get('copies'),
                 'orientation': spec.get('orientation'),
@@ -1974,8 +1975,8 @@ def _document_spec(db, actor: Actor, item, services: dict, budget: dict) -> dict
     if expanded_total > _expansion_limit(services):
         raise DomainError('EXPANSION_LIMIT_EXCEEDED', '展开后的页数超过上限', 422)
     if item.binding_type != 'NONE':
-        if binding_thickness == 1:
-            raise DomainError('BINDING_TOO_THIN', '每份只有 1 张纸，无需装订。', 422)
+        if binding_thickness == 1 and item.binding_type in ('CORNER', 'SIDE'):
+            raise DomainError('BINDING_TOO_THIN', '每份只有 1 张纸，无法使用订书钉。', 422)
         if len({segment['copies'] for segment in segment_payload}) > 1:
             raise DomainError('BINDING_COPIES_MISMATCH',
                               '同一文件各分段份数不一致，不能装订；请先统一份数', 422)
@@ -1999,6 +2000,7 @@ def _document_spec(db, actor: Actor, item, services: dict, budget: dict) -> dict
         'pages': pages,
         'excludedPages': list(item.excluded_pages),
         'bindingType': item.binding_type,
+        'paperclipCount': item.paperclip_count,
         'bindingThickness': binding_thickness,
         'segments': segments,
     }
@@ -2227,7 +2229,8 @@ def get_preparation(
 
 
 def _preparation_lines(db, preparation: Preparation) -> list[dict]:
-    prices_section = get_config(db, 'prices')
+    # Keep unit prices consistent with the version read when publishing the quote.
+    prices_section = get_config(db, 'prices', read_lock=True)
     prices = dict(prices_section.data or {})
     data = preparation.data or {}
     specs = data.get('files') or []
@@ -2262,21 +2265,23 @@ def _preparation_lines(db, preparation: Preparation) -> list[dict]:
                     'copies': segment.get('copies'),
                     'pages': len(segment.get('pages') or []),
                 })
-            if spec.get('bindingType') not in (None, 'NONE'):
-                price = prices.get('corner' if spec['bindingType'] == 'CORNER' else 'side')
+            binding_type = spec.get('bindingType')
+            if binding_type not in (None, 'NONE'):
+                price = prices.get({'CORNER': 'corner', 'SIDE': 'side', 'PAPERCLIP': 'paperclip'}[binding_type])
                 if price is None:
                     raise DomainError('PRICE_NOT_CONFIGURED', '装订价格尚未配置，暂时无法报价', 503)
                 copies = int((spec.get('segments') or [{}])[0].get('copies') or 1)
+                quantity = copies * spec['paperclipCount'] if binding_type == 'PAPERCLIP' else copies
                 line_key = f"{spec['clientFileId']}:binding"
                 lines.append({
                     'key': line_key,
                     'relatedId': spec['clientFileId'],
-                    'unit': 'BOOKLET',
-                    'quantity': copies,
+                    'unit': 'PIECE' if binding_type == 'PAPERCLIP' else 'BOOKLET',
+                    'quantity': quantity,
                     'unitPriceCents': int(price),
-                    'amountCents': copies * int(price),
+                    'amountCents': quantity * int(price),
                     'service': 'BINDING',
-                    'bindingType': spec['bindingType'],
+                    'bindingType': binding_type,
                 })
         else:
             price = prices.get('photo')

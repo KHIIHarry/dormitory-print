@@ -43,7 +43,7 @@ class RequoteInput(DTO):
 class PriceLineDTO(DTO):
     key: str = PField(min_length=1, max_length=120)
     related_id: str = PField(min_length=1, max_length=120)
-    unit: Literal['SHEET', 'BOOKLET']
+    unit: Literal['SHEET', 'BOOKLET', 'PIECE']
     quantity: int = PField(ge=0, le=10_000_000)
     unit_price_cents: int = PField(ge=0, le=10_000_000_000)
     amount_cents: int = PField(ge=0, le=10_000_000_000)

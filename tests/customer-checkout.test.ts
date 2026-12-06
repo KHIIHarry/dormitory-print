@@ -3,10 +3,30 @@ import {
   demoPriceLines,
   sameArtifactAcks,
   quoteIsCurrent,
+  checkoutSignature,
 } from "../src/customer/checkout";
-import { createDemo } from "../src/lib/demo";
+import { createDemo, makeFile } from "../src/lib/demo";
+import { filePrice, pricingErrors } from "../src/lib/domain";
 
 describe("checkout quote and PDF boundaries", () => {
+  it("prices and signs each paperclip multiplied by the number of print copies", () => {
+    const config = createDemo().config;
+    config.bindingApproved = true;
+    config.prices.paperclip = 7;
+    const file = makeFile("讲义.pdf", 6);
+    file.segments[0].copies = 2;
+    file.bindingType = "PAPERCLIP";
+    file.paperclipCount = 3;
+    const lines = demoPriceLines([file], config);
+    expect(lines.find((line) => line.service === "BINDING")).toMatchObject({
+      unit: "PIECE", quantity: 6, unitPriceCents: 7, amountCents: 42,
+    });
+    expect(filePrice(file, config)).toBe(lines.reduce((sum, line) => sum + line.amountCents, 0));
+    expect(checkoutSignature([file])).not.toBe(checkoutSignature([{ ...file, paperclipCount: 4 }]));
+    config.prices.paperclip = null;
+    expect(pricingErrors(file, config)).not.toHaveLength(0);
+  });
+
   it("counts duplex paper per task and keeps binding outside A4 discount base", () => {
     const config = createDemo().config;
     config.bindingApproved = true;

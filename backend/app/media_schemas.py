@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal, Union
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, StrictInt, field_validator, model_validator
 
 from .core import DTO
 from .growth_schemas import PromotionIntent, QuoteDTO
@@ -17,7 +17,7 @@ from .growth_schemas import PromotionIntent, QuoteDTO
 ColorMode = Literal['BW', 'COLOR']
 Sides = Literal['SINGLE', 'DUPLEX']
 Flip = Literal['NONE', 'LONG_EDGE', 'SHORT_EDGE']
-BindingType = Literal['NONE', 'CORNER', 'SIDE']
+BindingType = Literal['NONE', 'CORNER', 'SIDE', 'PAPERCLIP']
 PhotoFit = Literal['COVER', 'CONTAIN']
 Orientation = Literal['PORTRAIT', 'LANDSCAPE']
 AssetStatus = Literal['UPLOADING', 'QUEUED', 'PROCESSING', 'READY', 'FAILED', 'DELETED', 'PURGED']
@@ -72,6 +72,7 @@ class DocumentInput(DTO):
     segments: list[SegmentInput] = Field(min_length=1, max_length=100)
     excluded_pages: list[int] = Field(default_factory=list, max_length=10000)
     binding_type: BindingType = 'NONE'
+    paperclip_count: StrictInt | None = Field(default=None, ge=1, le=999)
 
     @field_validator('excluded_pages')
     @classmethod
@@ -87,6 +88,14 @@ class DocumentInput(DTO):
         ids = [segment.client_segment_id for segment in self.segments]
         if len(set(ids)) != len(ids):
             raise ValueError('分段标识不能重复')
+        return self
+
+    @model_validator(mode='after')
+    def paperclip_count_matches_binding(self):
+        if self.binding_type == 'PAPERCLIP' and self.paperclip_count is None:
+            raise ValueError('请选择每份回形针的枚数')
+        if self.binding_type != 'PAPERCLIP' and self.paperclip_count is not None:
+            raise ValueError('选择回形针装订后才能设置枚数')
         return self
 
 
@@ -263,6 +272,7 @@ class PreparationFileView(DTO):
     pages: int | None = None
     excluded_pages: list[int] = Field(default_factory=list)
     binding_type: str = 'NONE'
+    paperclip_count: int | None = None
     segments: list[dict] = Field(default_factory=list)
     copies: int | None = None
     orientation: str | None = None

@@ -4906,6 +4906,8 @@ export interface components {
              * @default
              */
             orderStatus: string;
+            /** Paperclipcount */
+            paperclipCount?: number | null;
             /**
              * Pickupcode
              * @default
@@ -6240,7 +6242,7 @@ export interface components {
              * @default NONE
              * @enum {string}
              */
-            bindingType: "NONE" | "CORNER" | "SIDE";
+            bindingType: "NONE" | "CORNER" | "SIDE" | "PAPERCLIP";
             /** Clientfileid */
             clientFileId: string;
             /** Excludedpages */
@@ -6250,6 +6252,8 @@ export interface components {
              * @enum {string}
              */
             kind: "DOCUMENT";
+            /** Paperclipcount */
+            paperclipCount?: number | null;
             /** Segments */
             segments: components["schemas"]["SegmentInput"][];
         };
@@ -7182,6 +7186,8 @@ export interface components {
             name: string;
             /** Pages */
             pages: number;
+            /** Paperclipcount */
+            paperclipCount?: number | null;
             /** Pdfurl */
             pdfUrl?: string | null;
             photo: components["schemas"]["PhotoView"];
@@ -8566,6 +8572,8 @@ export interface components {
             orientation?: string | null;
             /** Pages */
             pages?: number | null;
+            /** Paperclipcount */
+            paperclipCount?: number | null;
             /** Rotationdegrees */
             rotationDegrees?: number | null;
             /** Segments */
@@ -8682,7 +8690,7 @@ export interface components {
              * Unit
              * @enum {string}
              */
-            unit: "SHEET" | "BOOKLET";
+            unit: "SHEET" | "BOOKLET" | "PIECE";
             /** Unitpricecents */
             unitPriceCents: number;
         };
@@ -8702,6 +8710,8 @@ export interface components {
             delivery?: number | null;
             /** Expectedversion */
             expectedVersion: number;
+            /** Paperclip */
+            paperclip?: number | null;
             /** Photo */
             photo?: number | null;
             /** Side */
@@ -8721,6 +8731,8 @@ export interface components {
             corner?: number | null;
             /** Delivery */
             delivery?: number | null;
+            /** Paperclip */
+            paperclip?: number | null;
             /** Photo */
             photo?: number | null;
             /** Side */
@@ -8742,6 +8754,8 @@ export interface components {
             corner: number | null;
             /** Delivery */
             delivery: number | null;
+            /** Paperclip */
+            paperclip: number | null;
             /** Photo */
             photo: number | null;
             /** Side */

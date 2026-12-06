@@ -105,8 +105,55 @@ test("switching campuses replaces the available slots and keeps checkout progres
       const { color, fontSize, fontWeight, lineHeight } = getComputedStyle(element);
       return { color, fontSize, fontWeight, lineHeight };
     });
+  const contactPanel = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "联系方式", exact: true }),
+  });
+  const contactFields = [
+    { control: contactPanel.getByLabel("微信昵称 *", { exact: true }), guide: "便于管理员核对付款" },
+    { control: contactPanel.getByLabel("手机号码 *", { exact: true }), guide: "配送时用于联系" },
+    {
+      control: contactPanel.getByLabel("订单备注（选填）", { exact: true }),
+      guide: "例如：请把两份资料分开整理。打印参数可在上一步修改。",
+    },
+  ];
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
+    for (const { control, guide } of contactFields) {
+      const layout = await control.evaluate((element: HTMLInputElement | HTMLTextAreaElement) => {
+        const style = getComputedStyle(element);
+        const context = document.createElement("canvas").getContext("2d")!;
+        context.font = `${style.fontSize} ${style.fontFamily}`;
+        const input = element.getBoundingClientRect();
+        const panel = element.closest(".panel")!;
+        const bounds = panel.getBoundingClientRect();
+        const padding = getComputedStyle(panel);
+        return {
+          inputHeight: input.height, fontSize: parseFloat(style.fontSize),
+          placeholderWidth: context.measureText(element.placeholder).width,
+          textSpace: element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+          insidePanel: input.left >= bounds.left + parseFloat(padding.paddingLeft) - 1 &&
+            input.right <= bounds.right - parseFloat(padding.paddingRight) + 1,
+        };
+      });
+      expect(layout.textSpace, `space for contact text at ${width}px`).toBeGreaterThanOrEqual(layout.placeholderWidth);
+      expect(layout.inputHeight).toBeGreaterThanOrEqual(44);
+      expect(layout.insidePanel).toBe(true);
+      if (width < 768) expect(layout.fontSize).toBeGreaterThanOrEqual(16);
+      await expect(control).toHaveAccessibleDescription(guide);
+      const hint = contactPanel.getByText(guide, { exact: true });
+      await expect(hint).toBeVisible();
+      expect(await hint.evaluate((element) => {
+        const text = document.createRange();
+        text.selectNodeContents(element);
+        const bounds = element.getBoundingClientRect();
+        return Array.from(text.getClientRects()).every((line) =>
+          line.left >= bounds.left - 1 && line.right <= bounds.right + 1 &&
+          line.bottom <= bounds.bottom + 1);
+      })).toBe(true);
+      const hintStyle = await typography(hint);
+      expect(parseFloat(hintStyle.fontSize)).toBe(12);
+      expect(parseFloat(hintStyle.lineHeight)).toBeGreaterThanOrEqual(18);
+    }
     await expect(east).toBeVisible();
     expect(await typography(deadlineHint)).toEqual(await typography(slotHint));
     const [slotBounds, deadlineBounds] = await Promise.all([
@@ -117,6 +164,9 @@ test("switching campuses replaces the available slots and keeps checkout progres
     expect(deadlineBounds?.width).toBe(slotBounds?.width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     if (width === 390 || width === 1440) {
+      await contactPanel.screenshot({
+        path: info.outputPath(`checkout-contact-${width}.png`), scale: "css",
+      });
       await slotPanel.screenshot({
         path: info.outputPath(`checkout-slot-hints-${width}.png`),
       });

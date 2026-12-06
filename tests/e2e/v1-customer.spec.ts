@@ -225,7 +225,10 @@ for (const guest of [false, true]) {
     const names = ["课堂笔记.pdf", "实验数据.xlsx", "参考资料.docx", "课堂展示.pptx", "阅读材料.pdf", "复习提纲.pdf"];
     const files = names.map((name, index) => ({
       id: `file-${index}`, kind: "DOCUMENT", name, size: 48100, pages: 2,
-      pdfUrl: "/api/v1/assets/dummy/content", printStatus: "COMPLETED", bindingType: "NONE", bindingStatus: "NOT_REQUIRED",
+      pdfUrl: "/api/v1/assets/dummy/content", printStatus: "COMPLETED",
+      bindingType: index === 0 ? "PAPERCLIP" : "NONE",
+      paperclipCount: index === 0 ? 3 : null,
+      bindingStatus: index === 0 ? "COMPLETED" : "NOT_REQUIRED",
       segments: [{ id: "segment", range: "1–2", copies: 1, colorMode: "BW", sides: "DUPLEX", flip: "LONG_EDGE" }],
     }));
     await installApi(page, {
@@ -270,6 +273,30 @@ for (const guest of [false, true]) {
     await toggle.click();
     await expect(panel.locator(".file-info strong")).toHaveText(names);
     await expect(panel.getByText("第 1–2 页 · 黑白 · 双面 · 1 份").first()).toBeVisible();
+    const paperclip = panel.getByRole("img", { name: "每份回形针 3 枚" });
+    await expect(paperclip).toHaveText("×3");
+    if (!guest) {
+      for (const width of [320, 375, 390, 430, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await paperclip.evaluate((element) => element.scrollIntoView({ block: "center" }));
+        expect(await paperclip.evaluate((element) => {
+          const mark = element.getBoundingClientRect();
+          const panel = element.closest(".panel")!;
+          const box = panel.getBoundingClientRect();
+          const style = getComputedStyle(panel);
+          const navigation = document.querySelector(".bottom-nav");
+          const visibleBottom = navigation && getComputedStyle(navigation).display !== "none"
+            ? navigation.getBoundingClientRect().top
+            : innerHeight;
+          return mark.left >= box.left + parseFloat(style.paddingLeft) - 1 &&
+            mark.right <= box.right - parseFloat(style.paddingRight) + 1 &&
+            mark.bottom <= visibleBottom + 1 &&
+            scrollX === 0 && document.documentElement.scrollWidth <= innerWidth + 1;
+        })).toBe(true);
+        if (width === 320 || width === 1440)
+          await panel.locator(".detail-file-settings").first().screenshot({ path: info.outputPath(`order-paperclip-${width}.png`) });
+      }
+    }
     await panel.getByRole("button", { name: "查看最终 PDF" }).first().click();
     const dialog = page.getByRole("dialog", { name: "订单最终 PDF" });
     await expect(dialog).toBeVisible();
@@ -1812,6 +1839,7 @@ async function installUploadApi(
     failFirstChunk?: boolean;
     preparation?: boolean;
     documentPages?: number;
+    paperclipPrice?: number;
   } = {},
 ) {
   // WebKit route interception can omit the body of XMLHttpRequest.send(Blob).
@@ -1891,6 +1919,7 @@ async function installUploadApi(
     if (path === "/public/config")
       return json({
         ...publicConfig,
+        prices: { ...publicConfig.prices, paperclip: options.paperclipPrice ?? null },
         features: { ...publicConfig.features, resumableUploads: true },
       });
     if (path === "/preparations" && method === "GET")
@@ -2268,8 +2297,61 @@ test("a lost chunk reuses the same session, offset and idempotency key on retry"
   expect(offsets[0]).toBe(offsets[1]);
 });
 
-test("binding is disabled when each copy uses one physical sheet", async ({ page }, info) => {
-  await installUploadApi(page, { documentPages: 2 });
+test("checkout shows complete duplex flip labels at narrow widths", async ({ page }, info) => {
+  await installUploadApi(page, { documentPages: 4 });
+  await page.goto(appUrl("/u/new"));
+  await expect(page.getByLabel("选择文件", { exact: true })).toBeEnabled();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "讲义.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 fake"),
+  });
+  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByRole("button", { name: "双面", exact: true }).click();
+  const flip = page.getByLabel("双面翻转", { exact: true });
+  const editor = page.locator(".segment-editor");
+  await flip.selectOption("SHORT_EDGE");
+  await expect(flip).toHaveValue("SHORT_EDGE");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const layout = await flip.evaluate((element: HTMLSelectElement) => {
+      const style = getComputedStyle(element);
+      const context = document.createElement("canvas").getContext("2d")!;
+      context.font = `${style.fontSize} ${style.fontFamily}`;
+      const widestLabel = Math.max(...Array.from(element.options, (option) =>
+        context.measureText(option.text).width));
+      const labelSpace = element.clientWidth - parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight) - 20;
+      const control = element.getBoundingClientRect();
+      const panel = element.closest(".panel")!;
+      const bounds = panel.getBoundingClientRect();
+      const padding = getComputedStyle(panel);
+      return {
+        widestLabel, labelSpace, height: control.height, fontSize: parseFloat(style.fontSize),
+        insidePanel: control.left >= bounds.left + parseFloat(padding.paddingLeft) - 1 &&
+          control.right <= bounds.right - parseFloat(padding.paddingRight) + 1,
+        noOverflow: window.scrollX === 0 && document.documentElement.scrollWidth <= innerWidth + 1,
+      };
+    });
+    expect(layout.labelSpace, `space for selected duplex label at ${width}px`).toBeGreaterThanOrEqual(layout.widestLabel);
+    expect(layout.insidePanel && layout.noOverflow).toBe(true);
+    expect(layout.height).toBeGreaterThanOrEqual(44);
+    if (width < 768) expect(layout.fontSize).toBeGreaterThanOrEqual(16);
+    if (width === 390 || width === 1440) {
+      await flip.selectOption("LONG_EDGE");
+      await editor.screenshot({ path: info.outputPath(`checkout-duplex-${width}.png`), scale: "css" });
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.getByRole("button", { name: "高级分段", exact: true }).click();
+  const pageRange = editor.getByLabel("打印页码", { exact: true });
+  await expect(pageRange).toHaveAccessibleDescription("例如 1-4,7，共 4 页");
+  await expect(pageRange).toHaveValue("1-4");
+  await expect(flip).toHaveValue("LONG_EDGE");
+});
+
+test("one physical sheet allows paperclips but disables staples", async ({ page }, info) => {
+  await installUploadApi(page, { documentPages: 2, paperclipPrice: 10 });
   await page.goto(appUrl("/u/new"));
   await expect(page.getByLabel("选择文件", { exact: true })).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({
@@ -2282,10 +2364,14 @@ test("binding is disabled when each copy uses one physical sheet", async ({ page
   const none = section.getByRole("button", { name: /无需装订/ });
   const corner = section.getByRole("button", { name: /左上角单钉/ });
   const side = section.getByRole("button", { name: /左侧双钉/ });
+  const paperclip = section.getByRole("button", { name: /^回形针/ });
   await expect(none).toBeEnabled();
   await expect(corner).toBeDisabled();
   await expect(side).toBeDisabled();
-  await expect(section.getByText("每份只有 1 张纸，无需装订。")).toBeVisible();
+  await expect(paperclip).toBeEnabled();
+  await expect(section.getByText("每份只有 1 张纸，无法使用订书钉。")).toBeVisible();
+  await paperclip.click();
+  await expect(section.getByRole("spinbutton", { name: "每份回形针枚数" })).toHaveValue("1");
 
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
@@ -2309,9 +2395,18 @@ test("binding is disabled when each copy uses one physical sheet", async ({ page
     if ([320, 1440].includes(width)) {
       await section.screenshot({ path: info.outputPath(`binding-${width}.png`) });
     }
+    if (width === 390 || width === 1440) {
+      await section.evaluate((element) => element.scrollIntoView({ block: "start" }));
+      await page.screenshot({
+        path: info.outputPath(`checkout-one-sheet-${width}.png`),
+        fullPage: width === 1440,
+        scale: "css",
+      });
+    }
   }
 
   await page.getByRole("button", { name: "单面", exact: true }).click();
+  await expect(paperclip).toHaveAttribute("aria-pressed", "true");
   await expect(corner).toBeEnabled();
   await expect(side).toBeEnabled();
   await side.click();
@@ -2319,6 +2414,68 @@ test("binding is disabled when each copy uses one physical sheet", async ({ page
   await expect(none).toHaveClass(/selected/);
   await expect(side).toBeDisabled();
   await expect(side).not.toHaveClass(/selected/);
+  await expect(paperclip).toBeEnabled();
+});
+
+test("checkout selects the number of paperclips per copy and submits it for quoting", async ({ page }, info) => {
+  const state = await installUploadApi(page, { documentPages: 4, paperclipPrice: 10 });
+  await page.goto(appUrl("/u/new"));
+  await expect(page.getByLabel("选择文件", { exact: true })).toBeEnabled();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "讲义.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 fake"),
+  });
+  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByRole("button", { name: "增加份数", exact: true }).click();
+  await page.getByRole("button", { name: /回形针.*枚/ }).click();
+  const card = page.locator(".paperclip-option");
+  const add = card.getByRole("button", { name: "增加回形针枚数" });
+  await add.click();
+  await add.click();
+  const count = card.getByRole("spinbutton", { name: "每份回形针枚数" });
+  await expect(count).toHaveValue("3");
+  await count.fill("999");
+  await expect(add).toBeDisabled();
+  await count.fill("");
+  await expect(page.getByRole("button", { name: "生成最终预览" })).toBeDisabled();
+  await count.fill("3");
+  await expect(card).toContainText("¥0.60");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await count.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
+    const countBounds = (await count.boundingBox())!;
+    expect(countBounds.height).toBeGreaterThanOrEqual(44);
+    expect(countBounds.width).toBeGreaterThanOrEqual(44);
+    await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    const quantityRow = card.locator(".paperclip-setting-row").first();
+    const row = await quantityRow.evaluate((element) => {
+      const label = element.firstElementChild!.getBoundingClientRect();
+      const stepper = element.lastElementChild!.getBoundingClientRect();
+      return {
+        centerOffset: Math.abs((label.top + label.bottom - stepper.top - stepper.bottom) / 2),
+        gap: stepper.left - label.right,
+      };
+    });
+    expect(row.centerOffset).toBeLessThanOrEqual(1);
+    expect(row.gap).toBeGreaterThanOrEqual(8);
+    expect(await card.evaluate((element) => {
+      const panel = element.closest(".panel")!;
+      const boundary = panel.getBoundingClientRect();
+      const style = getComputedStyle(panel);
+      return [...element.querySelectorAll("button")].every((button) => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.width >= 44 && bounds.height >= 44 &&
+          bounds.left >= boundary.left + parseFloat(style.paddingLeft) - 1 &&
+          bounds.right <= boundary.right - parseFloat(style.paddingRight) + 1;
+      }) && scrollX === 0 && document.documentElement.scrollWidth <= innerWidth + 1;
+    })).toBe(true);
+    if ([320, 390, 1440].includes(width)) {
+      await count.blur();
+      await card.screenshot({ path: info.outputPath(`paperclip-${width}.png`) });
+    }
+  }
+  await page.getByRole("button", { name: "生成最终预览" }).click();
+  await expect.poll(() => state.calls.find((call) => call.path === "/preparations" && call.method === "POST")?.body)
+    .toMatchObject({ files: [{ bindingType: "PAPERCLIP", paperclipCount: 3, segments: [{ copies: 2 }] }] });
 });
 
 test("processing cancellation records a request, then polls the real final result instead of claiming an immediate cancel", async ({

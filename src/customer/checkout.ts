@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { expandRanges, productionCount, pricingErrors } from "../lib/domain";
+import {
+  BINDING_PRICE_KEYS,
+  bindingQuantity,
+  expandRanges,
+  productionCount,
+  pricingErrors,
+} from "../lib/domain";
 import type { Config, PrintFile } from "../lib/types";
 import type { Artifact } from "../lib/artifacts";
 import type { PriceLine, Quote } from "../growth/types";
@@ -53,13 +59,12 @@ export function demoPriceLines(
         });
       }
       if (file.bindingType !== "NONE") {
-        const quantity = file.segments[0]?.copies || 1,
-          price =
-            config.prices[file.bindingType === "CORNER" ? "corner" : "side"]!;
+        const quantity = bindingQuantity(file);
+        const price = config.prices[BINDING_PRICE_KEYS[file.bindingType]]!;
         lines.push({
           key: `${file.id}:binding`,
           relatedId: file.id,
-          unit: "BOOKLET",
+          unit: file.bindingType === "PAPERCLIP" ? "PIECE" : "BOOKLET",
           quantity,
           unitPriceCents: price,
           amountCents: quantity * price,
@@ -109,6 +114,7 @@ export function checkoutSignature(files: PrintFile[], orderId?: string) {
       segments: f.segments,
       excludedPages: f.excludedPages,
       bindingType: f.bindingType,
+      paperclipCount: f.bindingType === "PAPERCLIP" ? f.paperclipCount : undefined,
       photo: f.photo,
     })),
   });

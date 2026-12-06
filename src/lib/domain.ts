@@ -1,4 +1,27 @@
 import type { Config, PrintFile, Role } from "./types";
+
+export const MAX_PAPERCLIPS_PER_COPY = 999;
+export const BINDING_PRICE_KEYS = {
+  CORNER: "corner",
+  SIDE: "side",
+  PAPERCLIP: "paperclip",
+} as const;
+
+export function isPaperclipCountValid(count?: number | null): count is number {
+  return (
+    count != null && Number.isInteger(count) &&
+    count >= 1 && count <= MAX_PAPERCLIPS_PER_COPY
+  );
+}
+
+export function bindingQuantity(file: PrintFile) {
+  const copies = file.segments[0]?.copies || 1;
+  if (file.bindingType !== "PAPERCLIP") return copies;
+  return isPaperclipCountValid(file.paperclipCount)
+    ? copies * file.paperclipCount
+    : 0;
+}
+
 export function parseRanges(value: string, total: number) {
   if (!value.trim()) throw new Error("请输入页码范围");
   const seen = new Set<number>();
@@ -64,6 +87,12 @@ export function fileErrors(file: PrintFile) {
   if (file.status !== "READY") return ["文件尚未准备就绪"];
   if (file.kind === "PHOTO")
     return file.photo.copies < 1 ? ["照片份数必须大于 0"] : [];
+  if (file.bindingType === "PAPERCLIP") {
+    if (!isPaperclipCountValid(file.paperclipCount))
+      return [`每份回形针需选择 1–${MAX_PAPERCLIPS_PER_COPY} 枚`];
+    if (new Set(file.segments.map((segment) => segment.copies)).size > 1)
+      return ["同一文件各分段份数不一致，不能装订。请先统一份数。"];
+  }
   try {
     for (const s of file.segments)
       productionCount(
@@ -105,8 +134,7 @@ export function filePrice(file: PrintFile, config: Config) {
       }
     }, 0) +
     (file.bindingType !== "NONE"
-      ? (config.prices[file.bindingType === "CORNER" ? "corner" : "side"] ??
-          0) * (file.segments[0]?.copies || 1)
+      ? (config.prices[BINDING_PRICE_KEYS[file.bindingType]] ?? 0) * bindingQuantity(file)
       : 0)
   );
 }
@@ -170,7 +198,7 @@ export function pricingErrors(file: PrintFile, config: Config) {
               : "colorDuplex",
         );
   if (file.bindingType !== "NONE")
-    keys.push(file.bindingType === "CORNER" ? "corner" : "side");
+    keys.push(BINDING_PRICE_KEYS[file.bindingType]);
   const errors = keys.some(
     (k) => config.prices[k] === null || config.prices[k] === undefined,
   )

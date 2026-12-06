@@ -24,6 +24,20 @@
   gap: 14px;
 }
 
+.checkout-contact-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 22px;
+}
+.checkout-contact .field {
+  margin-bottom: 0;
+}
+.checkout-contact .field > small,
+.checkout-promotion-stack .field > small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #6f6155;
+}
 .checkout-order-note {
   margin-top: 20px;
 }
@@ -54,6 +68,9 @@
   object-fit: contain;
 }
 @media (max-width: 600px) {
+  .checkout-contact-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .modal:has(.final-preview-confirm)
     > .document-preview
     .preview-canvas

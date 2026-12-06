@@ -504,6 +504,7 @@ export type BindingTaskView = {
   fileId: string;
   fileName: string;
   bindingType: string;
+  paperclipCount?: number | null;
   status: string;
   printStatus: string;
   orderStatus: string;

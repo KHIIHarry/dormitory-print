@@ -39,7 +39,8 @@ export type PrintFile = {
   localFile?: File;
   segments: Segment[];
   excludedPages: number[];
-  bindingType: "NONE" | "CORNER" | "SIDE";
+  bindingType: "NONE" | "CORNER" | "SIDE" | "PAPERCLIP";
+  paperclipCount?: number | null;
   photo: {
     fit: "COVER" | "CONTAIN";
     rotationDegrees: 0 | 90 | 180 | 270;
@@ -317,6 +318,7 @@ export type Config = {
     photo: number | null;
     corner: number | null;
     side: number | null;
+    paperclip: number | null;
     delivery: number | null;
   };
   wechat: string;

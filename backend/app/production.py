@@ -1013,6 +1013,7 @@ def _binding_dto(db, task: BindingTask, actor: Actor | None = None, order: Order
         file_id=task.file_id,
         file_name=_original_file_names(db, [file])[file.id] if file else '',
         binding_type=file.binding_type if file else 'NONE',
+        paperclip_count=(file.data or {}).get('paperclipCount') if file else None,
         status=task.status,
         print_status=aggregate_file_print_status([row.status for row in tasks]),
         order_status=order.status if order else '',

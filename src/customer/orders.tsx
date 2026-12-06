@@ -1,4 +1,5 @@
 import { OrderFilesPanel } from "../components/order-files-panel";
+import { PaperclipAmount } from "../components/paperclip";
 import { SearchSuggestions } from "../components/search-suggestions";
 import { formatDisplayTime } from "../lib/display-format";
 import {
@@ -816,6 +817,11 @@ function OrderDetailContent() {
                               {s.sides === "DUPLEX" ? "双面" : "单面"} · {s.copies} 份
                             </span>
                           ))
+                        )}
+                        {f.bindingType === "PAPERCLIP" && (
+                          <span>
+                            装订方式 <PaperclipAmount count={f.paperclipCount} />
+                          </span>
                         )}
                       </div>
                       <div className="production-chips">

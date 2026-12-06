@@ -1287,7 +1287,7 @@ def test_missing_price_fails_without_a_fake_quote_then_retry_after_configuration
 
 
 @pytest.mark.parametrize('pages,binding', [(1, 'CORNER'), (2, 'SIDE')])
-def test_one_sheet_per_copy_cannot_be_bound(client, db, pages, binding):
+def test_one_sheet_per_copy_cannot_be_stapled(client, db, pages, binding):
     seed_config(db)
     guest(client)
     asset_id = upload(client, make_pdf(pages), 'single-sheet.pdf').json()['data']['assetId']
@@ -1300,6 +1300,47 @@ def test_one_sheet_per_copy_cannot_be_bound(client, db, pages, binding):
     response = json_write(client, '/api/v1/preparations', body)
     assert response.status_code == 422
     assert response.json()['error']['code'] == 'BINDING_TOO_THIN'
+
+
+@pytest.mark.parametrize('binding,count,valid', [
+    ('PAPERCLIP', 1, True), ('PAPERCLIP', 999, True), ('PAPERCLIP', None, False),
+    ('PAPERCLIP', 0, False), ('PAPERCLIP', 1000, False), ('PAPERCLIP', 1.5, False),
+    ('PAPERCLIP', '3', False), ('SIDE', 3, False),
+])
+def test_paperclip_count_is_valid_only_for_paperclip_binding(binding, count, valid):
+    from app.media_schemas import PreparationInput
+
+    body = preparation_payload('source', 3, binding=binding)
+    if count is not None:
+        body['files'][0]['paperclipCount'] = count
+    if valid:
+        item = PreparationInput.model_validate(body).files[0]
+        assert item.paperclip_count == count
+    else:
+        with pytest.raises(ValidationError):
+            PreparationInput.model_validate(body)
+
+
+def test_paperclip_quote_keeps_prices_locked_until_the_quote_is_saved(db):
+    from types import SimpleNamespace
+
+    from sqlalchemy import select
+    from sqlalchemy.exc import OperationalError
+
+    from app.db import SessionLocal
+    from app.media import _preparation_lines
+    from app.models import ConfigSection
+
+    seed_config(db, prices={**PRICES, 'paperclip': 7})
+    preparation = SimpleNamespace(data={'files': [{
+        'clientFileId': 'file-1', 'kind': 'DOCUMENT', 'bindingType': 'PAPERCLIP',
+        'paperclipCount': 3, 'segments': [],
+    }]})
+    assert _preparation_lines(db, preparation)[0]['amountCents'] == 21
+    with SessionLocal() as writer, pytest.raises(OperationalError) as blocked:
+        writer.scalar(select(ConfigSection).where(ConfigSection.section == 'prices')
+                      .with_for_update(nowait=True))
+    assert blocked.value.orig.sqlstate == '55P03'
 
 
 def test_binding_thickness_limit_is_enforced_server_side(client, db):

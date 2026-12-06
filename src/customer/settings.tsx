@@ -21,6 +21,9 @@ import {
   filePrice,
   expandRanges,
   productionCount,
+  bindingQuantity,
+  isPaperclipCountValid,
+  MAX_PAPERCLIPS_PER_COPY,
 } from "../lib/domain";
 import { money } from "../lib/api";
 import {
@@ -40,6 +43,7 @@ import {
   updatePrintSegment,
 } from "../lib/print-settings";
 import { SkipPagesPicker } from "./skip-pages-picker";
+import { PaperclipBox } from "../components/paperclip";
 export function BindingCard({
   type,
   label,
@@ -121,11 +125,10 @@ function SegmentEditor({
       )}
       <div className="form-grid">
         {advanced && (
-          <Field label="打印页码">
+          <Field label="打印页码" hint={`例如 1-4,7，共 ${total} 页`}>
             <input
               value={segment.range}
               onChange={(e) => update({ range: e.target.value })}
-              placeholder={`例如 1-4,7（共 ${total} 页）`}
             />
           </Field>
         )}
@@ -217,6 +220,11 @@ export function SettingsPage() {
     return <Navigate to="/u/new" replace />;
   const file = draft.find((f) => f.id === active) || draft[0];
   const singleSheet = file.kind === "DOCUMENT" && isSingleSheetPerCopy(file);
+  const paperclipPrice = data.config.prices.paperclip;
+  const paperclipSelected = file.bindingType === "PAPERCLIP";
+  const paperclipUnavailable = !data.config.bindingApproved || paperclipPrice == null;
+  const paperclipCount = file.paperclipCount ?? 0;
+  const validPaperclipCount = isPaperclipCountValid(file.paperclipCount);
   const patch = (p: Partial<PrintFile>) =>
     setDraft((s) =>
       s.map((f) =>
@@ -463,13 +471,91 @@ export function SettingsPage() {
                         onClick={() =>
                           patch({
                             bindingType: type as PrintFile["bindingType"],
+                            paperclipCount: undefined,
                           })
                         }
                       />
                     ))}
                   </div>
+                  <div className={`paperclip-option${paperclipSelected ? " selected" : ""}`}>
+                    <button
+                      type="button"
+                      className="paperclip-select"
+                      disabled={paperclipUnavailable}
+                      aria-pressed={paperclipSelected}
+                      onClick={() => {
+                        if (!paperclipSelected)
+                          patch({ bindingType: "PAPERCLIP", paperclipCount: 1 });
+                      }}
+                    >
+                      <PaperclipBox />
+                      <span>
+                        <strong>回形针</strong>
+                        <small>
+                          {paperclipPrice == null ? "单价未配置" : `${money(paperclipPrice)} / 枚`}
+                        </small>
+                      </span>
+                      {paperclipSelected && (
+                        <span className="selection-tick"><Check size={12} /></span>
+                      )}
+                    </button>
+                    {paperclipSelected && (
+                      <div className="paperclip-settings">
+                        <div className="paperclip-setting-row">
+                          <span>每份枚数</span>
+                          <div className="paperclip-stepper">
+                            <button
+                              type="button"
+                              aria-label="减少回形针枚数"
+                              disabled={
+                                paperclipUnavailable || !validPaperclipCount || paperclipCount <= 1
+                              }
+                              onClick={() => patch({ paperclipCount: paperclipCount - 1 })}
+                            >
+                              <Minus size={16} />
+                            </button>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              aria-label="每份回形针枚数"
+                              aria-invalid={!validPaperclipCount}
+                              disabled={paperclipUnavailable}
+                              min={1}
+                              max={MAX_PAPERCLIPS_PER_COPY}
+                              step={1}
+                              value={file.paperclipCount ?? ""}
+                              onChange={(event) => {
+                                const count = event.currentTarget.valueAsNumber;
+                                patch({ paperclipCount: Number.isNaN(count) ? null : count });
+                              }}
+                            />
+                            <button
+                              type="button"
+                              aria-label="增加回形针枚数"
+                              disabled={
+                                paperclipUnavailable || paperclipCount >= MAX_PAPERCLIPS_PER_COPY
+                              }
+                              onClick={() => patch({
+                                paperclipCount: validPaperclipCount ? paperclipCount + 1 : 1,
+                              })}
+                            >
+                              <Plus size={16} />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="paperclip-setting-row paperclip-subtotal">
+                          <span>装订小计</span>
+                          <strong>
+                            {paperclipPrice == null || !validPaperclipCount
+                              ? "—"
+                              : money(paperclipPrice * bindingQuantity(file))}
+                          </strong>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                   {singleSheet ? (
-                    <p className="form-hint">每份只有 1 张纸，无需装订。</p>
+                    <p className="form-hint">每份只有 1 张纸，无法使用订书钉。</p>
                   ) : !data.config.bindingApproved ? (
                     <p className="form-hint">
                       装订收费规则尚未配置，暂不开放选择。

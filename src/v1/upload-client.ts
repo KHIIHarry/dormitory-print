@@ -131,6 +131,7 @@ export type PreparationFileView = {
   pages?: number | null;
   excludedPages?: number[];
   bindingType?: string;
+  paperclipCount?: number | null;
   segments?: Record<string, unknown>[];
   copies?: number | null;
   orientation?: string | null;

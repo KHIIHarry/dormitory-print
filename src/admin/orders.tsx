@@ -1,5 +1,6 @@
 import { adminOrderRank } from "../lib/work-queue";
 import { OrderFilesPanel } from "../components/order-files-panel";
+import { PaperclipAmount } from "../components/paperclip";
 import { AmountInput } from "../components/amount-input";
 import { SearchSuggestions } from "../components/search-suggestions";
 import { growthRequest } from "../growth/client";
@@ -754,11 +755,15 @@ export function AdminOrderDetail() {
                 ))}
                 <div className="task-binding">
                   装订：
-                  {f.bindingType === "NONE"
-                    ? "无需装订"
-                    : f.bindingType === "CORNER"
-                      ? "左上角单钉"
-                      : "左侧双钉"}{" "}
+                  {f.bindingType === "PAPERCLIP" ? (
+                    <PaperclipAmount count={f.paperclipCount} />
+                  ) : f.bindingType === "NONE" ? (
+                    "无需装订"
+                  ) : f.bindingType === "CORNER" ? (
+                    "左上角单钉"
+                  ) : (
+                    "左侧双钉"
+                  )}{" "}
                   ·{" "}
                   {f.bindingStatus === "COMPLETED"
                     ? "已完成"

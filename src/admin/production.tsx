@@ -47,6 +47,7 @@ import {
 } from "../components/ui";
 import { DocPreview } from "../components/doc-preview";
 import { BindingCard } from "../customer/settings";
+import { PaperclipAmount } from "../components/paperclip";
 import {
   getIdentityGeneration,
   growthRequest,
@@ -756,12 +757,16 @@ function DemoBindingCenter() {
               />
             </div>
             <div className="binding-task-body">
-              <BindingCard
-                type={f.bindingType}
-                label={f.bindingType === "CORNER" ? "左上角单钉" : "左侧双钉"}
-                selected
-                onClick={() => {}}
-              />
+              {f.bindingType === "PAPERCLIP" ? (
+                <PaperclipAmount count={f.paperclipCount} />
+              ) : (
+                <BindingCard
+                  type={f.bindingType}
+                  label={f.bindingType === "CORNER" ? "左上角单钉" : "左侧双钉"}
+                  selected
+                  onClick={() => {}}
+                />
+              )}
               <div>
                 <FileRow file={f} />
                 <ProductionFileCounts file={f} />
@@ -2212,14 +2217,18 @@ function ServerBindingCenter() {
                 />
               </div>
               <div className="binding-task-body">
-                <BindingCard
-                  type={task.bindingType}
-                  label={
-                    task.bindingType === "CORNER" ? "左上角单钉" : "左侧双钉"
-                  }
-                  selected
-                  onClick={() => {}}
-                />
+                {task.bindingType === "PAPERCLIP" ? (
+                  <PaperclipAmount count={task.paperclipCount} />
+                ) : (
+                  <BindingCard
+                    type={task.bindingType}
+                    label={
+                      task.bindingType === "CORNER" ? "左上角单钉" : "左侧双钉"
+                    }
+                    selected
+                    onClick={() => {}}
+                  />
+                )}
                 <div>
                   {!task.readOnly && <ProductionFileCounts file={file} />}
                   <p>
@@ -2228,7 +2237,9 @@ function ServerBindingCenter() {
                   <small className="muted">
                     {task.readOnly
                       ? "该任务已退出当前装订队列。"
-                      : "同文件各分段份数必须一致；超过每册张数上限时由服务端拒绝。"}
+                      : task.bindingType === "PAPERCLIP"
+                        ? "按原页序整理，每份使用图示枚数。"
+                        : "同文件各分段份数必须一致，且须符合每册张数上限。"}
                   </small>
                 </div>
                 <Button

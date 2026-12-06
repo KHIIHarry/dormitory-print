@@ -406,6 +406,9 @@ function ReviewContent() {
                     })),
                     excludedPages: f.excludedPages,
                     bindingType: f.bindingType,
+                    ...(f.bindingType === "PAPERCLIP"
+                      ? { paperclipCount: f.paperclipCount }
+                      : {}),
                   }
                 : {
                     clientFileId: f.id,
@@ -1205,7 +1208,7 @@ function ReviewContent() {
                   )}
                   <Field
                     label="优惠选择"
-                    hint="自动择优、指定优惠券都会与满量优惠比较；同额优先满量，保留优惠券。"
+                    hint="优惠券会与满量优惠比较，同额优先满量。不用券仍可享满量优惠。"
                   >
                     <select
                       disabled={
@@ -1233,9 +1236,7 @@ function ReviewContent() {
                       }}
                     >
                       <option value="AUTO">自动选择最优优惠</option>
-                      <option value="NO_COUPON">
-                        不使用优惠券（仍享满量优惠）
-                      </option>
+                      <option value="NO_COUPON">不使用优惠券</option>
                       {accountAdopted &&
                         coupons.data?.items.map((coupon) => (
                           <option
@@ -1276,7 +1277,7 @@ function ReviewContent() {
                 original.ownerAccountId === identity.customer.account?.id && (
                   <Field
                     label="重新选择优惠"
-                    hint="本次修订提交时原子替换预约；新金额仍须明确确认。"
+                    hint="不用券仍可享满量优惠。修订后会更新预约，请确认新金额。"
                   >
                     <select
                       disabled={
@@ -1306,9 +1307,7 @@ function ReviewContent() {
                       }
                     >
                       <option value="AUTO">自动选择最优优惠</option>
-                      <option value="NO_COUPON">
-                        不使用优惠券（仍享满量优惠）
-                      </option>
+                      <option value="NO_COUPON">不使用优惠券</option>
                       {coupons.data?.items
                         .filter(
                           (c) =>
@@ -1330,24 +1329,30 @@ function ReviewContent() {
                 )}
             </div>
           </Panel>
-          <Panel title="联系方式">
-            <div className="form-grid">
-              <Field label="微信昵称 *" error={fields.nickname}>
+          <Panel title="联系方式" className="checkout-contact">
+            <div className="checkout-contact-fields">
+              <Field
+                label="微信昵称 *"
+                error={fields.nickname}
+                hint="便于管理员核对付款"
+              >
                 <input
                   data-checkout-field="nickname"
                   value={name}
                   maxLength={40}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="便于管理员核对付款"
                   autoComplete="nickname"
                 />
               </Field>
-              <Field label="手机号码 *" error={fields.phone}>
+              <Field
+                label="手机号码 *"
+                error={fields.phone}
+                hint="配送时用于联系"
+              >
                 <input
                   data-checkout-field="phone"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="配送时用于联系"
                   inputMode="tel"
                   autoComplete="tel"
                 />
@@ -1357,14 +1362,13 @@ function ReviewContent() {
               <Field
                 label="订单备注（选填）"
                 error={fields.customerNote}
-                hint="补充需要管理员留意的事项；打印参数请在上一步设置。"
+                hint="例如：请把两份资料分开整理。打印参数可在上一步修改。"
               >
                 <textarea
                   data-checkout-field="customerNote"
                   value={customerNote}
                   maxLength={30}
                   rows={3}
-                  placeholder="如：几份资料请分开整理，方便领取"
                   onChange={(e) => setCustomerNote(e.target.value.slice(0, 30))}
                 />
               </Field>
@@ -1434,7 +1438,7 @@ function ReviewContent() {
                     <SearchSuggestions
                       wrapperClassName="map-search-field"
                       aria-label="搜索宿舍楼或教学楼"
-                      placeholder="搜索宿舍楼或教学楼"
+                      placeholder="搜索楼栋名称"
                       value={search}
                       onValueChange={setSearch}
                       options={campusBuildings.map((item) => ({

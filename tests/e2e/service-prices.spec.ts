@@ -42,14 +42,17 @@ async function mount(
       import {Help} from '/src/customer/help.tsx';import {Settings} from '/src/admin/operations.tsx';
       import {PriceRows} from '/src/components/ui.tsx';import {buildQuote} from '/src/growth/pricing.ts';
       import {createDemo} from '/src/lib/demo.ts';import '/src/styles.css';
-      const data=createDemo();data.config.prices={bwSingle:40,bwDuplex:60,colorSingle:70,colorDuplex:95,photo:200,corner:5,side:10,delivery:250};
+      const data=createDemo();data.config.prices={bwSingle:40,bwDuplex:60,colorSingle:70,colorDuplex:95,photo:200,corner:5,side:10,paperclip:12,delivery:250};
       if(${free === true})Object.keys(data.config.prices).forEach(k=>data.config.prices[k]=0);
       if(${free === "blank"}){data.config.prices.corner=null;data.config.prices.delivery=null;data.config.prices.bwSingle=0;}
       Object.assign(data.config,{locationMaxAgeSeconds:300,locationMaxAccuracyMeters:100});
       data.config.sections={prices:{version:1},workflow:{version:1,shortCodeLength:7,orderIdentificationDefaultWebsiteUrl:"https://print.example.test/u/"}};
       window.priceFixture={writes:[],store:{data,resources:{config:{hasData:true,loading:false}},refresh:async()=>{},toast:()=>{},act:async()=>true}};
       const policy={id:'p',version:1,enabled:false,effectiveAt:null,description:'',tiers:[]};
-      const quote=buildQuote([{key:'binding',relatedId:'file',unit:'BOOKLET',quantity:3,unitPriceCents:5,amountCents:15,service:'BINDING'}],policy,[],{},null,undefined,${free === true ? 0 : 250});
+      const quote=buildQuote([
+        {key:'binding',relatedId:'file',unit:'BOOKLET',quantity:3,unitPriceCents:5,amountCents:15,service:'BINDING'},
+        {key:'clips',relatedId:'second',unit:'PIECE',quantity:3,unitPriceCents:12,amountCents:36,service:'BINDING'},
+      ],policy,[],{},null,undefined,${free === true ? 0 : 250});
       ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,null,
         ${surface === "help" ? "React.createElement(Help)" : "React.createElement('main',{className:'admin-content'},React.createElement(Settings))"},
         React.createElement('section',{'aria-label':'报价验证',className:'panel'},React.createElement(PriceRows,{quote,total:quote.totalCents}))));
@@ -105,13 +108,14 @@ test("help lists configured binding and delivery fees with correct units", async
 }, info) => {
   await mount(page, "help");
   const rows = page.locator("aside .price-rows > div");
-  await expect(rows).toHaveCount(8);
+  await expect(rows).toHaveCount(9);
   await expect(rows.filter({ hasText: "左上角单钉" })).toContainText(
     "¥0.05 / 份",
   );
   await expect(rows.filter({ hasText: "左侧双钉" })).toContainText(
     "¥0.10 / 份",
   );
+  await expect(rows.filter({ hasText: "回形针" })).toContainText("¥0.12 / 枚");
   await expect(rows.filter({ hasText: "配送费" })).toContainText("¥2.50 / 次");
   await expect(
     page.getByText(
@@ -120,7 +124,8 @@ test("help lists configured binding and delivery fees with correct units", async
   ).toHaveCount(0);
   const quote = page.getByRole("region", { name: "报价验证" });
   await expect(quote).toContainText("3份");
-  await expect(quote.locator(".price-total")).toContainText("¥2.65");
+  await expect(quote).toContainText("回形针 · 3枚");
+  await expect(quote.locator(".price-total")).toContainText("¥3.01");
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     await contained(page);
@@ -135,7 +140,7 @@ test("help lists configured binding and delivery fees with correct units", async
 test("all zero prices display red free labels", async ({ page }) => {
   await mount(page, "help", true);
   const prices = page.locator("aside .price-rows b");
-  await expect(prices).toHaveCount(8);
+  await expect(prices).toHaveCount(9);
   for (const price of await prices.all()) {
     await expect(price).toHaveText("免费");
     await expect(price).toHaveCSS("color", "rgb(187, 81, 72)");
@@ -171,6 +176,8 @@ test("settings edits and saves delivery in cents with binding per copy", async (
   const delivery = page.getByLabel("配送费（元 / 次）", { exact: true });
   await expect(delivery).toHaveAttribute("inputmode", "decimal");
   await expect(delivery).toHaveValue("2.5");
+  const paperclip = page.getByLabel("回形针（元 / 枚）", { exact: true });
+  await expect(paperclip).toHaveValue("0.12");
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     await contained(page);
@@ -185,6 +192,7 @@ test("settings edits and saves delivery in cents with binding per copy", async (
     ["0", 0],
     ["", null],
   ] as const) {
+    await paperclip.fill("0.17");
     await delivery.fill(input);
     await page.getByRole("button", { name: "预览并保存", exact: true }).click();
     await page
@@ -198,7 +206,7 @@ test("settings edits and saves delivery in cents with binding per copy", async (
       await page.evaluate(() => (window as any).priceFixture.writes.at(-1)),
     ).toMatchObject({
       path: "/admin/config/prices",
-      body: { delivery: expected },
+      body: { delivery: expected, paperclip: 17 },
     });
   }
 });

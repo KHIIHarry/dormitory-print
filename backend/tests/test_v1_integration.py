@@ -210,7 +210,8 @@ def drain_job(db, kinds, *, allow_zero=False):
 
 
 def start_pipeline(client, api, db, location, slot, key_prefix,
-                   pages=3, binding='CORNER', allow_zero=False):
+                   pages=3, binding='CORNER', allow_zero=False,
+                   copies=1, paperclip_count=None):
     """Upload a real PDF, run both workers and return the READY preparation."""
     payload = make_pdf(pages)
     uploaded = upload(
@@ -236,13 +237,15 @@ def start_pipeline(client, api, db, location, slot, key_prefix,
                 'colorMode': 'BW',
                 'sides': 'SINGLE',
                 'flip': 'NONE',
-                'copies': 1,
+                'copies': copies,
             }],
             'excludedPages': [],
             'bindingType': binding,
         }],
         'promotionIntent': {'selectionMode': 'AUTO'},
     }
+    if paperclip_count is not None:
+        body['files'][0]['paperclipCount'] = paperclip_count
     created = api(client, '/preparations', body, key=f'{key_prefix}-prep')
     assert created.status_code == 200, created.text
     preparation_id = created.json()['data']['id']
@@ -256,8 +259,8 @@ def start_pipeline(client, api, db, location, slot, key_prefix,
     assert view['validation']['ok'] is True
     assert len(view['artifacts']) == 1
     artifact = view['artifacts'][0]
-    assert artifact['pages'] == pages
-    assert artifact['sheets'] == pages
+    assert artifact['pages'] == pages * copies
+    assert artifact['sheets'] == pages * copies
     assert artifact['sides'] == 'SINGLE'
     assert len(artifact['sha256']) == 64
     assert view['quote'] is not None
@@ -269,7 +272,7 @@ def start_pipeline(client, api, db, location, slot, key_prefix,
     assert hashlib.sha256(content.content).hexdigest() == artifact['sha256']
     rendered = pymupdf.open(stream=content.content, filetype='pdf')
     try:
-        assert rendered.page_count == pages
+        assert rendered.page_count == pages * copies
     finally:
         rendered.close()
 
@@ -278,6 +281,7 @@ def start_pipeline(client, api, db, location, slot, key_prefix,
         preparation_version=view['version'],
         artifact=artifact,
         quote=view['quote'],
+        files=view['files'],
         location=location,
         slot=slot,
     )
@@ -296,6 +300,66 @@ def submit_body(pipeline):
         'slotId': pipeline.slot.id,
         'customerNote': 'V1 集成验收',
     }
+
+
+@pytest.mark.parametrize('pages', [1, 3])
+def test_paperclip_quote_order_and_identification(api, client, admin_client, db, pages):
+    seed_config(db)
+    config = api(admin_client, '/admin/config', method='GET').json()['data']['sections']
+    prices = config['prices']
+    assert prices['paperclip'] is None
+    changed = api(admin_client, '/admin/config/prices', {
+        'expectedVersion': prices['version'], 'paperclip': 7,
+    }, method='PATCH')
+    assert changed.status_code == 200, changed.text
+    assert api(client, '/public/config', method='GET').json()['data']['prices']['paperclip'] == 7
+    workflow = config['workflow']
+    enabled = api(admin_client, '/admin/config/workflow', {
+        'expectedVersion': workflow['version'], 'orderIdentificationEnabled': True,
+    }, method='PATCH')
+    assert enabled.status_code == 200, enabled.text
+    campus = ensure_test_campus(db)
+    start = utcnow() + timedelta(days=1)
+    location = Location(name='回形针验收楼', x=.4, y=.6, campus_id=campus.id)
+    slot = configure_slot(DeliverySlot(campus_id=campus.id, date=start.date().isoformat(),
+        name='回形针验收时段', starts_at=start, ends_at=start + timedelta(hours=1), capacity=2))
+    db.add_all([location, slot])
+    db.commit()
+    guest(client)
+    prepared = start_pipeline(client, api, db, location, slot, 'paperclip',
+                              pages=pages, binding='PAPERCLIP', copies=2, paperclip_count=3)
+    assert prepared.files[0]['paperclipCount'] == 3
+    line = next(line for line in prepared.quote['lines'] if line['service'] == 'BINDING')
+    assert (line['unit'], line['quantity'], line['unitPriceCents'], line['amountCents']) == ('PIECE', 6, 7, 42)
+    response = api(client, '/orders', submit_body(prepared))
+    assert response.status_code == 200, response.text
+    order = response.json()['data']['order']
+    assert order['files'][0]['paperclipCount'] == 3
+    updated_price = api(admin_client, '/admin/config/prices', {
+        'expectedVersion': changed.json()['data']['version'], 'paperclip': 11,
+    }, method='PATCH')
+    assert updated_price.status_code == 200, updated_price.text
+    paid = settle(api, admin_client, order, 'paperclip-settlement')
+    assert paid.status_code == 200, paid.text
+    assert paid.json()['data']['totalCents'] == order['totalCents']
+    drain_job(db, ['ORDER_IDENTIFICATION'])
+    queue = api(admin_client, f'/admin/binding-tasks?orderId={order["id"]}', method='GET').json()['data']
+    assert queue['tasks'][0]['bindingType'] == 'PAPERCLIP'
+    assert queue['tasks'][0]['paperclipCount'] == 3
+    tasks = api(admin_client, f'/admin/print-tasks?orderId={order["id"]}', method='GET').json()['data']['tasks']
+    sheet = next(task for task in tasks if task['kind'] == 'IDENTIFICATION')
+    pdf = api(admin_client, f'/assets/{sheet["artifactId"]}/content', method='GET')
+    assert pdf.status_code == 200, pdf.text
+    with pymupdf.open(stream=pdf.content, filetype='pdf') as document:
+        page = document[0]
+        assert '回形针' in page.get_text()
+        quantity = page.search_for('×3')
+        assert len(quantity) == 1
+        assert any(drawing['rect'].x1 < quantity[0].x0
+                   and drawing['rect'].x1 > quantity[0].x0 - 12
+                   and abs(drawing['rect'].y1 - quantity[0].y1) < 8
+                   and any(item[0] == 'c' for item in drawing['items'])
+                   for drawing in page.get_drawings())
 
 
 def prepare_order(client, api, db, client_factory, *, key_prefix):

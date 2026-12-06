@@ -53,6 +53,7 @@ const emptyConfig: Config = {
     photo: null,
     corner: null,
     side: null,
+    paperclip: null,
     delivery: null,
   },
   wechat: "",

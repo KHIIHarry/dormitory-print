@@ -60,6 +60,7 @@ class IdentificationFile:
     name: str
     parts: tuple[IdentificationPart, ...]
     binding: str
+    paperclip_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,7 @@ class FileRow:
     lines: tuple[FileLine, ...]
     binding: str
     continuation: FileLine
+    paperclip_count: int | None = None
 
     @property
     def height(self):
@@ -137,7 +139,7 @@ def _file_rows(files, font):
         truncated = _wrap(names[0], font, FONT_SIZE,
                           FILE_COLUMN_WIDTH - font.text_length(suffix, FONT_SIZE))[0]
         continuation = FileLine(f'{truncated}{suffix}', part=first_part, segment_heading=segmented)
-        yield FileRow(tuple(lines), file.binding, continuation)
+        yield FileRow(tuple(lines), file.binding, continuation, file.paperclip_count)
 
 
 def _split_row(row, capacity):
@@ -200,6 +202,25 @@ def _binding(page, x, y, binding, scale=1):
     else:
         page.draw_circle(((x + 10 * scale) * SCALE, (y + 12.5 * scale) * SCALE),
                          3 * scale * SCALE, color=INK, width=1.35 * scale * SCALE)
+
+
+def _paperclip(page, x, y, scale=1):
+    def point(dx, dy):
+        return ((x + dx * scale) * SCALE, (y + dy * scale) * SCALE)
+
+    shape = page.new_shape()
+    shape.draw_line(point(19.8, 11.1), point(11.2, 19.7))
+    shape.draw_bezier(point(11.2, 19.7), point(9.2, 21.7), point(6, 21.7), point(4, 19.7))
+    shape.draw_bezier(point(4, 19.7), point(2, 17.7), point(2, 14.5), point(4, 12.5))
+    shape.draw_line(point(4, 12.5), point(13.2, 3.3))
+    shape.draw_bezier(point(13.2, 3.3), point(14.5, 2), point(16.7, 2), point(18, 3.3))
+    shape.draw_bezier(point(18, 3.3), point(19.3, 4.6), point(19.3, 6.8), point(18, 8.1))
+    shape.draw_line(point(18, 8.1), point(8.9, 17.2))
+    shape.draw_bezier(point(8.9, 17.2), point(8.2, 17.9), point(7.2, 17.9), point(6.5, 17.2))
+    shape.draw_bezier(point(6.5, 17.2), point(5.8, 16.5), point(5.8, 15.5), point(6.5, 14.8))
+    shape.draw_line(point(6.5, 14.8), point(14.7, 6.6))
+    shape.finish(color=INK, width=1.85 * scale * SCALE, lineCap=1, lineJoin=1, closePath=False)
+    shape.commit()
 
 
 def _website_qr(page, url):
@@ -301,6 +322,8 @@ def render_identification(path, pickup_code, files, a4_sheets, photos, website, 
                 y = CONTINUATION_TABLE_TOP
                 legend_y = 173
 
+            _paperclip(page, 400, legend_y, .67)
+            put('回形针', 419, legend_y + 13, 13)
             for x, method, label in ((490, 'CORNER', '左上角钉'), (578, 'SIDE', '左侧装订'),
                                      (666, 'NONE', '无需装订')):
                 _binding(page, x, legend_y, method, .67)
@@ -326,7 +349,14 @@ def render_identification(path, pickup_code, files, a4_sheets, photos, website, 
                         for (label, x), value in zip(SPEC_COLUMNS, values):
                             font = bold if label == '份数' and value.isdigit() else regular
                             put(value, x, baseline, 17, font, align='center')
-                _binding(page, 672, y + (row.height - 25) / 2, row.binding)
+                binding_top = y + (row.height - 25) / 2
+                if row.binding == 'PAPERCLIP':
+                    quantity = f'×{row.paperclip_count}'
+                    left = 682 - (27 + bold.text_length(quantity, 17)) / 2
+                    _paperclip(page, left, binding_top)
+                    put(quantity, left + 27, binding_top + 17, 17, bold)
+                else:
+                    _binding(page, 672, binding_top, row.binding)
                 y += row.height
                 _rule(page, 56, y, 738, y, ROW_LINE, .85)
             if len(pages) > 1:
@@ -408,6 +438,7 @@ def _order_files(db, order):
             raise RuntimeError('Order file has no active print artifact')
         result.append(IdentificationFile(
             names[file.id], tuple(_identification_part(artifact) for artifact in parts), file.binding_type,
+            (file.data or {}).get('paperclipCount'),
         ))
         sheets = sum(artifact.sheets for artifact in parts)
         if file.kind == 'PHOTO':

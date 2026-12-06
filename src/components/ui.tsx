@@ -2,6 +2,7 @@ import { Notice } from "./notice";
 import { NumberInput } from "./number-input";
 import { AmountInput } from "./amount-input";
 import { formatFileSize } from "../lib/display-format";
+import { PRICE_LINE_UNITS } from "../lib/service-prices";
 import { getIdentityGeneration } from "../growth/client";
 import { MOTION, usePresence } from "./presence";
 import { exitOverlay, registerOverlay } from "./overlay-stack";
@@ -663,9 +664,9 @@ export function PriceRows({
                 ? "A4打印"
                 : line.service === "PHOTO"
                   ? "照片打印"
-                  : "装订"}{" "}
+                  : line.unit === "PIECE" ? "回形针" : "装订"}{" "}
               · {line.quantity}
-              {line.unit === "SHEET" ? "张" : "份"}
+              {PRICE_LINE_UNITS[line.unit]}
             </span>
             <b>{money(line.amountCents)}</b>
           </div>

@@ -20,6 +20,16 @@ describe("打印页码设置", () => {
     expect(file.bindingType).toBe("CORNER");
   });
 
+  it.each([1, 2])("%i 页每份只用一张纸时保留回形针及其枚数", (pages) => {
+    const file = makeFile("single-sheet.pdf", pages);
+    file.bindingType = "PAPERCLIP";
+    file.paperclipCount = 2;
+    expect(normalizePrintFile(file)).toMatchObject({
+      bindingType: "PAPERCLIP",
+      paperclipCount: 2,
+    });
+  });
+
   it("不同分段分别用纸时保留可装订的两张纸", () => {
     const file = makeFile("two-sheets.pdf", 2);
     file.segments[0].range = "1";

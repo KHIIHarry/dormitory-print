@@ -742,7 +742,7 @@ function SettingsForm() {
             <>
               <h2>打印价目</h2>
               <p className="muted price-config-description">
-                打印按实际纸张数收费，装订按份收费（每份装订成一册），配送每单收取一次。
+                打印按实际纸张数收费，订书针装订按份收费，回形针按枚收费，配送每单收取一次。
                 填写 0 表示免费，留空表示尚未配置。
               </p>
               <div className="form-grid price-config">
@@ -763,7 +763,7 @@ function SettingsForm() {
               </div>
               <Notice>
                 价格修改仅对新报价生效，不改变历史订单。同文件各分段份数须一致，
-                每份装订的实际纸张数不能超过装订上限。
+                订书针装订的每份纸张数不能超过对应上限。
               </Notice>
             </>
           )}
@@ -866,7 +866,7 @@ function SettingsForm() {
               </div>
               <h3>装订规则（Q07—Q09）</h3>
               <p className="muted">
-                按完整册计费，两种方式独立价格；同文件各分段份数不一致时禁止装订，不自动拆册。上限为每册实体张数，留空表示未设置。
+                订书针按份、回形针按枚计费。同一文件各分段份数须一致。以下设置为订书针每册的纸张数上限，留空表示未设置。
               </p>
               <div className="form-grid">
                 {(["CORNER", "SIDE"] as const).map((kind) => (

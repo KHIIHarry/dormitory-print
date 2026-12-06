@@ -523,6 +523,7 @@ class BindingTaskDTO(DTO):
     file_id: str
     file_name: str = ''
     binding_type: str = 'NONE'
+    paperclip_count: int | None = None
     status: str
     print_status: str = 'PENDING'
     order_status: str = ''
