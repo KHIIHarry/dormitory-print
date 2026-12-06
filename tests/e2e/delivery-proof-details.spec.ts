@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 type Surface = "admin" | "courier";
-type Scenario = "photo" | "photos" | "exceptions" | "missing" | "pending" | "unconfirmed" | "notice-error" | "mail-paid" | "mail-delivered";
+type Scenario = "photo" | "photos" | "exceptions" | "missing" | "pending" | "unconfirmed" | "notice-error" | "no-email" | "mail-paid" | "mail-delivered";
 
 const orderFileNames = [
   "报告.docx",
@@ -47,7 +47,7 @@ async function mount(
           window.proofFixture.retry={path,body:options.body};
           window.proofFixture.store.data.orders[0].deliveryNotices[0]={
             ...window.proofFixture.store.data.orders[0].deliveryNotices[0],
-            lastError:'', emailJobId:'job-1', version:2,
+            status:'PENDING', lastError:'', emailJobId:'job-1', version:2,
           };
         }
         return {items:[],summary:{totalCents:0,paidCents:0,remainingCents:0,activeCount:0},enabled:true};
@@ -77,6 +77,9 @@ async function mount(
       if(scenario==='notice-error')Object.assign(order,{checkoutAccountId:'customer-1',deliveryNotices:[
         {id:'notice-1',kind:'ORDER_DELIVERED',version:1,status:'PENDING',attempts:0,lastError:'EMAIL_SERVICE_UNAVAILABLE',createdAt:'2026-11-05T05:10:38Z'},
         {id:'notice-2',kind:'ORDER_DELIVERED',version:1,status:'UNKNOWN',attempts:1,createdAt:'2026-11-05T05:11:38Z'},
+      ]});
+      if(scenario==='no-email')Object.assign(order,{accountOwned:false,checkoutAccountId:null,deliveryNotices:[
+        {id:'notice-1',kind:'DELIVERY_UPDATED',version:1,status:'NO_EMAIL',attempts:0,lastError:'NO_VERIFIED_EMAIL',createdAt:'2026-11-05T05:10:38Z'},
       ]});
       if(scenario==='mail-paid'||scenario==='mail-delivered') {
         const job=(id,templateKey,status,recipientMasked,createdAt,message)=>({id,templateKey,status,recipientMasked,createdAt,message,attempts:status==='QUEUED'?0:1});
@@ -171,6 +174,40 @@ test("已送达订单显示配送邮件状态，即使没有发送记录", async
   await expect(page.getByRole("heading", { name: "订单邮件状态" })).toBeVisible();
   await expect(page.getByText("暂无邮件记录", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "重试通知" })).toHaveCount(0);
+});
+
+test("绑定游客订单后可以重试缺少收件人的配送通知", async ({ page }, info) => {
+  await mount(page, "admin", "no-email");
+  const panel = page.locator(".panel").filter({
+    has: page.getByRole("heading", { name: "订单邮件状态" }),
+  });
+  const retry = panel.getByRole("button", { name: "重试通知", exact: true });
+  await expect(panel.getByText("NO_VERIFIED_EMAIL", { exact: false })).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await page.evaluate(() => {
+    const fixture = (window as any).proofFixture;
+    fixture.store.data.orders[0].accountOwned = true;
+    fixture.render();
+  });
+  await expect(retry).toBeVisible();
+  await expect(panel.getByText("上次未找到有效邮箱", { exact: true })).toBeVisible();
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    if ([320, 1440].includes(width)) {
+      await panel.screenshot({ path: info.outputPath(`bound-order-email-${width}.png`) });
+    }
+  }
+  await retry.click();
+  const dialog = page.getByRole("dialog", { name: "重试配送通知" });
+  await dialog.getByLabel("重试原因").fill("已绑定客户邮箱");
+  await dialog.getByRole("button", { name: "确认重试" }).click();
+  await expect(panel.getByText("等待发送", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).proofFixture.retry)).toEqual({
+    path: "/admin/delivery-notices/notice-1/retry",
+    body: { expectedVersion: 1, reason: "已绑定客户邮箱" },
+  });
 });
 
 test("配送邮件入队失败可在订单详情重试，结果未知没有入口", async ({ page }, info) => {

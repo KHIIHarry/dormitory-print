@@ -287,6 +287,7 @@ export function Modal({
   fullscreen = false,
   open = true,
   focusKey,
+  className = "",
 }: {
   title: string;
   children: ReactNode;
@@ -295,6 +296,7 @@ export function Modal({
   fullscreen?: boolean;
   open?: boolean;
   focusKey?: string;
+  className?: string;
 }) {
   const modalRef = useRef<HTMLElement>(null),
     backdropRef = useRef<HTMLDivElement>(null);
@@ -392,7 +394,7 @@ export function Modal({
     >
       <section
         ref={modalRef}
-        className={`modal ${wide ? "wide" : ""} ${fullscreen ? "fullscreen" : ""}`}
+        className={`modal ${wide ? "wide" : ""} ${fullscreen ? "fullscreen" : ""} ${className}`}
         role="dialog"
         aria-modal="true"
         aria-label={title}

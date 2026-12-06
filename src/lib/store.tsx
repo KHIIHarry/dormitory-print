@@ -734,7 +734,10 @@ export function Provider({ children }: { children: ReactNode }) {
     let path = `/orders/${id}/${action}`;
     let method = "POST";
     let updatedOrder: Order | undefined;
+    const adminLocation =
+      action === "location" && location.pathname.startsWith(ADMIN);
     if (action === "location") {
+      if (adminLocation) path = `/admin${path}`;
       payload.locationId = patch.locationId;
       method = "PATCH";
     } else if (action === "cancel") {
@@ -786,7 +789,10 @@ export function Provider({ children }: { children: ReactNode }) {
             if (saved?.id !== id) return;
             updatedOrder = saved;
             // A read started before the save may still contain the old building.
-            const orderKey = `${getIdentityGeneration()}:customer:/orders/${encodeURIComponent(id)}`;
+            const orderPath = adminLocation
+              ? `admin:/admin/orders/${encodeURIComponent(id)}`
+              : `customer:/orders/${encodeURIComponent(id)}`;
+            const orderKey = `${getIdentityGeneration()}:${orderPath}`;
             running.current.get(orderKey)?.controller.abort();
           }
         : undefined,

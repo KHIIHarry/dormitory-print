@@ -9,6 +9,25 @@ import {
 } from "../src/lib/print-settings";
 
 describe("打印页码设置", () => {
+  it.each([1, 2])("%i 页每份只用一张纸时清除旧装订设置", (pages) => {
+    const file = makeFile("single-sheet.pdf", pages);
+    file.segments[0].copies = 3;
+    file.bindingType = "CORNER";
+    file.artifactId = "old-artifact";
+    const next = normalizePrintFile(file);
+    expect(next.bindingType).toBe("NONE");
+    expect(next.artifactId).toBeUndefined();
+    expect(file.bindingType).toBe("CORNER");
+  });
+
+  it("不同分段分别用纸时保留可装订的两张纸", () => {
+    const file = makeFile("two-sheets.pdf", 2);
+    file.segments[0].range = "1";
+    file.segments.push({ ...file.segments[0], id: "second", range: "2" });
+    file.bindingType = "SIDE";
+    expect(normalizePrintFile(file).bindingType).toBe("SIDE");
+  });
+
   it("跳过页摘要排序去重并合并连续页码", () => {
     expect(pageSelectionLabel([7, 2, 3, 3, 5, 6])).toBe("2–3、5–7");
     expect(pageSelectionLabel([])).toBe("");

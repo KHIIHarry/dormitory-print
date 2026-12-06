@@ -1811,6 +1811,7 @@ async function installUploadApi(
     normalized?: boolean;
     failFirstChunk?: boolean;
     preparation?: boolean;
+    documentPages?: number;
   } = {},
 ) {
   // WebKit route interception can omit the body of XMLHttpRequest.send(Blob).
@@ -1996,7 +1997,7 @@ async function installUploadApi(
     if (path === "/upload-sessions/S1" && method === "DELETE")
       return json({ ...session(), status: "CANCELLED" });
     if (path === "/assets/A1" && method === "GET") {
-      if (options.preparation)
+      if (options.preparation || options.documentPages)
         return json({
           id: "A1",
           assetId: "A1",
@@ -2006,7 +2007,7 @@ async function installUploadApi(
           mime: "application/pdf",
           size: 2048,
           sha256: "b".repeat(64),
-          pages: 3,
+          pages: options.documentPages ?? 3,
           kind: "PDF",
           error: null,
           retryable: false,
@@ -2265,6 +2266,59 @@ test("a lost chunk reuses the same session, offset and idempotency key on retry"
     .filter((call) => call.method === "PUT")
     .map((call) => (call.raw ? call.raw.length : 0));
   expect(offsets[0]).toBe(offsets[1]);
+});
+
+test("binding is disabled when each copy uses one physical sheet", async ({ page }, info) => {
+  await installUploadApi(page, { documentPages: 2 });
+  await page.goto(appUrl("/u/new"));
+  await expect(page.getByLabel("选择文件", { exact: true })).toBeEnabled();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "资料.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 fake"),
+  });
+  await page.getByRole("button", { name: "下一步" }).click();
+  const section = page.locator(".binding-section");
+  const none = section.getByRole("button", { name: /无需装订/ });
+  const corner = section.getByRole("button", { name: /左上角单钉/ });
+  const side = section.getByRole("button", { name: /左侧双钉/ });
+  await expect(none).toBeEnabled();
+  await expect(corner).toBeDisabled();
+  await expect(side).toBeDisabled();
+  await expect(section.getByText("每份只有 1 张纸，无需装订。")).toBeVisible();
+
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await section.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    expect(await section.evaluate((element) => {
+      const panel = element.closest(".panel")!;
+      const bounds = panel.getBoundingClientRect();
+      const style = getComputedStyle(panel);
+      const nav = document.querySelector(".bottom-nav");
+      const visibleBottom = nav && getComputedStyle(nav).display !== "none"
+        ? nav.getBoundingClientRect().top
+        : innerHeight;
+      return Array.from(element.querySelectorAll("button")).every((button) => {
+        const control = button.getBoundingClientRect();
+        return control.height >= 44 &&
+          control.left >= bounds.left + parseFloat(style.paddingLeft) - 1 &&
+          control.right <= bounds.right - parseFloat(style.paddingRight) + 1;
+      }) && document.documentElement.scrollWidth <= innerWidth + 1 &&
+        element.getBoundingClientRect().bottom <= visibleBottom + 1;
+    })).toBe(true);
+    if ([320, 1440].includes(width)) {
+      await section.screenshot({ path: info.outputPath(`binding-${width}.png`) });
+    }
+  }
+
+  await page.getByRole("button", { name: "单面", exact: true }).click();
+  await expect(corner).toBeEnabled();
+  await expect(side).toBeEnabled();
+  await side.click();
+  await page.getByRole("button", { name: "双面", exact: true }).click();
+  await expect(none).toHaveClass(/selected/);
+  await expect(side).toBeDisabled();
+  await expect(side).not.toHaveClass(/selected/);
 });
 
 test("processing cancellation records a request, then polls the real final result instead of claiming an immediate cancel", async ({

@@ -35,6 +35,7 @@ import {
 import { isSpreadsheetUpload } from "../v1/upload-client";
 import {
   isSinglePageSegment,
+  isSingleSheetPerCopy,
   pageSelectionLabel,
   updatePrintSegment,
 } from "../lib/print-settings";
@@ -58,6 +59,7 @@ export function BindingCard({
     <button
       className={`binding-card ${selected ? "selected" : ""}`}
       disabled={disabled}
+      aria-pressed={selected}
       onClick={onClick}
     >
       <div className={`binding-paper ${type.toLowerCase()}`}>
@@ -214,6 +216,7 @@ export function SettingsPage() {
   if (!draft.length || draft.some((f) => f.imagePrintMedium === "PENDING"))
     return <Navigate to="/u/new" replace />;
   const file = draft.find((f) => f.id === active) || draft[0];
+  const singleSheet = file.kind === "DOCUMENT" && isSingleSheetPerCopy(file);
   const patch = (p: Partial<PrintFile>) =>
     setDraft((s) =>
       s.map((f) =>
@@ -449,7 +452,8 @@ export function SettingsPage() {
                         label={label}
                         selected={file.bindingType === type}
                         disabled={
-                          type !== "NONE" && !data.config.bindingApproved
+                          type !== "NONE" &&
+                          (singleSheet || !data.config.bindingApproved)
                         }
                         price={
                           type === "CORNER"
@@ -464,11 +468,13 @@ export function SettingsPage() {
                       />
                     ))}
                   </div>
-                  {!data.config.bindingApproved && (
+                  {singleSheet ? (
+                    <p className="form-hint">每份只有 1 张纸，无需装订。</p>
+                  ) : !data.config.bindingApproved ? (
                     <p className="form-hint">
                       装订收费规则尚未配置，暂不开放选择。
                     </p>
-                  )}
+                  ) : null}
                 </div>
               </>
             )}

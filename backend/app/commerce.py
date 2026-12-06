@@ -470,7 +470,10 @@ def _scope_actions(db,order,actor,assignment):
     scopes=grant_scopes(db,actor,order.id)
     if owner or actor.staff_role=='ADMIN':
         scopes.update(('ORDER_VIEW','FINAL_PDF_PREVIEW','DELIVERY_PROOF_VIEW','ORDER_REVISE_PENDING',
-            'ORDER_CANCEL_PENDING','ORDER_CHANGE_LOCATION_PRE_DELIVERY','ORDER_AFTER_SALES','ORDER_AGREE_SLOT'))
+            'ORDER_CANCEL_PENDING','ORDER_AFTER_SALES','ORDER_AGREE_SLOT'))
+    if owner or (actor.staff_role == 'ADMIN' and not actor.restricted
+                 and {'*', 'delivery.manage'} & actor.capabilities):
+        scopes.add('ORDER_CHANGE_LOCATION_PRE_DELIVERY')
     allowed={'ORDER_VIEW'}
     allowed.update(scopes & {'FINAL_PDF_PREVIEW','DELIVERY_PROOF_VIEW','ORDER_AFTER_SALES','ORDER_AGREE_SLOT'})
     if order.status=='PENDING_CONFIRMATION':
@@ -1053,7 +1056,20 @@ def reopen_order(order_id: str, body: ReopenOrderInput, db=Depends(get_db), acto
 
 @router.patch('/orders/{order_id}/location',response_model=Envelope[OrderView])
 def change_location(order_id:str,body:LocationInput,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
+    return _change_location(db, actor, order_id, body)
+
+
+@router.patch('/admin/orders/{order_id}/location', response_model=Envelope[OrderView])
+def change_admin_location(order_id: str, body: LocationInput, db=Depends(get_db), actor: Actor=Depends(actor_dep)):
+    require_admin(actor, 'delivery.manage')
+    return _change_location(db, actor, order_id, body, admin_change=True)
+
+
+def _change_location(db, actor, order_id, body, *, admin_change=False):
     order=lock(db,Order,order_id,body.expected_version);authorize_order(db,actor,order,'ORDER_CHANGE_LOCATION_PRE_DELIVERY')
+    if not admin_change and actor.staff_role == 'ADMIN' and not owns_order(db, actor, order):
+        require_admin(actor, 'delivery.manage')
+        admin_change = True
     if order.status not in LOCATION_CHANGE_ORDER_STATUSES:
         raise DomainError('INVALID_TRANSITION','当前无法自行修改楼栋，请联系管理员协调',409)
     location=db.get(Location,body.location_id)
@@ -1104,6 +1120,8 @@ def change_location(order_id:str,body:LocationInput,db=Depends(get_db),actor:Act
         touch(batch)
     add_history(order, '配送楼栋已修改', '已同步最新配送地址。')
     touch(order)
+    if admin_change:
+        audit(db, actor, 'ORDER_DELIVERY_LOCATION_UPDATED', 'ORDER', order.id)
     from .growth import notify_delivery_updated
     notify_delivery_updated(db,order)
     return ok(order_view(db,order,actor))

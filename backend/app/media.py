@@ -1974,6 +1974,8 @@ def _document_spec(db, actor: Actor, item, services: dict, budget: dict) -> dict
     if expanded_total > _expansion_limit(services):
         raise DomainError('EXPANSION_LIMIT_EXCEEDED', '展开后的页数超过上限', 422)
     if item.binding_type != 'NONE':
+        if binding_thickness == 1:
+            raise DomainError('BINDING_TOO_THIN', '每份只有 1 张纸，无需装订。', 422)
         if len({segment['copies'] for segment in segment_payload}) > 1:
             raise DomainError('BINDING_COPIES_MISMATCH',
                               '同一文件各分段份数不一致，不能装订；请先统一份数', 422)

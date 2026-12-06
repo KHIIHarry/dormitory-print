@@ -60,6 +60,9 @@ async function mount(
     ...order,
     ...productionStates?.[index],
     createdAt: "2026-11-17T06:26:00Z",
+    allowedActions: ["PENDING_CONFIRMATION", "PENDING_PRINT", "READY_FOR_DELIVERY"].includes(
+      productionStates?.[index]?.status ?? order.status,
+    ) ? ["ORDER_CHANGE_LOCATION_PRE_DELIVERY"] : [],
     accountOwned: index === 0,
     customerSummary: index === 0 && !restricted ? customer : null,
     identificationProgress:
@@ -221,6 +224,10 @@ async function mount(
       owned = true;
       result = { orderId: "order-2", ownerAccountId: "customer-1" };
     } else if (path.endsWith("/guest-access")) result = view;
+    else if (path === "/admin/orders/order-1/location" && route.request().method() === "PATCH") {
+      data.orders[0] = { ...data.orders[0], locationId: body.locationId, version: data.orders[0].version + 1 };
+      result = data.orders[0];
+    }
     else if (path === "/admin/orders/order-2")
       result = {
         ...data.orders[1],
@@ -307,7 +314,18 @@ async function mount(
         export const useStore = () => ({
           data: React.useSyncExternalStore(subscribe, () => data),
           resources: {}, refresh, toast: () => {}, act: async () => true,
-          updateOrder: () => {},
+          updateOrder: async (id, patch, action) => {
+            const order = data.orders.find(item => item.id === id);
+            const response = await fetch('/api/v1/admin/orders/' + id + '/' + action, {
+              method: 'PATCH', headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({locationId: patch.locationId, expectedVersion: order.version}),
+            });
+            if (!response.ok) return false;
+            const {data: updated} = await response.json();
+            data = {...data, orders: data.orders.map(item => item.id === id ? updated : item)};
+            listeners.forEach(listener => listener());
+            return true;
+          },
         });`,
     }),
   );
@@ -334,6 +352,65 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
   await page.goto(`${baseURL}/admin-guest-fixture`);
   return requests;
 }
+
+test("admin changes the delivery building in the same campus from order detail", async ({ page }, info) => {
+  const requests = await mount(page, "order-detail");
+  const panel = page.locator(".panel").filter({ has: page.getByRole("heading", { name: "联系与配送" }) });
+  const edit = panel.getByRole("button", { name: "修改配送楼栋" });
+  await expect(edit).toBeVisible();
+  await edit.click();
+  const dialog = page.getByRole("dialog", { name: "修改配送楼栋" });
+  const building = dialog.getByLabel("选择同校区的新楼栋");
+  await expect(building.locator('option[value="building-3"]')).toHaveCount(0);
+  await building.selectOption("building-2");
+  const save = dialog.getByRole("button", { name: "保存楼栋" });
+
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const layout = await building.evaluate((element) => {
+      const control = element.getBoundingClientRect();
+      const modal = element.closest('[role="dialog"]')!;
+      const container = modal.getBoundingClientRect();
+      const style = getComputedStyle(modal);
+      return {
+        height: control.height,
+        fontSize: parseFloat(getComputedStyle(element).fontSize),
+        left: control.left - container.left - parseFloat(style.paddingLeft),
+        right: container.right - parseFloat(style.paddingRight) - control.right,
+        overflow: document.documentElement.scrollWidth - innerWidth,
+      };
+    });
+    if (width < 768) expect(layout.fontSize).toBeGreaterThanOrEqual(16);
+    expect(layout.height).toBeGreaterThanOrEqual(44);
+    expect(layout.left).toBeGreaterThanOrEqual(-1);
+    expect(layout.right).toBeGreaterThanOrEqual(-1);
+    expect(layout.overflow).toBeLessThanOrEqual(1);
+    expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await edit.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    if (width < 768) {
+      expect((await dialog.getByRole("button", { name: "关闭", exact: true }).boundingBox())!.height)
+        .toBeGreaterThanOrEqual(44);
+    }
+    if ([320, 1440].includes(width)) {
+      await dialog.screenshot({ path: info.outputPath(`delivery-location-${width}.png`) });
+    }
+  }
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(panel.getByText("知行苑 2 栋", { exact: true })).toBeVisible();
+  for (const width of [320, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await panel.screenshot({ path: info.outputPath(`delivery-contact-${width}.png`) });
+  }
+  expect(requests.find((request) => request.path === "/admin/orders/order-1/location")?.body)
+    .toEqual({ locationId: "building-2", expectedVersion: 1 });
+});
+
+test("admin delivery building entry requires delivery permission", async ({ page }) => {
+  await mount(page, "order-detail", true);
+  await expect(page.getByRole("heading", { name: "联系与配送" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "修改配送楼栋" })).toHaveCount(0);
+});
 
 for (const surface of [
   "dashboard",

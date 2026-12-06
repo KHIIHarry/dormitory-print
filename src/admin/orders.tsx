@@ -43,7 +43,11 @@ import {
 } from "lucide-react";
 import { ADMIN, useStore } from "../lib/store";
 import { money } from "../lib/api";
-import { campusOfOrder } from "../lib/campus";
+import {
+  campusOfOrder,
+  orderLocationSnapshot,
+  selectableBuildingsForCampus,
+} from "../lib/campus";
 import { CampusFilter, CampusTag, orderCampusId } from "./campus-filter";
 import {
   hasWageBlocker,
@@ -369,9 +373,11 @@ export function AdminOrders() {
 export function AdminOrderDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { data, act, updateOrder, toast, refresh, pendingActions } = useStore();
+  const { data, act, updateOrder, toast, refresh, pendingActions, resources } =
+    useStore();
   const [payment, setPayment] = useState(false);
   const [changingSlot, setChangingSlot] = useState(false);
+  const [locationId, setLocationId] = useState<string | null>(null);
   const [reopening, setReopening] = useState(false);
   const [reopenIssue, setReopenIssue] = useState("");
   const [voiding, setVoiding] = useState(false);
@@ -406,9 +412,26 @@ export function AdminOrderDetail() {
   const reviewAddressPath = assignment
     ? `/admin/assignments/${encodeURIComponent(assignment.id)}/address-review`
     : null;
-  const canReviewAddress = staff?.capabilities?.some(
+  const canManageDelivery = staff?.capabilities?.some(
     (capability) => capability === "*" || capability === "delivery.manage",
   );
+  const canChangeLocation =
+    canManageDelivery &&
+    order.allowedActions?.includes("ORDER_CHANGE_LOCATION_PRE_DELIVERY");
+  const campusId = orderCampusId(data.buildings, orderForChange);
+  const campus = data.campuses.find((item) => item.id === campusId);
+  const locationChoices = selectableBuildingsForCampus(
+    data.buildings,
+    campus?.selectionEnabled ? campusId : undefined,
+  ).filter((building) => building.id !== order.locationId);
+  const selectedLocation = locationChoices.find(
+    (building) => building.id === locationId,
+  );
+  const currentLocationName =
+    data.buildings.find((building) => building.id === order.locationId)?.name ||
+    orderLocationSnapshot(order)?.name || "尚未设置";
+  const savingLocation =
+    !!pendingActions?.[`/admin/orders/${order.id}/location`];
   const canSeeOrderEmails = staff?.capabilities?.some((capability) =>
     ["*", "delivery.manage", "mail.manage"].includes(capability),
   );
@@ -851,19 +874,8 @@ export function AdminOrderDetail() {
                 <div>
                   <dt>目标楼栋</dt>
                   <dd>
-                    <CampusTag
-                      campus={campusOfOrder(
-                        data.campuses,
-                        data.buildings,
-                        order,
-                      )}
-                    />
-                    <div>
-                      {
-                        data.buildings.find((b) => b.id === order.locationId)
-                          ?.name
-                      }
-                    </div>
+                    <CampusTag campus={campus} />
+                    <div>{currentLocationName}</div>
                   </dd>
                 </div>
                 <div>
@@ -886,19 +898,92 @@ export function AdminOrderDetail() {
                 </div>
               </dl>
               {hasLegacyProposal && <Notice>有一条旧改期建议待处理。</Notice>}
-              {canChangeSlot && (
-                <Button
-                  variant="secondary"
-                  onClick={() => setChangingSlot(true)}
+              {(canChangeLocation || canChangeSlot) && (
+                <div className="button-row order-detail-actions">
+                  {canChangeLocation && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => setLocationId("")}
+                    >
+                      修改配送楼栋
+                    </Button>
+                  )}
+                  {canChangeSlot && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => setChangingSlot(true)}
+                    >
+                      调整配送时段
+                    </Button>
+                  )}
+                </div>
+              )}
+              {locationId !== null && (
+                <Modal
+                  className="delivery-building-dialog"
+                  title="修改配送楼栋"
+                  onClose={() => !savingLocation && setLocationId(null)}
                 >
-                  调整配送时段
-                </Button>
+                  <Field label="选择同校区的新楼栋">
+                    <select
+                      value={selectedLocation?.id ?? ""}
+                      disabled={
+                        savingLocation || !canChangeLocation || !locationChoices.length
+                      }
+                      onChange={(event) => setLocationId(event.target.value)}
+                    >
+                      <option value="">请选择楼栋</option>
+                      {locationChoices.map((building) => (
+                        <option key={building.id} value={building.id}>
+                          {building.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  {!canChangeLocation ? (
+                    <Notice type="warning">当前订单已无法修改配送楼栋。</Notice>
+                  ) : resources?.buildings?.error ? (
+                    <Notice type="error">楼栋加载失败。{resources.buildings.error}</Notice>
+                  ) : !locationChoices.length ? (
+                    <Notice>
+                      {resources?.buildings?.loading
+                        ? "正在加载配送楼栋。"
+                        : "同校区暂无其他可选楼栋。"}
+                    </Notice>
+                  ) : null}
+                  <Button
+                    busy={savingLocation}
+                    disabled={!canChangeLocation || !selectedLocation}
+                    onClick={async () => {
+                      if (!selectedLocation || !canChangeLocation) return;
+                      const saved = await updateOrder(
+                        order.id,
+                        {
+                          locationId: selectedLocation.id,
+                          locationSnapshot: {
+                            id: selectedLocation.id,
+                            name: selectedLocation.name,
+                            campusId: selectedLocation.campusId,
+                            campusName: campus?.name,
+                          },
+                        },
+                        "location",
+                      );
+                      if (saved) {
+                        setLocationId(null);
+                        toast("配送楼栋已更新");
+                      }
+                    }}
+                  >
+                    保存楼栋
+                  </Button>
+                </Modal>
               )}
               {changingSlot && canChangeSlot && (
                 <OrderSlotChangeDialog
                   order={orderForChange}
                   slots={data.slots}
-                  campusId={orderCampusId(data.buildings, orderForChange)}
+                  campusId={campusId}
                   onClose={() => setChangingSlot(false)}
                   onSaved={() => {
                     setChangingSlot(false);
@@ -910,7 +995,7 @@ export function AdminOrderDetail() {
               {order.addressReview && (
                 <>
                   <Notice type="warning">这笔订单的地址仍待核对。请核实目标楼栋后再开始配送。</Notice>
-                  {canReviewAddress && reviewAddressPath && assignment && (
+                  {canManageDelivery && reviewAddressPath && assignment && (
                     <Button
                       busy={pendingActions?.[reviewAddressPath]}
                       busyLabel="正在确认复核"
@@ -930,7 +1015,7 @@ export function AdminOrderDetail() {
                       确认配送地址已复核
                     </Button>
                   )}
-                  {canReviewAddress && !reviewAddressPath && (
+                  {canManageDelivery && !reviewAddressPath && (
                     <Button variant="secondary" onClick={() => void refresh()}>
                       刷新配送执行
                     </Button>
@@ -948,7 +1033,7 @@ export function AdminOrderDetail() {
                 emails={order.emails}
                 notices={order.deliveryNotices ?? []}
                 canRetry
-                canRetryWithoutEmail={!!order.checkoutAccountId}
+                canRetryWithoutEmail={!!(order.accountOwned || order.checkoutAccountId)}
                 onRetry={async (notice, reason) => {
                   await growthRequest(
                     `/admin/delivery-notices/${encodeURIComponent(notice.id)}/retry`,

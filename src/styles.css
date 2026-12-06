@@ -1978,6 +1978,26 @@ input[type="date"],
   color: #a8988c;
   margin-top: 5px;
 }
+.binding-options > .binding-card > strong {
+  font-size: 12px;
+  white-space: normal;
+}
+.binding-options > .binding-card > small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.binding-options > .binding-card:disabled {
+  opacity: 1;
+  background: #faf8f6;
+  color: var(--muted);
+}
+.binding-options > .binding-card:disabled .binding-paper {
+  opacity: 0.5;
+}
+.binding-section > .form-hint {
+  margin-top: 8px;
+  font-size: 12px;
+}
 .binding-paper {
   position: relative;
   height: 55px;
@@ -8432,6 +8452,10 @@ button.session-action svg { stroke-width: 1.7; }
   /* iOS zooms controls with computed font sizes below 16px. */
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
   textarea, select { font-size: 16px !important; }
+  :is(.delivery-building-dialog, .delivery-notice-retry-dialog) > header > .icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
   .bottom-nav {
     height: auto;
     min-height: calc(64px + env(safe-area-inset-bottom, 0px));

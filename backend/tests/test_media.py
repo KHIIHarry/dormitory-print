@@ -1286,6 +1286,22 @@ def test_missing_price_fails_without_a_fake_quote_then_retry_after_configuration
     assert len(view['artifacts']) == 1
 
 
+@pytest.mark.parametrize('pages,binding', [(1, 'CORNER'), (2, 'SIDE')])
+def test_one_sheet_per_copy_cannot_be_bound(client, db, pages, binding):
+    seed_config(db)
+    guest(client)
+    asset_id = upload(client, make_pdf(pages), 'single-sheet.pdf').json()['data']['assetId']
+    process_asset(db, asset_id)
+    body = preparation_payload(asset_id, pages, binding=binding)
+    segment = body['files'][0]['segments'][0]
+    segment['copies'] = 3
+    if pages == 1:
+        segment.update(sides='SINGLE', flip='NONE')
+    response = json_write(client, '/api/v1/preparations', body)
+    assert response.status_code == 422
+    assert response.json()['error']['code'] == 'BINDING_TOO_THIN'
+
+
 def test_binding_thickness_limit_is_enforced_server_side(client, db):
     services = dict(SERVICES)
     services['bindingLimits'] = {'CORNER': 2, 'SIDE': None}

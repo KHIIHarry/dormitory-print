@@ -1,9 +1,23 @@
-import { expandRanges } from "./domain";
+import { expandRanges, productionCount } from "./domain";
 import type { PrintFile, Segment } from "./types";
 
 export function isSinglePageSegment(segment: Segment, total: number) {
   try {
     return expandRanges(segment.range, total).length === 1;
+  } catch {
+    return false;
+  }
+}
+
+export function isSingleSheetPerCopy(
+  file: Pick<PrintFile, "segments" | "pages">,
+) {
+  try {
+    const sheets = file.segments.reduce((total, segment) => {
+      const pages = expandRanges(segment.range, file.pages).length;
+      return total + productionCount(pages, 1, segment.sides).sheets;
+    }, 0);
+    return sheets === 1;
   } catch {
     return false;
   }
@@ -17,11 +31,19 @@ export function normalizePrintFile(file: PrintFile): PrintFile {
       ? { ...segment, sides: "SINGLE" as const, flip: "NONE" as const }
       : segment,
   );
-  if (segments.every((segment, index) => segment === file.segments[index]))
+  const bindingType = file.bindingType !== "NONE" &&
+    isSingleSheetPerCopy({ pages: file.pages, segments })
+      ? "NONE"
+      : file.bindingType;
+  if (
+    bindingType === file.bindingType &&
+    segments.every((segment, index) => segment === file.segments[index])
+  )
     return file;
   return {
     ...file,
     segments,
+    bindingType,
     artifactId: undefined,
     sha256: undefined,
     finalArtifacts: undefined,

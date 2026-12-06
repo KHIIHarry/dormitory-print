@@ -89,6 +89,22 @@ def test_same_campus_location_change_keeps_campus_snapshot(db, world):
     assert order.data['locationSnapshot']['campusId'] == world.campus.id
 
 
+def test_admin_delivery_location_save_replays_as_staff(db, world, api, admin_client):
+    order = submit(db, world)
+    next_location = Location(name='东区新楼栋', campus_id=world.campus.id)
+    db.add(next_location)
+    db.commit()
+    path = f'/admin/orders/{order.id}/location'
+    body = {'expectedVersion': order.version, 'locationId': next_location.id}
+    saved = api(admin_client, path, body, method='PATCH', key='admin-location-save')
+    assert saved.status_code == 200, saved.text
+    replay = api(admin_client, path, body, method='PATCH', key='admin-location-save')
+    assert replay.status_code == 200, replay.text
+    db.refresh(order)
+    assert saved.json()['data']['version'] == replay.json()['data']['version'] == order.version
+    assert order.location_id == next_location.id
+
+
 @pytest.mark.parametrize('operation', ['propose', 'agree'])
 def test_unpaid_proposals_cannot_use_foreign_campus(db, world, staff_factory, operation):
     from app.commerce import SlotAgreement, SlotProposal, agree_slot, propose_slot

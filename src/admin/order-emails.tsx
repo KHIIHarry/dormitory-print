@@ -152,7 +152,9 @@ export function OrderEmailPanel({
                       className="order-email-state"
                       data-status={row.status}
                     >
-                      {mailStatuses[row.status] || row.status}
+                      {row.status === "NO_EMAIL" && retryable
+                        ? "上次未找到有效邮箱"
+                        : mailStatuses[row.status] || row.status}
                     </span>
                   </div>
                   <p className="muted order-email-meta">
@@ -184,12 +186,13 @@ export function OrderEmailPanel({
         ))}
       {target && (
         <Modal
+          className="delivery-notice-retry-dialog"
           title="重试配送通知"
           onClose={() => {
             if (!busy) setTarget(null);
           }}
         >
-          <Notice>重试会复用原邮件记录。结果未知的邮件需先人工核实。</Notice>
+          <Notice>重试会使用原通知记录。结果未知的邮件需先人工核实。</Notice>
           {error && <Notice type="error">{error}</Notice>}
           <Field label="重试原因">
             <textarea

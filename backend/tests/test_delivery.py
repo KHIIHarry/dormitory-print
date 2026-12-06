@@ -645,9 +645,10 @@ def test_reassignment_revokes_old_courier_access_and_location_exception_binds_ve
     assert stored.data['locationExceptionId'] == exception['id']
 
 
-def test_customer_building_change_updates_published_dispatch_before_start(
-        db, api, client, act_as, staff_factory):
-    from app.commerce import LocationInput, change_location
+@pytest.mark.parametrize('changed_by', ['customer', 'admin'])
+def test_building_change_updates_published_dispatch_before_start(
+        db, api, client, act_as, staff_factory, changed_by):
+    from app.commerce import LocationInput, change_location, order_view
     from app.core import Actor, DomainError
     from tests.auth_helpers import make_account
 
@@ -666,8 +667,17 @@ def test_customer_building_change_updates_published_dispatch_before_start(
     published = publish_batch(api, client, batch['id'])
     db.refresh(order)
     owner = Actor(principal_id=account.principal_id, account_id=account.id)
-    updated = change_location(order.id, LocationInput(
-        expectedVersion=order.version, locationId=new_location.id), db=db, actor=owner)
+    actor = owner
+    payload = LocationInput(expectedVersion=order.version, locationId=new_location.id)
+    if changed_by == 'admin':
+        actor = Actor(staff_id='admin', staff_role='ADMIN', capabilities={'delivery.manage'})
+        assert 'ORDER_CHANGE_LOCATION_PRE_DELIVERY' in order_view(db, order, actor)['allowedActions']
+        read_only = Actor(staff_id='admin', staff_role='ADMIN', capabilities={'orders.view'})
+        with pytest.raises(DomainError) as denied:
+            change_location(order.id, payload, db=db, actor=read_only)
+        assert denied.value.status == 403
+        assert 'ORDER_CHANGE_LOCATION_PRE_DELIVERY' not in order_view(db, order, read_only)['allowedActions']
+    updated = change_location(order.id, payload, db=db, actor=actor)
     db.commit()
     assert updated['data']['locationSnapshot']['id'] == new_location.id
     assert updated['data']['addressReview'] is False
@@ -756,7 +766,7 @@ def test_legacy_address_backfill_only_syncs_unstarted_dispatch(
         from app.commerce import LocationInput, change_location, order_view
         from app.core import Actor, DomainError
 
-        admin = Actor(staff_role='ADMIN', capabilities={'*'})
+        admin = Actor(staff_id='admin', staff_role='ADMIN', capabilities={'*'})
         assert 'ORDER_CHANGE_LOCATION_PRE_DELIVERY' not in order_view(db, order, admin)['allowedActions']
         with pytest.raises(DomainError) as error:
             change_location(order.id, LocationInput(expectedVersion=order.version,

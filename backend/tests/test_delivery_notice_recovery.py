@@ -29,6 +29,39 @@ def delivery_event(db):
     return order, change
 
 
+@pytest.mark.parametrize('retry', [False, True])
+def test_claimed_guest_order_notice_uses_bound_account_email(
+        db, admin_client, api, smtp_server, settings_allow_local, retry):
+    from app.growth import notify_delivery_change
+    from app.mail import process_email_job
+
+    order, change = delivery_event(db)
+    account = db.get(Account, order.checkout_account_id)
+    order.checkout_account_id = None
+    seed_mail_config(db, smtp_server[1])
+    if retry:
+        notice = notify_delivery_change(db, order, change)
+        assert notice.status == 'NO_EMAIL'
+    db.commit()
+    result = api(admin_client, f'/admin/orders/{order.id}/guest-owner', {
+        'accountId': account.id, 'expectedVersion': order.guest_access_version, 'reason': '已核实客户'})
+    assert result.status_code == 200, result.text
+    db.refresh(order)
+    assert order.owner_account_id == account.id
+    assert order.checkout_account_id is None
+    if retry:
+        response = api(admin_client, f'/admin/delivery-notices/{notice.id}/retry', {
+            'expectedVersion': notice.version, 'reason': '已绑定客户账号'})
+        assert response.status_code == 200, response.text
+        db.refresh(notice)
+    else:
+        notice = notify_delivery_change(db, order, change)
+    assert notice.email_job_id is not None
+    process_email_job(db, notice.email_job_id)
+    assert notice.status == 'ACCEPTED'
+    assert [message['to'] for message in smtp_server[0].messages] == [[account.email]]
+
+
 @pytest.mark.parametrize('failure', ['smtp', 'template', 'queue'])
 def test_unqueued_delivery_notice_recovers_after_configuration_or_queue_fix(
         db, smtp_server, settings_allow_local, monkeypatch, failure):

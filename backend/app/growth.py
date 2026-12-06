@@ -2228,9 +2228,10 @@ def _order_location_label(db, order, arrangement=None) -> str:
 
 
 def _active_customer(db, order):
-    account_id = getattr(order, 'checkout_account_id', None)
+    account_id = getattr(order, 'owner_account_id', None) or getattr(order, 'checkout_account_id', None)
     account = db.get(Account, account_id) if account_id else None
-    if not account or account.status != 'ACTIVE' or not account.verified_at:
+    if (not account or account.status != 'ACTIVE' or account.deleted_at
+            or not account.verified_at or not account.email):
         return None
     return account
 
@@ -2433,8 +2434,7 @@ def _delivery_change_variables(db, order, change):
 def _enqueue_delivery_notice(db, notice, order, change):
     """Only queue a never-sent intent; keep failure facts outside the savepoint."""
     account = _active_customer(db, order)
-    if (account is None or account.deleted_at is not None or not account.email
-            or (notice.recipient and notice.recipient != account.email)):
+    if account is None or (notice.recipient and notice.recipient != account.email):
         notice.status = 'NO_EMAIL'
         notice.last_error = 'NO_VERIFIED_EMAIL'
         touch(notice)
@@ -2571,7 +2571,7 @@ def retry_delivery_notice(db, notice):
             return notice
         variables = (notice.data or {}).get('variables') or _delivery_change_variables(db, order, change)
         account = _active_customer(db, order)
-        if not account or account.deleted_at or account.email != notice.recipient:
+        if not account or account.email != notice.recipient:
             raise DomainError('MAIL_INVALID_RECIPIENT', '订单账号已无对应的有效已验证邮箱', 409)
         retry_failed_email_job(db, job, notice.recipient, variables)
         notice.status = 'PENDING'
