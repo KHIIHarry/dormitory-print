@@ -56,3 +56,12 @@
   min-height: 44px;
   margin-left: auto;
 }
+.packing-pickup-location {
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+
+.packing-pickup-location strong,
+.packing-pickup-location svg {
+  flex: 0 0 auto;
+}

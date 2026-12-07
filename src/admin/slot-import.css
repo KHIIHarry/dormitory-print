@@ -23,7 +23,7 @@
   margin: 0;
 }
 
-.slot-import-form .field > label {
+.slot-import-form .field > span {
   font-size: 13px;
   font-weight: 500;
 }
@@ -48,28 +48,6 @@
   font-size: 13px;
 }
 
-.modal .slot-import-form .field input[type="file"] {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 44px;
-  padding: 0 8px 0 0;
-  font-size: 16px;
-  letter-spacing: normal;
-}
-
-.slot-import-form input::file-selector-button {
-  min-height: 44px;
-  margin-inline-end: 8px;
-  padding: 0 10px;
-  border: 0;
-  background: var(--cream);
-  color: var(--ink);
-  font: inherit;
-  cursor: pointer;
-}
-
 .slot-import-errors {
   max-height: 28dvh;
   overflow: auto;
@@ -91,8 +69,7 @@
   color: var(--ink);
 }
 
-.slot-import-preview > ul {
-  display: grid;
+.slot-import-preview > .slot-choices {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 8px;
   max-height: min(38dvh, 360px);
@@ -102,40 +79,51 @@
   list-style: none;
 }
 
-.slot-import-preview li {
+.slot-import-preview .slot-choices > .slot-preview-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
   min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  padding: 16px;
   overflow-wrap: anywhere;
+  background: var(--paper, #fff);
 }
 
-.slot-import-preview li > strong {
-  font-size: 14px;
+.slot-import-preview .slot-choices > .slot-preview-card > span,
+.slot-import-preview .slot-choices > .slot-preview-card > small {
+  font-size: 12px;
+  letter-spacing: normal;
 }
 
-.slot-import-preview li p {
-  color: var(--muted);
+.slot-import-preview .slot-choices > .slot-preview-card > b {
+  margin: 2px 0;
+  font-size: 15px;
 }
 
-.slot-import-preview dl {
+.slot-preview-card footer {
   display: grid;
-  gap: 2px;
-  margin: 8px 0 0;
-}
-
-.slot-import-preview dl > div {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 8px;
-}
-
-.slot-import-preview dt {
+  align-items: start;
+  justify-items: start;
+  gap: 5px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
   color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
-.slot-import-preview dd {
-  margin: 0;
+.slot-preview-state {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #eeeae5;
+  color: #655849;
+}
+
+.slot-preview-state[data-enabled="true"] {
+  background: #eaf2ec;
+  color: #3b6d50;
 }
 
 .slot-import-actions {

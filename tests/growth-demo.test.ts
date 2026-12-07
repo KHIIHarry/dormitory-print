@@ -43,6 +43,32 @@ beforeEach(() => {
   } as any;
 });
 describe("开发适配严格遵守报价和授权规则", () => {
+  it("版本化保存演示领取方式，需填写地址才开放自取", async () => {
+    const current = await demoRequest("/admin/config/fulfillment") as Record<string, unknown>;
+    const updated = await demoRequest("/admin/config/fulfillment", {
+      method: "PATCH",
+      body: { expectedVersion: current.version, acceptingOrders: true, deliveryEnabled: false,
+        pickupEnabled: true, pickup: { locationId: null, address: " 知行苑 2 栋 ", hours: " 18:00–21:00 ", photoAssetId: null } },
+    });
+    expect(updated).toMatchObject({ version: Number(current.version) + 1, pickupAvailable: true, pickup: { address: "知行苑 2 栋", hours: "18:00–21:00" } });
+    await expect(demoRequest("/admin/config/fulfillment", { method: "PATCH", body: { expectedVersion: current.version } })).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+  });
+  it("演示领取列表仅返回自取资料并记录领取结果", async () => {
+    const pickupSnapshot = { locationId: null, address: "领取点", hours: "", photoAssetId: null, photoUrl: "" };
+    const pickup = { id: "demo-pickup", version: 1, pickupCode: "DEMO1", fulfillmentMethod: "PICKUP",
+      status: "READY_FOR_PICKUP", packingStatus: "PACKED", pickupSnapshot, history: [], files: [],
+      createdAt: "2026-12-06T10:00:00Z", settlement: { confirmedAt: "2026-12-06T10:00:00Z" } } as unknown as Order;
+    db.orders.set(pickup.id, pickup);
+    db.orders.set("waiting", { ...pickup, id: "waiting", status: "PENDING_PRINT" });
+    db.orders.set("delivery", { ...pickup, id: "delivery", fulfillmentMethod: "DELIVERY", status: "READY_FOR_DELIVERY" });
+    await expect(demoRequest("/courier/pickups?status=READY_FOR_PICKUP&q=demo1")).resolves.toEqual({
+      items: [{ id: pickup.id, version: 1, pickupCode: "DEMO1", status: "READY_FOR_PICKUP", createdAt: pickup.createdAt,
+        pickedUpAt: null, pickupSnapshot, fileCount: 0 }], nextCursor: null, counts: { ready: 1, pickedUp: 0 },
+    });
+    await expect(demoRequest("/courier/pickups/demo-pickup/confirm", { method: "POST", body: { expectedVersion: 0 } })).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+    await expect(demoRequest("/courier/pickups/demo-pickup/confirm", { method: "POST", body: { expectedVersion: 1 } })).resolves.toMatchObject({ status: "PICKED_UP", version: 2 });
+    expect(db.orders.get(pickup.id)).toMatchObject({ status: "PICKED_UP", history: [{ title: "自取完成" }] });
+  });
   it("delivery config reaches preparation and requote snapshots", async () => {
     db.deliveryFeeCents = 250;
     const prep = (await demoRequest("/preparations", {

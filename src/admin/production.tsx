@@ -69,6 +69,20 @@ import {
   type SheetView,
 } from "../v1/admin-api";
 
+const productionStatuses = ["PENDING_PRINT", "READY_FOR_DELIVERY", "READY_FOR_PICKUP"];
+
+function PickupMethodTag({ pickup }: { pickup: boolean }) {
+  return pickup ? <span className="badge purple">自取</span> : null;
+}
+
+function PackingPickupLocation({ address }: { address?: string }) {
+  return (
+    <p className="packing-location packing-pickup-location">
+      <MapPinIcon /> <strong>自取</strong> {address}
+    </p>
+  );
+}
+
 function printSidesLabel({ sides, flip }: Pick<PrintTaskView, "sides" | "flip">) {
   if (sides !== "DUPLEX") return "单面";
   if (flip === "LONG_EDGE") return "双面（长边翻转）";
@@ -172,7 +186,7 @@ function DemoPrintCenter() {
   const tasks = data.orders
     .filter(
       (o) =>
-        ["PENDING_PRINT", "READY_FOR_DELIVERY"].includes(o.status) &&
+        productionStatuses.includes(o.status) &&
         (!params.get("order") || o.id === params.get("order")),
     )
     .flatMap((o) => {
@@ -285,14 +299,15 @@ function DemoPrintCenter() {
           <Panel key={f.id} className="print-task-card">
             <div className="print-task-top">
               <OrderPickupCode pickup={adminPickupOf(o)} href={`${ADMIN}/orders/${o.id}`} />
+              <PickupMethodTag pickup={o.fulfillmentMethod === "PICKUP"} />
               <span>
-                {o.nickname} ·{" "}
-                {data.buildings.find((b) => b.id === o.locationId)?.name}
+                {o.nickname}
+                {o.fulfillmentMethod !== "PICKUP" && <> · {data.buildings.find((b) => b.id === o.locationId)?.name}</>}
               </span>
               <CampusTag
                 campus={campusOfOrder(data.campuses, data.buildings, o)}
               />
-              {view === "batch" && (
+              {view === "batch" && o.fulfillmentMethod !== "PICKUP" && (
                 <span className="soft-tag">
                   {data.batches.find((b) => b.id === o.batchId)?.name ||
                     "未分配批次"}
@@ -499,7 +514,7 @@ function DemoPrintTask() {
       <PageHeading
         title={`打印任务 · ${order.pickupCode}`}
         description={file.name}
-        action={<Badge status={status || "PENDING"} />}
+        action={<div className="print-order-progress"><PickupMethodTag pickup={order.fulfillmentMethod === "PICKUP"} /><Badge status={status || "PENDING"} /></div>}
       />
       <OrderCustomerIdentity order={order} />
       <div className="print-view-layout">
@@ -706,7 +721,7 @@ function DemoBindingCenter() {
   const items = data.orders
     .filter(
       (o) =>
-        ["PENDING_PRINT", "READY_FOR_DELIVERY"].includes(o.status) &&
+        productionStatuses.includes(o.status) &&
         (!campus ||
           campusOfOrder(data.campuses, data.buildings, o)?.id === campus),
     )
@@ -742,6 +757,7 @@ function DemoBindingCenter() {
           <Panel key={f.id}>
             <div className="print-task-top binding-task-top">
               <OrderPickupCode pickup={adminPickupOf(o)} href={`${ADMIN}/orders/${o.id}`} />
+              <PickupMethodTag pickup={o.fulfillmentMethod === "PICKUP"} />
               <span>{o.nickname}</span>
               <CampusTag
                 campus={campusOfOrder(data.campuses, data.buildings, o)}
@@ -874,7 +890,7 @@ function DemoPackingCenter() {
   const orders = data.orders
     .filter(
       (o) =>
-        ["PENDING_PRINT", "READY_FOR_DELIVERY"].includes(o.status) &&
+        productionStatuses.includes(o.status) &&
         (!campus ||
           campusOfOrder(data.campuses, data.buildings, o)?.id === campus),
     )
@@ -887,7 +903,7 @@ function DemoPackingCenter() {
     <>
       <PageHeading
         title="装袋中心"
-        description="一单一码，一个塑封袋。核对全部资料后，才能出发。"
+        description="一单一码，一个塑封袋。交付前核对订单的全部资料。"
       />
       {(data.campuses?.length ?? 0) > 0 && (
         <Panel className="filter-panel">
@@ -931,14 +947,14 @@ function DemoPackingCenter() {
                   }
                 />
               </div>
-              <p className="packing-location">
+              {o.fulfillmentMethod === "PICKUP" ? <PackingPickupLocation address={o.pickupSnapshot?.address} /> : <p className="packing-location">
                 <MapPinIcon />
                 {data.buildings.find((b) => b.id === o.locationId)?.name}
                 <CampusTag
                   campus={campusOfOrder(data.campuses, data.buildings, o)}
                 />
                 <span>{o.nickname}</span>
-              </p>
+              </p>}
               <PackingChecklistToolbar
                 count={o.files.length}
                 packed={packed}
@@ -1013,7 +1029,7 @@ function DemoPackingCenter() {
                             ? {
                                 ...x,
                                 packingStatus: "PACKED",
-                                status: "READY_FOR_DELIVERY",
+                                status: x.fulfillmentMethod === "PICKUP" ? "READY_FOR_PICKUP" : "READY_FOR_DELIVERY",
                                 version: x.version + 1,
                               }
                             : x,
@@ -1246,6 +1262,7 @@ function ServerPrintCenter() {
         tasks: sorted,
         identificationProgress,
         code: sorted[0].pickupCode,
+        pickup: order?.fulfillmentMethod === "PICKUP" || ["READY_FOR_PICKUP", "PICKED_UP"].includes(sorted[0].orderStatus),
         campus: taskCampus,
         locked: sorted[0].refundLocked,
         job,
@@ -1433,6 +1450,7 @@ function ServerPrintCenter() {
                     aria-hidden="true"
                   />
                   <CampusTag campus={order.campus} />
+                  <PickupMethodTag pickup={order.pickup} />
                 </span>
                 <span className="print-order-progress">
                   {order.identificationProgress?.enabled && (
@@ -1650,7 +1668,7 @@ function ServerPrintTask() {
     needsStart && !!task.openAttemptId && task.orderStatus === "PENDING_PRINT";
   const identificationCanPrint =
     !identification ||
-    ["PENDING_PRINT", "READY_FOR_DELIVERY"].includes(task.orderStatus);
+    productionStatuses.includes(task.orderStatus);
   const reportIssue = (cause: unknown) => {
     setIssue(errorText(cause));
     if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT")
@@ -1801,7 +1819,10 @@ function ServerPrintTask() {
         <PageHeading
           title={`打印任务 · ${task.pickupCode}`}
           description={fileName}
-          action={<Badge status={task.status} />}
+          action={<div className="print-order-progress">
+            <PickupMethodTag pickup={(currentOrder ?? orderDetail)?.fulfillmentMethod === "PICKUP" || ["READY_FOR_PICKUP", "PICKED_UP"].includes(task.orderStatus)} />
+            <Badge status={task.status} />
+          </div>}
         />
       </div>
       <OrderCustomerIdentity order={currentOrder ?? orderDetail ?? task} />
@@ -2206,6 +2227,7 @@ function ServerBindingCenter() {
                   {task.fileName?.trim() || "文件名未记录"}
                 </strong>
                 <CampusTag campus={taskCampus} />
+                <PickupMethodTag pickup={order?.fulfillmentMethod === "PICKUP" || ["READY_FOR_PICKUP", "PICKED_UP"].includes(task.orderStatus)} />
                 <Badge
                   status={
                     task.status === "COMPLETED"
@@ -2319,7 +2341,7 @@ function ServerPackingCenter() {
     <>
       <PageHeading
         title="装袋中心"
-        description="服务端清单逐项核对；必须全部打印与装订完成，人工确认后才能出发。"
+        description="打印与装订完成后，逐项核对资料并确认装袋。"
       />
       {issue && (
         <Notice type="error" reveal>
@@ -2381,7 +2403,7 @@ function ServerPackingCenter() {
                 </div>
                 <Badge status={packed ? "PACKED" : ready ? "READY" : "BLOCKED"} />
               </div>
-              <p className="packing-location">
+              {order?.fulfillmentMethod === "PICKUP" || ["READY_FOR_PICKUP", "PICKED_UP"].includes(task.orderStatus) ? <PackingPickupLocation address={order?.pickupSnapshot?.address} /> : <p className="packing-location">
                 <CampusTag
                   campus={campusOfOrder(
                     data.campuses,
@@ -2395,7 +2417,7 @@ function ServerPackingCenter() {
                       building.id === order?.locationId,
                   )?.name || "未分校区"}
                 </span>
-              </p>
+              </p>}
               <PackingChecklistToolbar
                 count={items.length}
                 packed={packed}

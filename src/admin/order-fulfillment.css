@@ -1,0 +1,10 @@
+.order-pickup-address {
+  max-width: 24ch;
+  overflow-wrap: anywhere;
+}
+
+.order-pickup-photo {
+  display: block;
+  width: min(100%, 240px);
+  border-radius: 12px;
+}

@@ -11,19 +11,21 @@ from copy import deepcopy
 from datetime import date as date_type
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from typing import get_args
+from typing import Literal, get_args
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.responses import Response
+from pydantic import StrictInt
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import object_session
 
-from .config import get_config
+from .config import PickupLocationView, get_config
 from .core import (
     Actor,
     DomainError,
+    DTO,
     Envelope,
     actor_dep,
     advisory_lock,
@@ -217,6 +219,113 @@ def _require_delivery_actor(actor: Actor) -> None:
     require_staff(actor)
     if actor.staff_role == 'ADMIN':
         require_admin(actor, 'delivery.manage')
+
+
+PickupOrderStatus = Literal['READY_FOR_PICKUP', 'PICKED_UP']
+
+
+class CourierPickupOrderView(DTO):
+    id: str
+    pickup_code: str
+    status: PickupOrderStatus
+    version: int
+    created_at: datetime
+    picked_up_at: datetime | None = None
+    pickup_snapshot: PickupLocationView
+    file_count: int
+
+
+class CourierPickupList(DTO):
+    items: list[CourierPickupOrderView]
+    next_cursor: str | None = None
+    counts: dict[str, int]
+
+
+class CourierPickupConfirm(DTO):
+    expected_version: StrictInt
+
+
+def _pickup_item(order: Order, file_count: int) -> CourierPickupOrderView:
+    details = order.data or {}
+    return CourierPickupOrderView(
+        id=order.id, pickup_code=order.pickup_code, status=order.status, version=order.version,
+        created_at=order.created_at, picked_up_at=details.get('pickedUpAt'),
+        pickup_snapshot=details['pickupSnapshot'], file_count=file_count,
+    )
+
+
+def _pickup_file_count():
+    return select(func.count(OrderFile.id)).where(
+        OrderFile.order_id == Order.id, OrderFile.revision == Order.content_revision,
+    ).correlate(Order).scalar_subquery()
+
+
+@router.get('/courier/pickups', response_model=Envelope[CourierPickupList])
+def courier_pickups(status: PickupOrderStatus | None = None, q: str = Query(default='', max_length=40),
+                    cursor: str | None = None, limit: int = Query(default=100, ge=1, le=100),
+                    db=Depends(get_db), actor: Actor = Depends(actor_dep)):
+    _require_delivery_actor(actor)
+    query = select(Order, _pickup_file_count()).where(
+        Order.fulfillment_method == 'PICKUP', Order.deleted_at.is_(None),
+        Order.status.in_(('READY_FOR_PICKUP', 'PICKED_UP')),
+    )
+    if status:
+        query = query.where(Order.status == status)
+    if q.strip():
+        query = query.where(Order.pickup_code.contains(q.strip().upper(), autoescape=True))
+    if cursor:
+        anchor = db.get(Order, cursor)
+        if anchor is None or anchor.fulfillment_method != 'PICKUP':
+            raise DomainError('INVALID_CURSOR', '领取列表已变化，请刷新后重试', 422)
+        query = query.where(or_(
+            Order.created_at < anchor.created_at,
+            (Order.created_at == anchor.created_at) & (Order.id < anchor.id),
+        ))
+    rows = db.execute(query.order_by(Order.created_at.desc(), Order.id.desc()).limit(limit + 1)).all()
+    counts = dict(db.execute(select(Order.status, func.count()).where(
+        Order.fulfillment_method == 'PICKUP', Order.deleted_at.is_(None),
+        Order.status.in_(('READY_FOR_PICKUP', 'PICKED_UP')),
+    ).group_by(Order.status)).all())
+    return ok(CourierPickupList(
+        items=[_pickup_item(order, count) for order, count in rows[:limit]],
+        counts={'ready': counts.get('READY_FOR_PICKUP', 0), 'pickedUp': counts.get('PICKED_UP', 0)},
+        next_cursor=rows[limit - 1][0].id if len(rows) > limit else None,
+    ))
+
+
+@router.post('/courier/pickups/{order_id}/confirm', response_model=Envelope[CourierPickupOrderView])
+def confirm_courier_pickup(order_id: str, body: CourierPickupConfirm,
+                           db=Depends(get_db), actor: Actor = Depends(actor_dep)):
+    _require_delivery_actor(actor)
+    order = lock(db, Order, order_id)
+    if order.fulfillment_method != 'PICKUP' or order.deleted_at:
+        raise DomainError('NOT_FOUND', '自取订单不存在', 404)
+    if order.version != body.expected_version:
+        raise DomainError('VERSION_CONFLICT', '订单状态已变化，请刷新后重试', 409,
+                          {'currentVersion': order.version})
+    if order.status != 'READY_FOR_PICKUP' or not _payment_confirmed(order) or order.refund_locked:
+        raise DomainError('PICKUP_NOT_READY', '订单当前不能登记领取', 409)
+    packing = db.scalar(select(PackingTask).where(PackingTask.order_id == order.id).with_for_update())
+    if (order.packing_status != 'PACKED' or packing is None or packing.status != 'PACKED'
+            or packing.manifest_revision != order.content_revision):
+        raise DomainError('PACKING_REQUIRED', '订单尚未完成装袋', 409)
+    blocker = db.scalar(select(BusinessException.id).where(
+        BusinessException.order_id == order.id,
+        BusinessException.status.in_(('OPEN', 'IN_PROGRESS')),
+        or_(BusinessException.blocks_delivery.is_(True), BusinessException.blocks_production.is_(True)),
+    ).limit(1))
+    if blocker:
+        raise DomainError('PICKUP_BLOCKED', '订单有待处理的异常，请联系管理员', 409)
+    order.status = 'PICKED_UP'
+    order.data = {**(order.data or {}), 'pickedUpAt': utcnow().isoformat()}
+    from .commerce import add_history
+    from .growth import qualify_referral
+    add_history(order, '已领取', '配送端已登记自取完成。')
+    touch(order)
+    qualify_referral(db, order)
+    audit(db, actor, 'ORDER_PICKED_UP', 'ORDER', order.id)
+    count = db.scalar(select(_pickup_file_count()).select_from(Order).where(Order.id == order.id)) or 0
+    return ok(_pickup_item(order, count))
 
 
 def _blocker(code: str, message: str, related_id: str | None = None) -> dict:
@@ -2122,6 +2231,8 @@ def _source_assignments(db, source_ids) -> list[DeliveryAssignment]:
 
 
 def _slot_mismatch_blocker(target: DeliveryBatch, order: Order) -> dict | None:
+    if order.fulfillment_method == 'PICKUP':
+        return _blocker('FULFILLMENT_METHOD_MISMATCH', '自取订单无法加入配送批次', order.id)
     slot_id = _batch_slot_id(target)
     order_slot_id = _order_effective_slot_id(order)
     if slot_id and order_slot_id and slot_id != order_slot_id:
@@ -2551,7 +2662,7 @@ def _assign_order(db, batch: DeliveryBatch, order: Order, actor: Actor,
                           {'orderId': order.id, 'batchId': existing.batch_id})
     mismatch = _slot_mismatch_blocker(batch, order)
     if mismatch is not None:
-        raise DomainError('ORDER_SLOT_MISMATCH', mismatch['message'], 409,
+        raise DomainError(mismatch['code'], mismatch['message'], 409,
                           {'orderId': order.id, 'slotId': _batch_slot_id(batch)})
     campus_mismatch = _campus_mismatch_blocker(db, batch, order)
     if campus_mismatch is not None:

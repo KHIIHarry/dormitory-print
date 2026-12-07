@@ -1,0 +1,91 @@
+.courier-pickup-page,
+.courier-pickup-page .field {
+  min-width: 0;
+}
+
+.courier-pickup-greeting p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: #705039;
+}
+
+.courier-pickup-greeting .courier-hero-icon {
+  flex-shrink: 0;
+  min-height: 76px;
+}
+
+.courier-pickup-filters .courier-date-shortcuts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.courier-pickup-filters .field {
+  margin: 0;
+}
+
+.courier-pickup-filters input {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.courier-content .courier-pickup-task,
+.courier-pickup-task .courier-batch-heading {
+  min-width: 0;
+}
+
+.courier-pickup-task .courier-batch-heading,
+.courier-pickup-task .courier-batch-footer {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.courier-pickup-task-code {
+  color: #705039;
+  font-size: 14px;
+}
+
+.courier-pickup-task-code strong {
+  font-family: Sora, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.courier-content .courier-pickup-task p {
+  align-items: start;
+  color: #705039;
+  font-size: 14px;
+  margin: 9px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.courier-pickup-task p svg {
+  flex: 0 0 auto;
+  margin-block-start: 3px;
+}
+
+.courier-pickup-task .courier-batch-footer .btn {
+  min-height: 44px;
+}
+
+.courier-pickup-task .courier-batch-footer > span {
+  color: #705039;
+  font-size: 12px;
+}
+
+.courier-pickup-page .courier-stat-row span {
+  color: #705039;
+  font-size: 12px;
+}
+
+@media (max-width: 480px) {
+  .courier-pickup-greeting .courier-hero-icon {
+    width: 56px;
+    min-height: 56px;
+    border-radius: 16px;
+  }
+
+  .courier-pickup-greeting .courier-hero-icon svg {
+    width: 27px;
+    height: 27px;
+  }
+}

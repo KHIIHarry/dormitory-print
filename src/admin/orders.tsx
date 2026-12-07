@@ -72,6 +72,10 @@ import {
 import { ResourceSkeleton, RefreshStatus } from "../components/feedback";
 import { ErrorState } from "../components/ui";
 import { DeliveryProofPanel } from "../components/delivery-proof";
+import "./order-fulfillment.css";
+
+const completedOrders = ["DELIVERED", "PICKED_UP", "COMPLETED", "CANCELLED"];
+const nonVoidableOrders = ["DELIVERING", ...completedOrders, "CLOSED", "REFUNDED"];
 
 function orderBadgeStatus({ status, packingStatus, files }: Order) {
   if (status !== "PENDING_PRINT") return status;
@@ -91,6 +95,7 @@ export function AdminOrders() {
   const [more, setMore] = useState(false);
   const q = params.get("q") || "";
   const status = params.get("status") || "";
+  const method = params.get("fulfillmentMethod") || "";
   const campus = params.get("campus") || "";
   const building = params.get("building") || "";
   const patch = (key: string, value: string) => {
@@ -110,6 +115,7 @@ export function AdminOrders() {
   const filtered = data.orders.filter(
     (o) =>
       (!status || o.status === status) &&
+      (!method || (o.fulfillmentMethod ?? "DELIVERY") === method) &&
       (!campus ||
         campusOfOrder(data.campuses, data.buildings, o)?.id === campus) &&
       (!building || o.locationId === building) &&
@@ -122,7 +128,7 @@ export function AdminOrders() {
     <>
       <PageHeading
         title="订单管理"
-        description="从付款确认到送达，查看每一份订单的完整进度。"
+        description="从付款确认到资料交付，查看每一份订单的完整进度。"
       />
       <Panel className="filter-panel">
         <div className="filter-row">
@@ -158,6 +164,8 @@ export function AdminOrders() {
               ["READY_FOR_DELIVERY", "待配送"],
               ["DELIVERING", "配送中"],
               ["DELIVERED", "已送达"],
+              ["READY_FOR_PICKUP", "待自取"],
+              ["PICKED_UP", "已领取"],
               ["DELIVERY_EXCEPTION", "配送异常"],
               ["CANCELLED", "已撤销"],
             ].map(([v, l]) => (
@@ -165,6 +173,14 @@ export function AdminOrders() {
                 {l}
               </option>
             ))}
+          </select>
+          <select aria-label="领取方式" value={method} onChange={(event) => {
+            patch("fulfillmentMethod", event.target.value);
+            setPage(1);
+          }}>
+            <option value="">全部领取方式</option>
+            <option value="DELIVERY">配送</option>
+            <option value="PICKUP">自取</option>
           </select>
           <CampusFilter
             campuses={data.campuses}
@@ -253,7 +269,7 @@ export function AdminOrders() {
                 <th className="order-pickup-heading">提取码 / 下单时间</th>
                 <th>联系人</th>
                 <th>打印文件</th>
-                <th>配送信息</th>
+                <th>领取方式</th>
                 <th>金额</th>
                 <th>状态</th>
                 <th>操作</th>
@@ -306,24 +322,22 @@ export function AdminOrders() {
                         </small>
                       </td>
                       <td>
-                        <CampusTag
-                          campus={campusOfOrder(
-                            data.campuses,
-                            data.buildings,
-                            o,
-                          )}
-                        />
-                        <small>
-                          {
-                            data.buildings.find((b) => b.id === o.locationId)
-                              ?.name
-                          }{" "}
-                          · {data.slots.find((s) => s.id === o.slotId)?.name}{" "}
-                          {o.addressReview && "· 地址待复核"}
-                        </small>
+                        {o.fulfillmentMethod === "PICKUP" ? (
+                          <><span className="badge purple">自取</span><small className="order-pickup-address">{o.pickupSnapshot?.address}</small></>
+                        ) : (
+                          <>
+                            <span className="badge gray">配送</span>
+                            <CampusTag campus={campusOfOrder(data.campuses, data.buildings, o)} />
+                            <small>
+                              {data.buildings.find((b) => b.id === o.locationId)?.name}{" "}
+                              · {data.slots.find((s) => s.id === o.slotId)?.name}{" "}
+                              {o.addressReview && "· 地址待复核"}
+                            </small>
+                          </>
+                        )}
                       </td>
                       <td className="numeric">{money(o.totalCents)}</td>
-                      <td>
+                      <td className="order-stage">
                         <Badge status={orderBadgeStatus(o)} />
                       </td>
                       <td>
@@ -407,6 +421,7 @@ export function AdminOrderDetail() {
       />
     );
   const receivedCents = order.settlement?.cashReceivedCents;
+  const isPickup = order.fulfillmentMethod === "PICKUP";
   const hasActualCash = receivedCents != null;
   const orderForChange = order as Order & AdminOrderView;
   const assignment = orderForChange.arrangement?.assignment;
@@ -417,6 +432,7 @@ export function AdminOrderDetail() {
     (capability) => capability === "*" || capability === "delivery.manage",
   );
   const canChangeLocation =
+    !isPickup &&
     canManageDelivery &&
     order.allowedActions?.includes("ORDER_CHANGE_LOCATION_PRE_DELIVERY");
   const campusId = orderCampusId(data.buildings, orderForChange);
@@ -444,6 +460,7 @@ export function AdminOrderDetail() {
     data.slots.find((slot) => slot.id === order.slotId),
   );
   const canChangeSlot =
+    !isPickup &&
     (unpaid ||
       (!!orderForChange.confirmedSlotId &&
         ![
@@ -655,7 +672,7 @@ export function AdminOrderDetail() {
                   恢复订单
                 </Button>
               )}
-              {order.status === "DELIVERING" && (
+              {!isPickup && order.status === "DELIVERING" && (
                 <Link
                   className="btn secondary"
                   to={`/courier/orders/${order.id}/proof`}
@@ -689,6 +706,7 @@ export function AdminOrderDetail() {
       />
       <OrderCustomerIdentity order={order} />
       <div className="admin-detail-banner">
+        {isPickup && <span className="badge purple">自取</span>}
         <Badge status={orderBadgeStatus(order)} />
         {order.identificationProgress?.enabled && (
           <span className="identification-progress">订单识别页面进度 {order.identificationProgress.completed}/{order.identificationProgress.total}</span>
@@ -774,11 +792,11 @@ export function AdminOrderDetail() {
               </div>
             ))}
           </OrderFilesPanel>
-          <DeliveryProofPanel
+          {!isPickup && <DeliveryProofPanel
             key={`${order.id}:${generation}:${order.proof?.deliveredAt || ""}`}
             proof={order.proof}
             delivered={order.status === "DELIVERED"}
-          />
+          />}
           <Panel title="订单动态与操作记录">
             <div className="history-list">
               {order.history.map((h, i) => (
@@ -806,25 +824,11 @@ export function AdminOrderDetail() {
               </Button>
               <Button
                 variant="secondary"
-                disabled={[
-                  "DELIVERING",
-                  "DELIVERED",
-                  "COMPLETED",
-                  "CLOSED",
-                  "CANCELLED",
-                  "REFUNDED",
-                ].includes(order.status)}
+                disabled={nonVoidableOrders.includes(order.status)}
                 title={
-                  [
-                    "DELIVERING",
-                    "DELIVERED",
-                    "COMPLETED",
-                    "CLOSED",
-                    "CANCELLED",
-                    "REFUNDED",
-                  ].includes(order.status)
-                    ? "订单已进入配送或已经结束，不能再作废"
-                    : "生产、配送、收款一旦开始就不能作废，只能走交付或售后"
+                  nonVoidableOrders.includes(order.status)
+                    ? "订单已开始交付或已经结束，不能再作废"
+                    : "生产、交付、收款一旦开始就不能作废，只能走交付或售后"
                 }
                 onClick={() => {
                   setReason("");
@@ -835,13 +839,9 @@ export function AdminOrderDetail() {
               </Button>
               <Button
                 variant="danger"
-                disabled={
-                  !["DELIVERED", "COMPLETED", "CANCELLED"].includes(
-                    order.status,
-                  )
-                }
+                disabled={!completedOrders.includes(order.status)}
                 title={
-                  ["DELIVERED", "COMPLETED", "CANCELLED"].includes(order.status)
+                  completedOrders.includes(order.status)
                     ? "删除后进入回收站，24 小时内可恢复"
                     : "仅已结束的订单可删除；履约未结束不能通过删除中断"
                 }
@@ -858,7 +858,7 @@ export function AdminOrderDetail() {
         </div>
         <aside className="order-detail-sidebar">
           <div className="order-detail-column">
-            <Panel title="联系与配送">
+            <Panel title={isPickup ? "联系与自取" : "联系与配送"}>
               <dl className="detail-dl vertical">
                 <div>
                   <dt>微信昵称</dt>
@@ -876,6 +876,13 @@ export function AdminOrderDetail() {
                     <a href={`tel:${order.phone}`}>{order.phone}</a>
                   </dd>
                 </div>
+                {isPickup ? (
+                  <>
+                    <div><dt>自取地址</dt><dd className="order-pickup-address">{order.pickupSnapshot?.address || "尚未记录"}</dd></div>
+                    {order.pickupSnapshot?.hours && <div><dt>领取时间</dt><dd>{order.pickupSnapshot.hours}</dd></div>}
+                    {order.pickupSnapshot?.photoUrl && <div><dt>现场照片</dt><dd><img className="order-pickup-photo" src={order.pickupSnapshot.photoUrl} alt="自取现场照片" /></dd></div>}
+                  </>
+                ) : <>
                 <div>
                   <dt>目标楼栋</dt>
                   <dd>
@@ -901,8 +908,9 @@ export function AdminOrderDetail() {
                       "尚未安排"}
                   </dd>
                 </div>
+                </>}
               </dl>
-              {hasLegacyProposal && <Notice>有一条旧改期建议待处理。</Notice>}
+              {!isPickup && hasLegacyProposal && <Notice>有一条旧改期建议待处理。</Notice>}
               {(canChangeLocation || canChangeSlot) && (
                 <div className="button-row order-detail-actions">
                   {canChangeLocation && (
@@ -997,7 +1005,7 @@ export function AdminOrderDetail() {
                   }}
                 />
               )}
-              {order.addressReview && (
+              {!isPickup && order.addressReview && (
                 <>
                   <Notice type="warning">这笔订单的地址仍待核对。请核实目标楼栋后再开始配送。</Notice>
                   {canManageDelivery && reviewAddressPath && assignment && (
@@ -1037,7 +1045,7 @@ export function AdminOrderDetail() {
                 key={order.id}
                 emails={order.emails}
                 notices={order.deliveryNotices ?? []}
-                canRetry
+                canRetry={!isPickup || order.status === "READY_FOR_PICKUP"}
                 canRetryWithoutEmail={!!(order.accountOwned || order.checkoutAccountId)}
                 onRetry={async (notice, reason) => {
                   await growthRequest(
@@ -1193,7 +1201,7 @@ export function AdminOrderDetail() {
           {order.unmatchedReceipts?.length ? (
             <p>已有待核对实收，确认收款时请选择原记录。</p>
           ) : (
-            <p>恢复后请核对实际收款和配送时段。</p>
+            <p>{isPickup ? "恢复后请核对实际收款。" : "恢复后请核对实际收款和配送时段。"}</p>
           )}
           {reopenIssue && <Notice type="error" reveal>{reopenIssue}</Notice>}
           <div className="button-row order-reopen-actions">

@@ -108,7 +108,7 @@ router = APIRouter()
 EXPORT_HOURS_DEFAULT = 24
 STATUSES = {
     'PENDING_CONFIRMATION', 'PENDING_PRINT', 'READY_FOR_DELIVERY', 'DELIVERING',
-    'DELIVERED', 'CANCELLED', 'CANCELED', 'CLOSED', 'COMPLETED', 'REFUNDED',
+    'READY_FOR_PICKUP', 'PICKED_UP', 'DELIVERED', 'CANCELLED', 'CANCELED', 'CLOSED', 'COMPLETED', 'REFUNDED',
     'DELIVERY_EXCEPTION',
 }
 ROW_ORIGINAL = 'ORIGINAL_ORDER'
@@ -721,10 +721,14 @@ def _order_value(db, order: Order, field: str, proof: DeliveryProof | None,
             return campus_id or ''
         campus = db.get(Campus, campus_id) if campus_id else None
         return snapshot.get('campusName') or slot_snapshot.get('campusName') or (campus.name if campus else '')
+    if field == 'locationName' and order.fulfillment_method == 'PICKUP':
+        return ((order.data or {}).get('pickupSnapshot') or {}).get('address') or ''
     if field == 'locationName':
         location = db.get(Location, order.location_id)
         snapshot = (order.data or {}).get('locationSnapshot') or {}
         return snapshot.get('name') or (location.name if location else '')
+    if field == 'slotName' and order.fulfillment_method == 'PICKUP':
+        return ''
     if field == 'slotName':
         slot = db.get(DeliverySlot, order.confirmed_slot_id or order.requested_slot_id)
         snapshot = (order.data or {}).get('confirmedSlotSnapshot') or {}

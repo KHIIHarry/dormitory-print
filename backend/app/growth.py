@@ -451,7 +451,8 @@ def build_quote(db, preparation: Preparation, lines, actor: Actor | None = None,
     expires_at = now + timedelta(minutes=quote_minutes)
     prices = get_config(db, 'prices')
     price_version = prices.version
-    delivery_fee = section_data('prices', prices)['delivery']
+    fulfillment_method = (preparation.input or {}).get('fulfillmentMethod') or 'DELIVERY'
+    delivery_fee = 0 if fulfillment_method == 'PICKUP' else section_data('prices', prices)['delivery']
     if delivery_fee is None:
         raise DomainError('PRICE_UNCONFIGURED', '配送费尚未配置，暂不可下单', 422)
     view = {
@@ -463,6 +464,7 @@ def build_quote(db, preparation: Preparation, lines, actor: Actor | None = None,
         'discountCents': discount,
         'totalCents': subtotal - discount + delivery_fee,
         'deliveryFeeCents': delivery_fee,
+        'fulfillmentMethod': fulfillment_method,
         'checkoutAccountId': account.id if account else None,
         'selectedEligibleSubtotalCents': eligible_subtotal,
         'promotionRuleVersion': f"volume-{policy['version']}",
@@ -1074,7 +1076,7 @@ def _eligible_amount(lines: list[dict], service: str) -> int:
 
 
 def qualify_referral(db, order: Order, *, db_reward: bool = True) -> bool:
-    if order is None or order.status != 'DELIVERED':
+    if order is None or order.status not in ('DELIVERED', 'PICKED_UP'):
         return False
     if not order.checkout_account_id:
         return False
@@ -2157,8 +2159,10 @@ _ORDER_STATUS_LABELS = {
     'BINDING': '装订中',
     'PACKING': '装袋中',
     'READY_FOR_DELIVERY': '待配送',
+    'READY_FOR_PICKUP': '待自取',
     'DELIVERING': '配送中',
     'DELIVERED': '已送达',
+    'PICKED_UP': '已领取',
     'COMPLETED': '已完成',
     'CANCELLED': '已取消',
     'DELIVERY_EXCEPTION': '配送异常',
@@ -2227,8 +2231,10 @@ def _order_location_label(db, order, arrangement=None) -> str:
 
 
 
-def _active_customer(db, order):
-    account_id = getattr(order, 'owner_account_id', None) or getattr(order, 'checkout_account_id', None)
+def _active_customer(db, order, *, current_owner_only=False):
+    account_id = getattr(order, 'owner_account_id', None)
+    if not account_id and not current_owner_only:
+        account_id = getattr(order, 'checkout_account_id', None)
     account = db.get(Account, account_id) if account_id else None
     if (not account or account.status != 'ACTIVE' or account.deleted_at
             or not account.verified_at or not account.email):
@@ -2256,6 +2262,7 @@ def notify_admin_order_created(db, order):
         'customerNickname': str(getattr(order, 'nickname', '') or ''),
         'customerPhone': _mask_phone(getattr(order, 'phone', '')),
         'orderLink': _admin_order_link(order),
+        'fulfillmentDetail': _order_fulfillment_label(db, order),
     }
     jobs = []
     recipients = db.scalars(select(Staff).where(
@@ -2305,7 +2312,8 @@ def notify_admin_after_sale_created(db, order, case):
 
 
 def notify_payment_success(db, order):
-    account = _active_customer(db, order)
+    pickup = getattr(order, 'fulfillment_method', None) == 'PICKUP'
+    account = _active_customer(db, order, current_owner_only=pickup)
     if account is None:
         return None
     variables = {
@@ -2313,9 +2321,59 @@ def notify_payment_success(db, order):
         'orderCode': str(getattr(order, 'pickup_code', '') or ''),
         'paidAmount': _money(order.cash_received_cents),
         'orderLink': _order_link(order),
+        'fulfillmentDetail': _order_fulfillment_label(db, order),
+        'fulfillmentNextStep': ('我们正在安排打印，资料装袋后会发送自取提醒。' if pickup
+                                else '我们正在安排打印与配送，签收后会再发送确认邮件。'),
     }
     return _queue(db, 'PAYMENT_SUCCESS', account.email, variables,
                   f'order-email:PAYMENT_SUCCESS:{order.id}:{order.version}')
+
+
+def _order_fulfillment_label(db, order):
+    if getattr(order, 'fulfillment_method', None) == 'PICKUP':
+        address = ((order.data or {}).get('pickupSnapshot') or {}).get('address')
+        return f'自取 · {address}' if address else '自取'
+    address = _order_location_label(db, order)
+    return f'配送 · {address}' if address else '配送'
+
+
+def pickup_readiness_current(order, ready_at):
+    return bool(
+        ready_at and order is not None and order.deleted_at is None
+        and order.fulfillment_method == 'PICKUP'
+        and order.status == 'READY_FOR_PICKUP' and order.packing_status == 'PACKED'
+        and (order.data or {}).get('pickupReadyAt') == ready_at
+    )
+
+
+def notify_pickup_ready(db, order):
+    """Record one notice per packing confirmation, including orders without email."""
+    data = order.data or {}
+    ready_at = data.get('pickupReadyAt')
+    if not pickup_readiness_current(order, ready_at):
+        return None
+    dedupe = f'order-email:PICKUP_READY:{order.id}:{ready_at}'
+    advisory_lock(db, dedupe)
+    notice = db.scalar(select(DeliveryNotice).where(
+        DeliveryNotice.dedupe_key == dedupe).with_for_update())
+    if notice is None:
+        snapshot = data.get('pickupSnapshot') or {}
+        variables = {
+            'brandName': _mail_brand(db),
+            'orderCode': order.pickup_code,
+            'pickupAddress': snapshot.get('address') or '',
+            'pickupHours': snapshot.get('hours') or '请查看订单页',
+            'orderLink': _order_link(order),
+        }
+        notice = DeliveryNotice(
+            order_id=order.id, kind='PICKUP_READY', status='PENDING', dedupe_key=dedupe,
+            data={'variables': variables, 'businessKey': dedupe, 'eventKind': 'PICKUP_READY',
+                  'eventCreatedAt': ready_at})
+        db.add(notice)
+        db.flush()
+    if not notice.email_job_id and notice.status == 'PENDING':
+        _enqueue_delivery_notice(db, notice, order, None)
+    return notice
 
 
 def notify_order_delivered(db, order, delivered_at=None):
@@ -2433,14 +2491,15 @@ def _delivery_change_variables(db, order, change):
 
 def _enqueue_delivery_notice(db, notice, order, change):
     """Only queue a never-sent intent; keep failure facts outside the savepoint."""
-    account = _active_customer(db, order)
-    if account is None or (notice.recipient and notice.recipient != account.email):
+    pickup = notice.kind == 'PICKUP_READY'
+    account = _active_customer(db, order, current_owner_only=pickup)
+    if account is None or (not pickup and notice.recipient and notice.recipient != account.email):
         notice.status = 'NO_EMAIL'
         notice.last_error = 'NO_VERIFIED_EMAIL'
         touch(notice)
         db.flush()
         return notice
-    if not notice.recipient:
+    if pickup or not notice.recipient:
         notice.recipient = account.email
     # Freeze public event facts so a later rejection or account/location edit
     # does not turn recovery into a different notification.
@@ -2452,16 +2511,19 @@ def _enqueue_delivery_notice(db, notice, order, change):
         metadata.setdefault('eventCreatedAt', change.created_at.isoformat())
     metadata.setdefault('arrangementVersion', order.arrangement_version or 0)
     notice.data = metadata
-    import hashlib
-    recipient_key = hashlib.sha256(notice.recipient.encode()).hexdigest()[:24]
-    business_key = (metadata['businessKey'] if notice.kind == 'ORDER_DELIVERED'
-                    else f'order-email:DELIVERY_UPDATED:{order.id}:{change.id}:{recipient_key}')
+    business_key = metadata.get('businessKey')
+    if not business_key:
+        import hashlib
+        recipient_key = hashlib.sha256(notice.recipient.encode()).hexdigest()[:24]
+        business_key = f'order-email:DELIVERY_UPDATED:{order.id}:{change.id}:{recipient_key}'
     try:
         with db.begin_nested():
             job = enqueue_email(db, notice.kind, notice.recipient, variables, business_key)
             job.data = {**(job.data or {}), 'deliveryChangeId': notice.change_id,
                         'eventCreatedAt': metadata['eventCreatedAt'],
                         'arrangementVersion': metadata['arrangementVersion']}
+            if pickup:
+                job.data = {**job.data, 'pickupOrderId': order.id, 'pickupOwnerId': account.id}
             db.flush()
     except Exception as error:
         notice.status = 'PENDING'
@@ -2506,6 +2568,13 @@ def recover_delivery_notices(db, limit=100):
     for notice in rows:
         order = db.get(Order, notice.order_id)
         change = db.get(DeliveryChange, notice.change_id) if notice.change_id else None
+        if notice.kind == 'PICKUP_READY' and not pickup_readiness_current(
+            order, (notice.data or {}).get('eventCreatedAt')
+        ):
+            notice.status = 'CANCELLED'
+            notice.last_error = 'PICKUP_NOTICE_SUPERSEDED'
+            touch(notice)
+            continue
         if change is not None and change.status == 'SUPERSEDED':
             notice.status = 'CANCELLED'
             notice.last_error = ''
@@ -2522,6 +2591,8 @@ def recover_delivery_notices(db, limit=100):
 
 
 def _delivery_notice_event_exists(db, notice, change):
+    if notice.kind == 'PICKUP_READY':
+        return True  # Current packing confirmation is checked against the order.
     if notice.kind != 'ORDER_DELIVERED':
         return change is not None and change.status != 'SUPERSEDED'
     proof_id = (notice.data or {}).get('proofId')
@@ -2554,6 +2625,11 @@ def retry_delivery_notice(db, notice):
         return notice
     order = db.get(Order, notice.order_id)
     change = db.get(DeliveryChange, notice.change_id) if notice.change_id else None
+    pickup = notice.kind == 'PICKUP_READY'
+    if pickup and (notice.status == 'CANCELLED' or not pickup_readiness_current(
+        order, (notice.data or {}).get('eventCreatedAt')
+    )):
+        raise DomainError('PICKUP_NOTICE_SUPERSEDED', '该装袋通知已失效，请查看最新订单状态', 409)
     if notice.status == 'CANCELLED' or (change is not None and change.status == 'SUPERSEDED'):
         raise DomainError('DELIVERY_NOTICE_SUPERSEDED', '旧改期建议已失效，通知已取消', 409)
     if order is None or not _delivery_notice_event_exists(db, notice, change):
@@ -2570,8 +2646,9 @@ def retry_delivery_notice(db, notice):
         if job.status not in ('FAILED', 'EXPIRED'):
             return notice
         variables = (notice.data or {}).get('variables') or _delivery_change_variables(db, order, change)
-        account = _active_customer(db, order)
-        if not account or account.email != notice.recipient:
+        account = _active_customer(db, order, current_owner_only=pickup)
+        if (not account or account.email != notice.recipient
+                or (pickup and (job.data or {}).get('pickupOwnerId') != account.id)):
             raise DomainError('MAIL_INVALID_RECIPIENT', '订单账号已无对应的有效已验证邮箱', 409)
         retry_failed_email_job(db, job, notice.recipient, variables)
         notice.status = 'PENDING'

@@ -1,9 +1,7 @@
 import { PDFDocument } from "pdf-lib";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 
-test("switching campuses replaces the available slots and keeps checkout progress", async ({
-  page,
-}, info) => {
+async function installCheckout(page: Page, options: { pickupOnly?: boolean; revisePickup?: boolean } = {}) {
   const transformed = await (
     await page.request.get("/src/customer/review.tsx")
   ).text();
@@ -15,19 +13,35 @@ test("switching campuses replaces the available slots and keeps checkout progres
     import React from '${reactUrl}'; const {useSyncExternalStore}=React;
     import {createDemo} from '/src/lib/demo.ts';
     const data=createDemo();
+    const pickup={locationId:'building-1',address:'知行苑一栋一楼大厅靠近楼梯的资料架',hours:'每天 10:00–21:00',photoUrl:'/fixture-photo.svg',photoAssetId:'photo-1'};
+    if (${!!options.pickupOnly}) data.config.fulfillment={acceptingOrders:true,deliveryEnabled:false,pickupEnabled:true,pickupAvailable:true,pickup};
     data.config.unpaidTimeoutMinutes=30;
     data.orders[0]={...data.orders[0],locationId:'missing-building',locationSnapshot:{name:'旧楼快照',campusId:'campus-east'},allowedActions:['ORDER_CHANGE_LOCATION_PRE_DELIVERY']};
     data.slots=[
       {id:'east-slot',campusId:'campus-east',name:'东校区时段',date:'2099-01-01',weekday:'周四',start:'12:00',end:'13:00',cutoffAt:'2098-12-31T14:00:00Z',enabled:true,selectable:true,capacity:10},
       {id:'west-slot',campusId:'campus-west',name:'西校区时段',date:'2099-01-01',weekday:'周四',start:'12:00',end:'13:00',enabled:true,selectable:true,capacity:10},
       {id:'legacy',name:'未归属时段',date:'2099-01-01',weekday:'周四',start:'12:00',end:'13:00',enabled:true,selectable:true,capacity:10}]; const file=data.orders.flatMap(o=>o.files).find(f=>f.kind==='DOCUMENT');
+    const editingOrderId=${!!options.revisePickup} ? data.orders[0].id : null;
+    if (editingOrderId) {
+      data.orders[0]={...data.orders[0],status:'PENDING_CONFIRMATION',fulfillmentMethod:'PICKUP',pickupSnapshot:{...pickup,address:'原订单自取地点'},locationId:null,slotId:null};
+      data.config.fulfillment={acceptingOrders:true,deliveryEnabled:true,pickupEnabled:false,pickupAvailable:false,pickup:{...pickup,address:'现行自取地址'}};
+    }
     const listeners=new Set();
-    let store={data,draft:[file],editingOrderId:null,checkoutMemory:{},savedAccessLinks:{},resources:{config:{hasData:true,loading:false,error:''},slots:{hasData:true},buildings:{hasData:true}},pendingActions:{},actionIssues:{},loading:false,refreshing:false,refreshError:'',error:'',authReady:true,role:null};
+    let store={data,draft:[file],editingOrderId,checkoutMemory:{},savedAccessLinks:{},resources:{config:{hasData:true,loading:false,error:''},slots:{hasData:true},buildings:{hasData:true},orders:{hasData:true}},pendingActions:{},actionIssues:{},loading:false,refreshing:false,refreshError:'',error:'',authReady:true,role:null};
     const apply=(value,previous)=>typeof value==='function'?value(previous):value;
-    Object.assign(store,{toast:()=>{},updateOrder:async()=>{window.reviewFixture.updated=true;return true},clearActionIssues:()=>{},refresh:async()=>{},setDraft:()=>{},setEditingOrderId:()=>{},setSavedAccessLinks:()=>{},setData:v=>{store.data=apply(v,store.data)},setCheckoutMemory:v=>{store.checkoutMemory=apply(v,store.checkoutMemory)}});
-    window.reviewFixture={get store(){return store},calls:[],removeBuilding(id){store={...store,data:{...store.data,buildings:store.data.buildings.filter(b=>b.id!==id)}};listeners.forEach(f=>f())}, setBuildingCatalogReady(ready){store={...store,resources:{...store.resources,buildings:{hasData:ready}}};listeners.forEach(f=>f())},setReady(ready){store={...store,resources:{config:{hasData:ready,loading:!ready,error:''}}};listeners.forEach(f=>f())}};
+    Object.assign(store,{toast:()=>{},updateOrder:async()=>{window.reviewFixture.updated=true;return true},clearActionIssues:()=>{},refresh:async()=>{},setDraft:()=>{},setEditingOrderId:()=>{},setSavedAccessLinks:v=>{store.savedAccessLinks=apply(v,store.savedAccessLinks)},setData:v=>{store.data=apply(v,store.data)},setCheckoutMemory:v=>{store.checkoutMemory=apply(v,store.checkoutMemory)}});
+    window.reviewFixture={get store(){return store},calls:[],quotes:[],removeBuilding(id){store={...store,data:{...store.data,buildings:store.data.buildings.filter(b=>b.id!==id)}};listeners.forEach(f=>f())}, setBuildingCatalogReady(ready){store={...store,resources:{...store.resources,buildings:{hasData:ready}}};listeners.forEach(f=>f())},setReady(ready){store={...store,resources:{config:{hasData:ready,loading:!ready,error:''}}};listeners.forEach(f=>f())}};
     window.reviewFixture.updateSlotWindow=(id,start,end)=>{
       store={...store,data:{...store.data,slots:store.data.slots.map(slot=>slot.id===id?{...slot,start,end}:slot)}};
+      listeners.forEach(f=>f());
+    };
+    window.reviewFixture.enablePickup=()=>{
+      const campuses=store.data.campuses.map(campus=>campus.id==='campus-east'?{...campus,mapUrl:'/fixture-map.svg'}:campus);
+      store={...store,data:{...store.data,campuses,config:{...store.data.config,fulfillment:{acceptingOrders:true,deliveryEnabled:true,pickupEnabled:true,pickupAvailable:true,pickup}}}};
+      listeners.forEach(f=>f());
+    };
+    window.reviewFixture.markPickupStatus=(status)=>{
+      store={...store,data:{...store.data,orders:store.data.orders.map(order=>order.id==='pickup-order'?{...order,status}:order)}};
       listeners.forEach(f=>f());
     };
     export const DEMO=false,ADMIN='/manage'; export const Provider=({children})=>children;
@@ -51,10 +65,21 @@ test("switching campuses replaces the available slots and keeps checkout progres
     import {buildQuote} from '/src/growth/pricing.ts'; import {demoPriceLines} from '/src/customer/checkout.ts';
     export const getIdentityGeneration=()=>0,advanceIdentity=()=>0;
     export const useGrowthResource=()=>({data:null,loading:false,error:'',reload:async()=>{},refreshing:false,hasData:false});
+    let method='DELIVERY';
     export async function growthRequest(path,options={}){
       const fixture=window.reviewFixture;fixture.calls.push(path);
       const file=fixture.store.draft[0],config=fixture.store.data.config;
-      const quote=buildQuote(demoPriceLines([file],config),config.volumeDiscounts||{enabled:false,id:'volume',version:1,tiers:[]},[],{selectionMode:'AUTO'});
+      if (path==='/preparations' || path.endsWith('/requote')) {
+        fixture.quotes.push({path,method:options.body?.fulfillmentMethod});
+        fixture.latestPreparation=options.body;
+        method=options.body?.fulfillmentMethod || 'DELIVERY';
+      }
+      const quote={...buildQuote(demoPriceLines([file],config),config.volumeDiscounts||{enabled:false,id:'volume',version:1,tiers:[]},[],{selectionMode:'AUTO'},null,undefined,method==='PICKUP'?0:300),fulfillmentMethod:method};
+      if(path==='/orders'){
+        fixture.posted=options.body;
+        return {order:{...fixture.store.data.orders[0],id:'pickup-order',status:'PENDING_CONFIRMATION',locationId:null,slotId:null,fulfillmentMethod:method,pickupSnapshot:config.fulfillment.pickup,quote,totalCents:quote.totalCents,accessKind:'GUEST_OWNER',proof:{photoUrl:'/fixture-photo.svg'}},accessToken:'g'.repeat(64)};
+      }
+      if(path.endsWith('/guest-access')) return {status:'ACTIVE',version:1,serverNow:new Date().toISOString(),expiresAt:new Date(Date.now()+3600000).toISOString()};
       return {id:'prep-config',version:1,status:'READY',quote,artifacts:[{id:'pdf-config',fileId:file.id,segmentId:'s',sha256:'a'.repeat(64),url:'/fixture.pdf',pages:1,sheets:1,blankBacks:0,range:'1',copies:1,color:'BW',sides:'SINGLE',flip:'NONE'}]};
     }
   `,
@@ -69,7 +94,32 @@ test("switching campuses replaces the available slots and keeps checkout progres
   await page.route("**/fixture.pdf", (route) =>
     route.fulfill({ contentType: "application/pdf", body: pdfBytes }),
   );
+  await page.route("**/fixture-photo.svg", (route) => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 160"><rect width="320" height="160" fill="#EDD6C8"/></svg>',
+  }));
+  await page.route("**/fixture-map.svg", (route) => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320"><rect width="640" height="320" fill="#eceee7"/><path d="M0 128h640M245 0v320M500 0v320" stroke="#fff" stroke-width="24"/><path d="M42 48h100v52H42zm115 0h104v52H157zm203 139h96v55h-96z" fill="#dad5ca"/></svg>',
+  }));
   await page.route("**/api/v1/orders/*/after-sales", (route) => route.fulfill({ json: { items: [] } }));
+}
+
+async function checkPickupLayout(page: Page, info: TestInfo, screenshots: Record<string, Locator>) {
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => scrollX === 0 && document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    if (width === 390 || width === 1440) {
+      for (const [name, part] of Object.entries(screenshots)) {
+        await part.evaluate((element) => element.scrollIntoView({ block: "center" }));
+        await part.screenshot({ path: info.outputPath(`${name}-${width}.png`), scale: "css" });
+      }
+    }
+  }
+}
+
+test("switching campuses replaces the available slots and keeps checkout progress", async ({ page }, info) => {
+  await installCheckout(page);
   await page.goto("/u/review");
   await expect(page.getByLabel("微信昵称 *", { exact: true })).toBeVisible();
   const fees = page.locator(".checkout-summary");
@@ -200,4 +250,113 @@ test("switching campuses replaces the available slots and keeps checkout progres
   await page.evaluate(() => (window as any).reviewFixture.removeBuilding("building-1"));
   await expect(locationSelect).toHaveValue("");
   await expect(page.getByRole("button", { name: "保存楼栋" })).toBeDisabled();
+});
+
+test("guest switches to pickup without resetting PDF approval and sees pickup progress", async ({ page }, info) => {
+  await installCheckout(page);
+  await page.goto("/u/review");
+  await page.getByLabel("微信昵称 *", { exact: true }).fill("保留的昵称");
+  const fees = page.locator(".checkout-summary");
+  await expect(fees.getByText("校园配送 · 1次")).toBeVisible();
+  await page.evaluate(() => (window as any).reviewFixture.enablePickup());
+  const pickup = page.getByRole("button", { name: /^自取/ });
+  await expect(pickup).toBeVisible();
+  const ack = page.getByRole("checkbox", { name: "我已检查这份最终 PDF，确认打印设置" });
+  await ack.click();
+  await page.getByRole("button", { name: "我已确认最终打印格式" }).click();
+  const amount = fees.getByRole("checkbox", { name: /我确认本次应付/ });
+  await amount.check();
+  const initialQuoteRequests = await page.evaluate(() => (window as any).reviewFixture.quotes.length);
+  await pickup.click();
+  await expect(fees.getByText("到点自取", { exact: true })).toBeVisible();
+  await expect(fees.getByText("免费", { exact: true })).toBeVisible();
+  await expect(amount).not.toBeChecked();
+  await expect(ack).toBeChecked();
+  expect(await page.evaluate((initial) => (window as any).reviewFixture.quotes.slice(initial), initialQuoteRequests)).toEqual([
+    { path: "/preparations/prep-config/requote", method: "PICKUP" },
+  ]);
+  await expect(page.getByRole("heading", { name: "选择预约配送时段" })).toHaveCount(0);
+  await expect(page.getByText("知行苑一栋一楼大厅靠近楼梯的资料架")).toBeVisible();
+  await expect(page.getByText("每天 10:00–21:00")).toBeVisible();
+  await expect(page.getByRole("img", { name: "自取地点现场照片" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "校园地图底图" })).toBeVisible();
+  await expect(page.locator(".pickup-location .map-hotspot")).toHaveCount(1);
+  await expect(page.locator(".pickup-location button.map-hotspot")).toHaveCount(0);
+  await page.getByLabel("手机号码 *", { exact: true }).fill("13800138000");
+  const pickupPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "领取方式" }) });
+  const locationPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "自取地点" }) });
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await pickupPanel.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return [...element.querySelectorAll("button")].every((button) => {
+        const control = button.getBoundingClientRect();
+        return control.width >= 44 && control.height >= 44 &&
+          control.left >= bounds.left + parseFloat(style.paddingLeft) - 1 &&
+          control.right <= bounds.right - parseFloat(style.paddingRight) + 1;
+      });
+    })).toBe(true);
+    expect(await page.evaluate(() => scrollX === 0 && document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    if (width === 390 || width === 1440) {
+      await pickupPanel.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await pickupPanel.screenshot({ path: info.outputPath(`checkout-pickup-choice-${width}.png`), scale: "css" });
+      await locationPanel.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await locationPanel.screenshot({ path: info.outputPath(`checkout-pickup-location-${width}.png`), scale: "css" });
+    }
+  }
+  await amount.check();
+  await page.getByRole("button", { name: "确认并提交订单" }).click();
+  const posted = await page.evaluate(() => (window as any).reviewFixture.posted);
+  expect(posted).toMatchObject({ fulfillmentMethod: "PICKUP", contact: { wechatNickname: "保留的昵称" } });
+  expect(posted).not.toHaveProperty("locationId");
+  expect(posted).not.toHaveProperty("slotId");
+  await expect(page.getByRole("heading", { name: "订单提交成功！" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "复制专属链接" })).toBeVisible();
+  const instruction = "到达自取点后，请自行核对资料袋上的提取码，确认无误后取走。";
+  await expect(page.getByText(instruction, { exact: true })).toBeVisible();
+  await expect(page.getByText("请在订单显示「待自取」后前往。", { exact: true })).toBeVisible();
+  await checkPickupLayout(page, info, { "success-pickup-location": page.locator(".pickup-location") });
+  await page.getByRole("link", { name: "查看订单详情" }).click();
+  await page.evaluate(() => (window as any).reviewFixture.markPickupStatus("READY_FOR_PICKUP"));
+  await expect(page.getByRole("heading", { name: "资料已装袋，可以自取" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "交付凭证" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "配送时段" })).toHaveCount(0);
+  await checkPickupLayout(page, info, { "detail-pickup-status": page.locator(".detail-status") });
+  await page.evaluate(() => (window as any).reviewFixture.markPickupStatus("PICKED_UP"));
+  await expect(page.getByRole("heading", { name: "资料已领取" })).toBeVisible();
+  await page.getByRole("link", { name: "返回我的订单" }).click();
+  await page.getByRole("button", { name: "已领取", exact: true }).click();
+  await expect(page).toHaveURL(/status=PICKED_UP/);
+  const orderCard = page.locator(".customer-order-card");
+  await expect(orderCard).toHaveCount(1);
+  await expect(orderCard).toContainText("自取");
+  await checkPickupLayout(page, info, { "list-pickup-order": orderCard });
+});
+
+test("pickup-only checkout starts with a pickup quote and no delivery fields", async ({ page }) => {
+  await installCheckout(page, { pickupOnly: true });
+  await page.goto("/u/review");
+  await expect(page.locator(".checkout-summary").getByText("到点自取", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "自取地点" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "选择预约配送时段" })).toHaveCount(0);
+  await expect(page.locator(".pickup-location .campus-map")).toHaveCount(0);
+  const quoteRequests = await page.evaluate(() => (window as any).reviewFixture.quotes);
+  expect(quoteRequests).toContainEqual(
+    { path: "/preparations", method: "PICKUP" },
+  );
+  expect(quoteRequests.every((request: { method: string }) => request.method === "PICKUP")).toBe(true);
+});
+
+test("a pickup revision retains the original method and address after pickup closes", async ({ page }) => {
+  await installCheckout(page, { revisePickup: true });
+  await page.goto("/u/review");
+  await expect(page.locator(".checkout-summary").getByText("到点自取", { exact: true })).toBeVisible();
+  await expect(page.getByText("原订单自取地点", { exact: true })).toBeVisible();
+  await expect(page.getByText("现行自取地址", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^配送/ })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).reviewFixture.latestPreparation)).toMatchObject({
+    fulfillmentMethod: "PICKUP",
+    replacesOrderId: "order-1",
+  });
 });

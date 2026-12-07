@@ -77,8 +77,8 @@ from app.production_schemas import (
 router = APIRouter()
 
 DELIVERY_STARTED_STATUSES = ('DELIVERING', 'DELIVERED')
-POST_DELIVERY_STATUSES = ('DELIVERING', 'DELIVERED', 'DELIVERY_EXCEPTION')
-PRODUCTION_STATUSES = ('PENDING_PRINT', 'READY_FOR_DELIVERY')
+POST_DELIVERY_STATUSES = ('DELIVERING', 'DELIVERED', 'DELIVERY_EXCEPTION', 'PICKED_UP')
+PRODUCTION_STATUSES = ('PENDING_PRINT', 'READY_FOR_DELIVERY', 'READY_FOR_PICKUP')
 
 
 # ---------------------------------------------------------------------------
@@ -449,11 +449,13 @@ def _state(db, order: Order) -> dict:
         row.file_id: row for row in db.scalars(select(BindingTask).where(BindingTask.order_id == order.id))
     }
     packing = db.scalar(select(PackingTask).where(PackingTask.order_id == order.id))
+    pickup = order.fulfillment_method == 'PICKUP'
+    active_exception_statuses = ('OPEN', 'IN_PROGRESS') if pickup else ('OPEN',)
     open_exception_rows = list(
         db.scalars(
             select(BusinessException).where(
                 BusinessException.order_id == order.id,
-                BusinessException.status == 'OPEN',
+                BusinessException.status.in_(active_exception_statuses),
             )
         )
     )
@@ -521,7 +523,9 @@ def _state(db, order: Order) -> dict:
         desired_packing = 'PACKED'
     else:
         desired_packing = 'READY'
-    desired_order_status = next_order_status(order.status, desired_packing)
+    desired_order_status = next_order_status(order.status, desired_packing, order.fulfillment_method)
+    if desired_order_status == 'READY_FOR_PICKUP' and delivery_block:
+        desired_order_status = 'PENDING_PRINT'
 
     blockers = _build_blockers(
         order,
@@ -750,8 +754,18 @@ def refresh_production(db, order: Order) -> None:
         data['productionChecklist'] = state['checklist']
         order.data = data
         order_changed = True
+    pickup_became_ready = status_changed and order.status == 'READY_FOR_PICKUP'
+    if pickup_became_ready:
+        order.data = {**(order.data or {}), 'pickupReadyAt': _iso(utcnow())}
+        from .commerce import add_history
+
+        add_history(order, '资料已装袋，可以自取', '请自行核对资料袋上的提取码，确认无误后取走。')
     if order_changed:
         touch(order)
+    if pickup_became_ready:
+        from .growth import notify_pickup_ready
+
+        notify_pickup_ready(db, order)
     if status_changed:
         from .growth import notify_order_event
         notify_order_event(db,order,'STATUS_UPDATED')
@@ -1144,7 +1158,7 @@ def retry_order_identification(order_id: str, db=Depends(get_db), actor: Actor =
     require_admin(actor, 'production.manage')
     order = lock(db, Order, order_id)
     _require_production_open(db, order)
-    if order.status not in ('PENDING_PRINT', 'READY_FOR_DELIVERY'):
+    if order.status not in PRODUCTION_STATUSES:
         raise DomainError('INVALID_ORDER_STATE', '当前订单不能重新生成识别页', 409)
     job = db.scalar(select(Job).where(
         Job.kind == JOB_KIND, Job.business_key == f'order-identification:{order_id}',
@@ -1266,7 +1280,7 @@ def create_print_attempt(
         identification=identification,
     )
     _require_production_open(db, order)
-    if order.status != 'PENDING_PRINT' and not (identification and order.status == 'READY_FOR_DELIVERY'):
+    if order.status != 'PENDING_PRINT' and not (identification and order.status in ('READY_FOR_DELIVERY', 'READY_FOR_PICKUP')):
         raise DomainError('PRODUCTION_COMPLETE', '订单已完成装袋，请先撤回装袋再重新打印', 409, {'status': order.status})
     if not _task_is_current(db, order, task):
         raise DomainError('STALE_PRINT_TASK', '打印任务属于旧内容版本或已失效', 409)
@@ -1827,7 +1841,8 @@ def pack_order(
     packing.data = data
     touch(packing)
     order.packing_status = 'PACKED'
-    order.status = 'READY_FOR_DELIVERY'
+    if order.fulfillment_method == 'DELIVERY':
+        order.status = 'READY_FOR_DELIVERY'
     touch(order)
     refresh_production(db, order)
     audit(
@@ -2044,7 +2059,7 @@ def apply_correction(
     packing.data = data
     touch(packing)
     order.packing_status = 'READY'
-    if order.status == 'READY_FOR_DELIVERY':
+    if order.status in ('READY_FOR_DELIVERY', 'READY_FOR_PICKUP'):
         order.status = 'PENDING_PRINT'
     touch(order)
     refresh_production(db, order)

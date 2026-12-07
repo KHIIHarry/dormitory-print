@@ -435,6 +435,24 @@ export interface paths {
         patch: operations["update_contact_config_api_v1_admin_config_contact_patch"];
         trace?: never;
     };
+    "/admin/config/fulfillment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Fulfillment Settings */
+        get: operations["get_fulfillment_settings_api_v1_admin_config_fulfillment_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Fulfillment Settings */
+        patch: operations["update_fulfillment_settings_api_v1_admin_config_fulfillment_patch"];
+        trace?: never;
+    };
     "/admin/config/mail": {
         parameters: {
             query?: never;
@@ -2021,6 +2039,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/reports/business": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Business Report */
+        get: operations["business_report_api_v1_admin_reports_business_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/reports/payroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payroll Report */
+        get: operations["payroll_report_api_v1_admin_reports_payroll_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/slots": {
         parameters: {
             query?: never;
@@ -2838,6 +2890,40 @@ export interface paths {
         put?: never;
         /** Courier Proof */
         post: operations["courier_proof_api_v1_courier_orders__order_id__proof_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courier/pickups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Courier Pickups */
+        get: operations["courier_pickups_api_v1_courier_pickups_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courier/pickups/{order_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Courier Pickup */
+        post: operations["confirm_courier_pickup_api_v1_courier_pickups__order_id__confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3883,40 +3969,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/reports/business": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Business Report */
-        get: operations["business_report_api_v1_admin_reports_business_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/reports/payroll": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Payroll Report */
-        get: operations["payroll_report_api_v1_admin_reports_payroll_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4008,6 +4060,7 @@ export interface components {
             features: components["schemas"]["ConfigFeatures"];
             /** Formats */
             formats: string[];
+            fulfillment: components["schemas"]["FulfillmentView"];
             /** Guide */
             guide: string;
             /** Locationmaxaccuracymeters */
@@ -4154,6 +4207,11 @@ export interface components {
             emails?: components["schemas"]["OrderEmailView"][];
             /** Files */
             files: components["schemas"]["FileView"][];
+            /**
+             * Fulfillmentmethod
+             * @enum {string}
+             */
+            fulfillmentMethod: "DELIVERY" | "PICKUP";
             /** History */
             history: components["schemas"]["HistoryView"][];
             /** Id */
@@ -4163,7 +4221,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /** Locationid */
-            locationId: string;
+            locationId: string | null;
             locationSnapshot?: components["schemas"]["OrderLocationSnapshot"] | null;
             /** Nickname */
             nickname: string;
@@ -4186,6 +4244,7 @@ export interface components {
             phone: string;
             /** Pickupcode */
             pickupCode: string;
+            pickupSnapshot?: components["schemas"]["PickupLocationView"] | null;
             /** Priority */
             priority: boolean;
             proof?: components["schemas"]["app__commerce__ProofView"] | null;
@@ -4195,24 +4254,21 @@ export interface components {
             /** Refundedcents */
             refundedCents: number;
             /** Requestedslotid */
-            requestedSlotId: string;
+            requestedSlotId: string | null;
             settlement?: components["schemas"]["SettlementView"] | null;
             /** Slotid */
-            slotId: string;
+            slotId: string | null;
             /** Slotproposal */
             slotProposal?: {
                 [key: string]: unknown;
             } | null;
-            /**
-             * Slotstatus
-             * @enum {string}
-             */
-            slotStatus: "REQUESTED" | "CONFIRMED";
+            /** Slotstatus */
+            slotStatus: ("REQUESTED" | "CONFIRMED") | null;
             /**
              * Status
              * @enum {string}
              */
-            status: "PENDING_CONFIRMATION" | "PENDING_PRINT" | "READY_FOR_DELIVERY" | "DELIVERING" | "DELIVERED" | "CANCELLED" | "DELIVERY_EXCEPTION";
+            status: "PENDING_CONFIRMATION" | "PENDING_PRINT" | "READY_FOR_DELIVERY" | "DELIVERING" | "DELIVERED" | "CANCELLED" | "DELIVERY_EXCEPTION" | "READY_FOR_PICKUP" | "PICKED_UP";
             supplementary?: components["schemas"]["SupplementarySummaryDTO"] | null;
             /** Totalcents */
             totalCents: number;
@@ -4967,6 +5023,120 @@ export interface components {
             /** Purpose */
             purpose: string;
         };
+        /** BusinessReport */
+        BusinessReport: {
+            /**
+             * Cumulativebalancecents
+             * @description Lifetime cash balance, including undated legacy archives.
+             */
+            cumulativeBalanceCents: number;
+            /**
+             * Heatmap
+             * @description Monday to Sunday, each with bins 00–08, 08–12, 12–18, 18–24 Shanghai time.
+             */
+            heatmap: number[][];
+            /**
+             * Legacyarchivecount
+             * @description Archived orders for which dated cash facts are unavailable.
+             */
+            legacyArchiveCount: number;
+            /** Month */
+            month: string | null;
+            /**
+             * Paperunitcostcents
+             * @description Weighted recorded procurement cost in cents per sheet.
+             */
+            paperUnitCostCents: number | null;
+            /** Rows */
+            rows: components["schemas"]["BusinessRow"][];
+            /** Year */
+            year: number;
+        };
+        /** BusinessRow */
+        BusinessRow: {
+            /**
+             * Bwfaces
+             * @default 0
+             */
+            bwFaces: number;
+            /**
+             * Cancelledorders
+             * @default 0
+             */
+            cancelledOrders: number;
+            /**
+             * Colorfaces
+             * @default 0
+             */
+            colorFaces: number;
+            /**
+             * Completedorders
+             * @default 0
+             */
+            completedOrders: number;
+            /**
+             * Inkcents
+             * @default 0
+             */
+            inkCents: number;
+            /**
+             * Orders
+             * @default 0
+             */
+            orders: number;
+            /**
+             * Othercents
+             * @default 0
+             */
+            otherCents: number;
+            /**
+             * Paidwagescents
+             * @default 0
+             */
+            paidWagesCents: number;
+            /**
+             * Papercents
+             * @default 0
+             */
+            paperCents: number;
+            /**
+             * Period
+             * @description Asia/Shanghai month (YYYY-MM) or day (YYYY-MM-DD).
+             */
+            period: string;
+            /**
+             * Printrevenuecents
+             * @description Net paid print-line revenue attributed to first successful production. Null when a required payment, quote or refund allocation cannot be verified.
+             * @default 0
+             */
+            printRevenueCents: number | null;
+            /**
+             * Processingorders
+             * @default 0
+             */
+            processingOrders: number;
+            /**
+             * Receivedcents
+             * @default 0
+             */
+            receivedCents: number;
+            /**
+             * Refundcents
+             * @default 0
+             */
+            refundCents: number;
+            /**
+             * Reprintfaces
+             * @description Already included in the black or color face totals.
+             * @default 0
+             */
+            reprintFaces: number;
+            /**
+             * Sheets
+             * @default 0
+             */
+            sheets: number;
+        };
         /** ByteRange */
         ByteRange: {
             /** End */
@@ -5444,6 +5614,7 @@ export interface components {
         ConfigSectionsView: {
             announcement?: components["schemas"]["AnnouncementConfigView"];
             contact?: components["schemas"]["ContactConfigView"];
+            fulfillment?: components["schemas"]["FulfillmentSettingsView"];
             photo?: components["schemas"]["PhotoConfigView"];
             prices?: components["schemas"]["PricesConfigView"];
             retention?: components["schemas"]["RetentionConfigView"];
@@ -5656,6 +5827,46 @@ export interface components {
             reason: string;
             /** Type */
             type: string;
+        };
+        /** CourierPickupConfirm */
+        CourierPickupConfirm: {
+            /** Expectedversion */
+            expectedVersion: number;
+        };
+        /** CourierPickupList */
+        CourierPickupList: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Items */
+            items: components["schemas"]["CourierPickupOrderView"][];
+            /** Nextcursor */
+            nextCursor?: string | null;
+        };
+        /** CourierPickupOrderView */
+        CourierPickupOrderView: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Filecount */
+            fileCount: number;
+            /** Id */
+            id: string;
+            /** Pickedupat */
+            pickedUpAt?: string | null;
+            /** Pickupcode */
+            pickupCode: string;
+            pickupSnapshot: components["schemas"]["PickupLocationView"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "READY_FOR_PICKUP" | "PICKED_UP";
+            /** Version */
+            version: number;
         };
         /** Crop */
         Crop: {
@@ -6183,6 +6394,41 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** DetailItem */
+        DetailItem: {
+            /** Amountcents */
+            amountCents: number;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Occurredat
+             * Format: date-time
+             */
+            occurredAt: string;
+            /** Period */
+            period: string;
+            /** Settledat */
+            settledAt?: string | null;
+        };
+        /** DetailPage */
+        DetailPage: {
+            /** Items */
+            items: components["schemas"]["DetailItem"][];
+            /** Page */
+            page: number;
+            /**
+             * Pagesize
+             * @default 20
+             */
+            pageSize: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+        };
         /** DiscountAllocation */
         DiscountAllocation: {
             /** Amountcents */
@@ -6394,6 +6640,12 @@ export interface components {
             /** Requestid */
             requestId: string;
         };
+        /** Envelope[BusinessReport] */
+        Envelope_BusinessReport_: {
+            data: components["schemas"]["BusinessReport"];
+            /** Requestid */
+            requestId: string;
+        };
         /** Envelope[CampaignDTO] */
         Envelope_CampaignDTO_: {
             data: components["schemas"]["CampaignDTO"];
@@ -6463,6 +6715,18 @@ export interface components {
         /** Envelope[CourierBatchDetailView] */
         Envelope_CourierBatchDetailView_: {
             data: components["schemas"]["CourierBatchDetailView"];
+            /** Requestid */
+            requestId: string;
+        };
+        /** Envelope[CourierPickupList] */
+        Envelope_CourierPickupList_: {
+            data: components["schemas"]["CourierPickupList"];
+            /** Requestid */
+            requestId: string;
+        };
+        /** Envelope[CourierPickupOrderView] */
+        Envelope_CourierPickupOrderView_: {
+            data: components["schemas"]["CourierPickupOrderView"];
             /** Requestid */
             requestId: string;
         };
@@ -6577,6 +6841,12 @@ export interface components {
         /** Envelope[FinanceSummary] */
         Envelope_FinanceSummary_: {
             data: components["schemas"]["FinanceSummary"];
+            /** Requestid */
+            requestId: string;
+        };
+        /** Envelope[FulfillmentSettingsView] */
+        Envelope_FulfillmentSettingsView_: {
+            data: components["schemas"]["FulfillmentSettingsView"];
             /** Requestid */
             requestId: string;
         };
@@ -6709,6 +6979,12 @@ export interface components {
         /** Envelope[PasswordChangedResult] */
         Envelope_PasswordChangedResult_: {
             data: components["schemas"]["PasswordChangedResult"];
+            /** Requestid */
+            requestId: string;
+        };
+        /** Envelope[PayrollReport] */
+        Envelope_PayrollReport_: {
+            data: components["schemas"]["PayrollReport"];
             /** Requestid */
             requestId: string;
         };
@@ -7244,6 +7520,44 @@ export interface components {
             paperUnitYuan: string | null;
             /** Refundcents */
             refundCents: number;
+        };
+        /** FulfillmentPatch */
+        FulfillmentPatch: {
+            /** Acceptingorders */
+            acceptingOrders: boolean;
+            /** Deliveryenabled */
+            deliveryEnabled: boolean;
+            /** Expectedversion */
+            expectedVersion: number;
+            pickup: components["schemas"]["PickupLocationInput"];
+            /** Pickupenabled */
+            pickupEnabled: boolean;
+        };
+        /** FulfillmentSettingsView */
+        FulfillmentSettingsView: {
+            /** Acceptingorders */
+            acceptingOrders: boolean;
+            /** Deliveryenabled */
+            deliveryEnabled: boolean;
+            pickup: components["schemas"]["PickupLocationView"];
+            /** Pickupavailable */
+            pickupAvailable: boolean;
+            /** Pickupenabled */
+            pickupEnabled: boolean;
+            /** Version */
+            version: number;
+        };
+        /** FulfillmentView */
+        FulfillmentView: {
+            /** Acceptingorders */
+            acceptingOrders: boolean;
+            /** Deliveryenabled */
+            deliveryEnabled: boolean;
+            pickup: components["schemas"]["PickupLocationView"];
+            /** Pickupavailable */
+            pickupAvailable: boolean;
+            /** Pickupenabled */
+            pickupEnabled: boolean;
         };
         /** GrantableAccountList */
         GrantableAccountList: {
@@ -8085,8 +8399,14 @@ export interface components {
              * @default
              */
             customerNote: string;
+            /**
+             * Fulfillmentmethod
+             * @default DELIVERY
+             * @enum {string}
+             */
+            fulfillmentMethod: "DELIVERY" | "PICKUP";
             /** Locationid */
-            locationId: string;
+            locationId?: string | null;
             /** Preparationid */
             preparationId: string;
             /** Previewacks */
@@ -8094,7 +8414,7 @@ export interface components {
             /** Quoteid */
             quoteId: string;
             /** Slotid */
-            slotId: string;
+            slotId?: string | null;
         };
         /** OrderView */
         OrderView: {
@@ -8151,6 +8471,11 @@ export interface components {
             }[];
             /** Files */
             files: components["schemas"]["FileView"][];
+            /**
+             * Fulfillmentmethod
+             * @enum {string}
+             */
+            fulfillmentMethod: "DELIVERY" | "PICKUP";
             /** History */
             history: components["schemas"]["HistoryView"][];
             /** Id */
@@ -8160,7 +8485,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /** Locationid */
-            locationId: string;
+            locationId: string | null;
             locationSnapshot?: components["schemas"]["OrderLocationSnapshot"] | null;
             /** Nickname */
             nickname: string;
@@ -8183,6 +8508,7 @@ export interface components {
             phone: string;
             /** Pickupcode */
             pickupCode: string;
+            pickupSnapshot?: components["schemas"]["PickupLocationView"] | null;
             /** Priority */
             priority: boolean;
             proof?: components["schemas"]["app__commerce__ProofView"] | null;
@@ -8192,24 +8518,21 @@ export interface components {
             /** Refundedcents */
             refundedCents: number;
             /** Requestedslotid */
-            requestedSlotId: string;
+            requestedSlotId: string | null;
             settlement?: components["schemas"]["SettlementView"] | null;
             /** Slotid */
-            slotId: string;
+            slotId: string | null;
             /** Slotproposal */
             slotProposal?: {
                 [key: string]: unknown;
             } | null;
-            /**
-             * Slotstatus
-             * @enum {string}
-             */
-            slotStatus: "REQUESTED" | "CONFIRMED";
+            /** Slotstatus */
+            slotStatus: ("REQUESTED" | "CONFIRMED") | null;
             /**
              * Status
              * @enum {string}
              */
-            status: "PENDING_CONFIRMATION" | "PENDING_PRINT" | "READY_FOR_DELIVERY" | "DELIVERING" | "DELIVERED" | "CANCELLED" | "DELIVERY_EXCEPTION";
+            status: "PENDING_CONFIRMATION" | "PENDING_PRINT" | "READY_FOR_DELIVERY" | "DELIVERING" | "DELIVERED" | "CANCELLED" | "DELIVERY_EXCEPTION" | "READY_FOR_PICKUP" | "PICKED_UP";
             supplementary?: components["schemas"]["SupplementarySummaryDTO"] | null;
             /** Totalcents */
             totalCents: number;
@@ -8340,6 +8663,28 @@ export interface components {
              */
             production: boolean;
         };
+        /** PayrollReport */
+        PayrollReport: {
+            detail: components["schemas"]["DetailPage"];
+            /** Employees */
+            employees: components["schemas"]["ReportEmployee"][];
+            /** Month */
+            month: string | null;
+            /** Needsconfigurationcount */
+            needsConfigurationCount: number;
+            /**
+             * Range
+             * @enum {string}
+             */
+            range: "period" | "all";
+            /** Rows */
+            rows: components["schemas"]["TrendRow"][];
+            /** Staff */
+            staff: components["schemas"]["ReportStaff"][];
+            totals: components["schemas"]["WageTotals"];
+            /** Year */
+            year: number;
+        };
         /**
          * PayrollStaffDTO
          * @description Minimal authorized payroll picker row; never exposes staff PII.
@@ -8443,6 +8788,45 @@ export interface components {
              * @default 1
              */
             zoom: number;
+        };
+        /** PickupLocationInput */
+        PickupLocationInput: {
+            /**
+             * Address
+             * @default
+             */
+            address: string;
+            /**
+             * Hours
+             * @default
+             */
+            hours: string;
+            /** Locationid */
+            locationId?: string | null;
+            /** Photoassetid */
+            photoAssetId?: string | null;
+        };
+        /** PickupLocationView */
+        PickupLocationView: {
+            /**
+             * Address
+             * @default
+             */
+            address: string;
+            /**
+             * Hours
+             * @default
+             */
+            hours: string;
+            /** Locationid */
+            locationId?: string | null;
+            /** Photoassetid */
+            photoAssetId?: string | null;
+            /**
+             * Photourl
+             * @default
+             */
+            photoUrl: string;
         };
         /** PolicyCatalogDTO */
         PolicyCatalogDTO: {
@@ -8589,6 +8973,8 @@ export interface components {
             expectedOrderVersion?: number | null;
             /** Files */
             files: (components["schemas"]["DocumentInput"] | components["schemas"]["PhotoInput"])[];
+            /** Fulfillmentmethod */
+            fulfillmentMethod?: ("DELIVERY" | "PICKUP") | null;
             promotionIntent?: components["schemas"]["PromotionIntent"] | null;
             /** Replacesorderid */
             replacesOrderId?: string | null;
@@ -9150,6 +9536,7 @@ export interface components {
             features: components["schemas"]["ConfigFeatures"];
             /** Formats */
             formats: string[];
+            fulfillment: components["schemas"]["FulfillmentView"];
             /** Guide */
             guide: string;
             /** Locationmaxaccuracymeters */
@@ -9243,6 +9630,12 @@ export interface components {
              * Format: date-time
              */
             expiresAt: string;
+            /**
+             * Fulfillmentmethod
+             * @default DELIVERY
+             * @enum {string}
+             */
+            fulfillmentMethod: "DELIVERY" | "PICKUP";
             /** Id */
             id: string;
             /** Lines */
@@ -9375,6 +9768,40 @@ export interface components {
             /** Expectedversion */
             expectedVersion: number;
         };
+        /** ReportEmployee */
+        ReportEmployee: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** ReportStaff */
+        ReportStaff: {
+            /**
+             * Duecents
+             * @default 0
+             */
+            dueCents: number;
+            /** Id */
+            id: string;
+            /**
+             * Lifetimepaidcents
+             * @default 0
+             */
+            lifetimePaidCents: number;
+            /** Name */
+            name: string;
+            /**
+             * Paidcents
+             * @default 0
+             */
+            paidCents: number;
+            /**
+             * Unpaidcents
+             * @default 0
+             */
+            unpaidCents: number;
+        };
         /** ReprintInput */
         ReprintInput: {
             /** Expectedversion */
@@ -9439,6 +9866,8 @@ export interface components {
         };
         /** RequoteInput */
         RequoteInput: {
+            /** Fulfillmentmethod */
+            fulfillmentMethod?: ("DELIVERY" | "PICKUP") | null;
             promotionIntent?: components["schemas"]["PromotionIntent"] | null;
         };
         /** ResendVerificationInput */
@@ -9576,8 +10005,14 @@ export interface components {
             customerNote: string;
             /** Expectedversion */
             expectedVersion: number;
+            /**
+             * Fulfillmentmethod
+             * @default DELIVERY
+             * @enum {string}
+             */
+            fulfillmentMethod: "DELIVERY" | "PICKUP";
             /** Locationid */
-            locationId: string;
+            locationId?: string | null;
             /** Preparationid */
             preparationId: string;
             /** Previewacks */
@@ -9585,7 +10020,7 @@ export interface components {
             /** Quoteid */
             quoteId: string;
             /** Slotid */
-            slotId: string;
+            slotId?: string | null;
         };
         /** RevokeResult */
         RevokeResult: {
@@ -10693,6 +11128,26 @@ export interface components {
              */
             reason: string;
         };
+        /** TrendRow */
+        TrendRow: {
+            /**
+             * Duecents
+             * @default 0
+             */
+            dueCents: number;
+            /**
+             * Paidcents
+             * @default 0
+             */
+            paidCents: number;
+            /** Period */
+            period: string;
+            /**
+             * Unpaidcents
+             * @default 0
+             */
+            unpaidCents: number;
+        };
         /** UploadSessionComplete */
         UploadSessionComplete: {
             /** Sha256 */
@@ -10713,7 +11168,7 @@ export interface components {
              * @default PRINT_SOURCE
              * @enum {string}
              */
-            purpose: "PRINT_SOURCE" | "PRINT_NORMALIZED" | "PRINT_FINAL" | "PRINT_REPRINT" | "PUBLIC_WECHAT_QR" | "PUBLIC_IDENTIFICATION_QR" | "PUBLIC_MAP" | "DELIVERY_PROOF";
+            purpose: "PRINT_SOURCE" | "PRINT_NORMALIZED" | "PRINT_FINAL" | "PRINT_REPRINT" | "PUBLIC_WECHAT_QR" | "PUBLIC_IDENTIFICATION_QR" | "PUBLIC_MAP" | "PUBLIC_PICKUP_PHOTO" | "DELIVERY_PROOF";
             /** Sha256 */
             sha256: string;
             /** Totalbytes */
@@ -10929,6 +11384,29 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** WageTotals */
+        WageTotals: {
+            /**
+             * Duecents
+             * @default 0
+             */
+            dueCents: number;
+            /**
+             * Lifetimepaidcents
+             * @default 0
+             */
+            lifetimePaidCents: number;
+            /**
+             * Paidcents
+             * @default 0
+             */
+            paidCents: number;
+            /**
+             * Unpaidcents
+             * @default 0
+             */
+            unpaidCents: number;
+        };
         /** WorkflowConfigView */
         WorkflowConfigView: {
             /** Locationmaxaccuracymeters */
@@ -10939,8 +11417,9 @@ export interface components {
             orderIdentificationDefaultWebsiteUrl: string;
             /** Orderidentificationenabled */
             orderIdentificationEnabled?: boolean | null;
-            /** Orderidentificationwebsiteurl */
+            /** Orderidentificationqrassetid */
             orderIdentificationQrAssetId?: string | null;
+            /** Orderidentificationwebsiteurl */
             orderIdentificationWebsiteUrl?: string | null;
             pauses?: components["schemas"]["PauseConfig"] | null;
             /** Quoteminutes */
@@ -10962,8 +11441,9 @@ export interface components {
             locationMaxAgeSeconds?: number | null;
             /** Orderidentificationenabled */
             orderIdentificationEnabled?: boolean | null;
-            /** Orderidentificationwebsiteurl */
+            /** Orderidentificationqrassetid */
             orderIdentificationQrAssetId?: string | null;
+            /** Orderidentificationwebsiteurl */
             orderIdentificationWebsiteUrl?: string | null;
             pauses?: components["schemas"]["PauseConfig"] | null;
             /** Shortcodelength */
@@ -11219,7 +11699,7 @@ export interface components {
          * @description 前端兼容别名。复制自实际 OrderView.status 的枚举值，并非独立后端 DTO。
          * @enum {string}
          */
-        OrderStatus: "PENDING_CONFIRMATION" | "PENDING_PRINT" | "READY_FOR_DELIVERY" | "DELIVERING" | "DELIVERED" | "CANCELLED" | "DELIVERY_EXCEPTION";
+        OrderStatus: "PENDING_CONFIRMATION" | "PENDING_PRINT" | "READY_FOR_DELIVERY" | "DELIVERING" | "DELIVERED" | "CANCELLED" | "DELIVERY_EXCEPTION" | "READY_FOR_PICKUP" | "PICKED_UP";
         /** @description 前端兼容别名，实际后端恢复模板请求体为 MailReasonInput；仅保留类型导入兼容，不对应独立路由。 */
         TemplateRestoreInput: components["schemas"]["MailReasonInput"];
         /** @description 前端兼容别名，仅用于已发布前端导出表单的类型导入；实际后端请求体是 PromotionExportCreate / ExportCreate。filters 复制自实际 PromotionExportFilters。 */
@@ -11247,266 +11727,6 @@ export interface components {
             fields: string[];
             /** Reason */
             reason: string;
-        };
-        /** Envelope[BusinessReport] */
-        Envelope_BusinessReport_: {
-            data: components["schemas"]["BusinessReport"];
-            /** Requestid */
-            requestId: string;
-        };
-        /** BusinessReport */
-        BusinessReport: {
-            /**
-             * Cumulativebalancecents
-             * @description Lifetime cash balance, including undated legacy archives.
-             */
-            cumulativeBalanceCents: number;
-            /**
-             * Heatmap
-             * @description Monday to Sunday, each with bins 00–08, 08–12, 12–18, 18–24 Shanghai time.
-             */
-            heatmap: number[][];
-            /**
-             * Legacyarchivecount
-             * @description Archived orders for which dated cash facts are unavailable.
-             */
-            legacyArchiveCount: number;
-            /** Month */
-            month: string | null;
-            /**
-             * Paperunitcostcents
-             * @description Weighted recorded procurement cost in cents per sheet.
-             */
-            paperUnitCostCents: number | null;
-            /** Rows */
-            rows: components["schemas"]["BusinessRow"][];
-            /** Year */
-            year: number;
-        };
-        /** BusinessRow */
-        BusinessRow: {
-            /**
-             * Bwfaces
-             * @default 0
-             */
-            bwFaces: number;
-            /**
-             * Cancelledorders
-             * @default 0
-             */
-            cancelledOrders: number;
-            /**
-             * Colorfaces
-             * @default 0
-             */
-            colorFaces: number;
-            /**
-             * Completedorders
-             * @default 0
-             */
-            completedOrders: number;
-            /**
-             * Inkcents
-             * @default 0
-             */
-            inkCents: number;
-            /**
-             * Orders
-             * @default 0
-             */
-            orders: number;
-            /**
-             * Othercents
-             * @default 0
-             */
-            otherCents: number;
-            /**
-             * Paidwagescents
-             * @default 0
-             */
-            paidWagesCents: number;
-            /**
-             * Papercents
-             * @default 0
-             */
-            paperCents: number;
-            /**
-             * Period
-             * @description Asia/Shanghai month (YYYY-MM) or day (YYYY-MM-DD).
-             */
-            period: string;
-            /**
-             * Printrevenuecents
-             * @description Net paid print-line revenue attributed to first successful production. Null when a required payment, quote or refund allocation cannot be verified.
-             * @default 0
-             */
-            printRevenueCents: number | null;
-            /**
-             * Processingorders
-             * @default 0
-             */
-            processingOrders: number;
-            /**
-             * Receivedcents
-             * @default 0
-             */
-            receivedCents: number;
-            /**
-             * Refundcents
-             * @default 0
-             */
-            refundCents: number;
-            /**
-             * Reprintfaces
-             * @description Already included in the black or color face totals.
-             * @default 0
-             */
-            reprintFaces: number;
-            /**
-             * Sheets
-             * @default 0
-             */
-            sheets: number;
-        };
-        /** Envelope[PayrollReport] */
-        Envelope_PayrollReport_: {
-            data: components["schemas"]["PayrollReport"];
-            /** Requestid */
-            requestId: string;
-        };
-        /** PayrollReport */
-        PayrollReport: {
-            detail: components["schemas"]["DetailPage"];
-            /** Employees */
-            employees: components["schemas"]["ReportEmployee"][];
-            /** Month */
-            month: string | null;
-            /** Needsconfigurationcount */
-            needsConfigurationCount: number;
-            /**
-             * Range
-             * @enum {string}
-             */
-            range: "period" | "all";
-            /** Rows */
-            rows: components["schemas"]["TrendRow"][];
-            /** Staff */
-            staff: components["schemas"]["ReportStaff"][];
-            totals: components["schemas"]["WageTotals"];
-            /** Year */
-            year: number;
-        };
-        /** DetailPage */
-        DetailPage: {
-            /** Items */
-            items: components["schemas"]["DetailItem"][];
-            /** Page */
-            page: number;
-            /**
-             * Pagesize
-             * @default 20
-             */
-            pageSize: number;
-            /**
-             * Total
-             * @default 0
-             */
-            total: number;
-        };
-        /** DetailItem */
-        DetailItem: {
-            /** Amountcents */
-            amountCents: number;
-            /** Id */
-            id: string;
-            /** Kind */
-            kind: string;
-            /**
-             * Occurredat
-             * Format: date-time
-             */
-            occurredAt: string;
-            /** Period */
-            period: string;
-            /** Settledat */
-            settledAt?: string | null;
-        };
-        /** ReportEmployee */
-        ReportEmployee: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-        };
-        /** TrendRow */
-        TrendRow: {
-            /**
-             * Duecents
-             * @default 0
-             */
-            dueCents: number;
-            /**
-             * Paidcents
-             * @default 0
-             */
-            paidCents: number;
-            /** Period */
-            period: string;
-            /**
-             * Unpaidcents
-             * @default 0
-             */
-            unpaidCents: number;
-        };
-        /** ReportStaff */
-        ReportStaff: {
-            /**
-             * Duecents
-             * @default 0
-             */
-            dueCents: number;
-            /** Id */
-            id: string;
-            /**
-             * Lifetimepaidcents
-             * @default 0
-             */
-            lifetimePaidCents: number;
-            /** Name */
-            name: string;
-            /**
-             * Paidcents
-             * @default 0
-             */
-            paidCents: number;
-            /**
-             * Unpaidcents
-             * @default 0
-             */
-            unpaidCents: number;
-        };
-        /** WageTotals */
-        WageTotals: {
-            /**
-             * Duecents
-             * @default 0
-             */
-            dueCents: number;
-            /**
-             * Lifetimepaidcents
-             * @default 0
-             */
-            lifetimePaidCents: number;
-            /**
-             * Paidcents
-             * @default 0
-             */
-            paidCents: number;
-            /**
-             * Unpaidcents
-             * @default 0
-             */
-            unpaidCents: number;
         };
     };
     responses: never;
@@ -13127,6 +13347,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_ContactConfigView_"];
+                };
+            };
+            /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_fulfillment_settings_api_v1_admin_config_fulfillment_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_FulfillmentSettingsView_"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_fulfillment_settings_api_v1_admin_config_fulfillment_patch: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。 */
+                "Idempotency-Key": string;
+                /** @description 必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。 */
+                "X-CSRF-Token": string;
+                /** @description 浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。 */
+                Origin?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_FulfillmentSettingsView_"];
                 };
             };
             /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */
@@ -15639,6 +15946,7 @@ export interface operations {
                 building?: string | null;
                 slot?: string | null;
                 batch?: string | null;
+                fulfillmentMethod?: ("DELIVERY" | "PICKUP") | null;
                 cursor?: string | null;
                 limit?: number;
             };
@@ -18278,6 +18586,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    business_report_api_v1_admin_reports_business_get: {
+        parameters: {
+            query: {
+                year: number;
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_BusinessReport_"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    payroll_report_api_v1_admin_reports_payroll_get: {
+        parameters: {
+            query?: {
+                year?: number | null;
+                month?: string | null;
+                staffId?: string | null;
+                range?: "period" | "all";
+                page?: number;
+                detail?: "entries" | "payments";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_PayrollReport_"];
                 };
             };
             /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
@@ -21051,6 +21445,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_dict_"];
+                };
+            };
+            /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    courier_pickups_api_v1_courier_pickups_get: {
+        parameters: {
+            query?: {
+                status?: ("READY_FOR_PICKUP" | "PICKED_UP") | null;
+                q?: string;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_CourierPickupList_"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    confirm_courier_pickup_api_v1_courier_pickups__order_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。 */
+                "Idempotency-Key": string;
+                /** @description 必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。 */
+                "X-CSRF-Token": string;
+                /** @description 浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。 */
+                Origin?: string;
+            };
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourierPickupConfirm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_CourierPickupOrderView_"];
                 };
             };
             /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */
@@ -24245,92 +24742,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    business_report_api_v1_admin_reports_business_get: {
-        parameters: {
-            query: {
-                year: number;
-                month?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Envelope_BusinessReport_"];
-                };
-            };
-            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    payroll_report_api_v1_admin_reports_payroll_get: {
-        parameters: {
-            query?: {
-                year?: number | null;
-                month?: string | null;
-                staffId?: string | null;
-                range?: "period" | "all";
-                page?: number;
-                detail?: "entries" | "payments";
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Envelope_PayrollReport_"];
                 };
             };
             /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */

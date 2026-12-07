@@ -49,6 +49,131 @@
   font-variant-numeric: tabular-nums;
 }
 
+.checkout-fulfillment-methods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.checkout-method-option,
+.checkout-method-single {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  color: var(--ink);
+  letter-spacing: normal;
+}
+.checkout-method-option {
+  align-items: flex-start;
+  min-height: 60px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  text-align: left;
+}
+.checkout-method-single {
+  grid-column: 1 / -1;
+}
+.checkout-method-option[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--cream);
+}
+.checkout-method-option:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.checkout-method-option > svg,
+.checkout-method-single > svg,
+.pickup-location-row > svg,
+.order-pickup-meta > svg {
+  flex: none;
+  color: var(--primary);
+}
+.checkout-method-option > svg {
+  margin-top: 1px;
+}
+.checkout-method-option > span {
+  flex: 1;
+  min-width: 0;
+}
+.checkout-method-option strong,
+.checkout-method-option small,
+.pickup-location-row small {
+  display: block;
+}
+.checkout-method-option small,
+.pickup-location-row small {
+  color: #6f6155;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pickup-location {
+  min-width: 0;
+}
+.pickup-location-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.pickup-location-row > div {
+  min-width: 0;
+}
+.pickup-location-row > svg {
+  margin-top: 2px;
+}
+.pickup-location .map-controls > button {
+  width: 44px;
+  height: 44px;
+}
+.pickup-location-photo {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: 300px;
+  margin-top: 12px;
+  object-fit: contain;
+  border-radius: 12px;
+  background: var(--cream);
+}
+.pickup-location-instructions {
+  margin: 12px 0 0;
+  color: #6f6155;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.pickup-location-instructions + .campus-map {
+  margin-top: 14px;
+}
+.order-meta .order-pickup-meta {
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
+}
+.order-pickup-meta > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.order-list-toolbar .tabs > button {
+  min-width: 44px;
+}
+@media (max-width: 374px) {
+  .checkout-method-option {
+    padding-inline: 8px;
+  }
+  .checkout-method-option > svg:first-child {
+    display: none;
+  }
+}
+
 .final-preview-confirm {
   width: 100%;
   margin-top: 16px;

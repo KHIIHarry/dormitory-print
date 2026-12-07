@@ -265,6 +265,7 @@ class Order(Entity, Base):
     guest_access_version: Mapped[int] = mapped_column(Integer, default=1, server_default='1', nullable=False)
     pickup_code: Mapped[str] = mapped_column(String(20), unique=True)
     status: Mapped[str] = mapped_column(String(32), default='PENDING_CONFIRMATION', index=True)
+    fulfillment_method: Mapped[str] = mapped_column(String(8), default='DELIVERY', server_default='DELIVERY', nullable=False)
     content_revision: Mapped[int] = mapped_column(Integer, default=1)
     preparation_id: Mapped[str] = mapped_column(ForeignKey('preparations.id'))
     quote_id: Mapped[str] = mapped_column(ForeignKey('quotes.id'))
@@ -276,8 +277,8 @@ class Order(Entity, Base):
     phone: Mapped[str] = mapped_column(String(32))
     customer_note: Mapped[str] = mapped_column(String(120), default='')
     note: Mapped[str] = mapped_column(Text, default='')
-    location_id: Mapped[str] = mapped_column(ForeignKey('delivery_locations.id'))
-    requested_slot_id: Mapped[str] = mapped_column(ForeignKey('delivery_slots.id'))
+    location_id: Mapped[str | None] = mapped_column(ForeignKey('delivery_locations.id'))
+    requested_slot_id: Mapped[str | None] = mapped_column(ForeignKey('delivery_slots.id'))
     confirmed_slot_id: Mapped[str | None] = mapped_column(ForeignKey('delivery_slots.id'))
     actual_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     refund_locked: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -289,7 +290,15 @@ class Order(Entity, Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     purge_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     data: Mapped[dict] = mapped_column(J, default=dict)
-    __table_args__ = (CheckConstraint('total_cents >= 0 AND cash_received_cents >= 0 AND refunded_cents >= 0 AND refunded_cents <= cash_received_cents'),)
+    __table_args__ = (
+        CheckConstraint('total_cents >= 0 AND cash_received_cents >= 0 AND refunded_cents >= 0 AND refunded_cents <= cash_received_cents'),
+        CheckConstraint(
+            "(fulfillment_method = 'DELIVERY' AND location_id IS NOT NULL AND requested_slot_id IS NOT NULL) OR "
+            "(fulfillment_method = 'PICKUP' AND location_id IS NULL AND requested_slot_id IS NULL AND confirmed_slot_id IS NULL)",
+            name='ck_orders_fulfillment_fields',
+        ),
+        Index('ix_orders_fulfillment_status', 'fulfillment_method', 'status'),
+    )
 
 
 class OrderRevision(Entity, Base):

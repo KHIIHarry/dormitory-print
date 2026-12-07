@@ -34,6 +34,10 @@ BATCH_CHANGE = '{{batchChange}}'
 DELIVERY_DATE = '{{deliveryDate}}'
 DELIVERY_SLOT = '{{deliverySlot}}'
 DELIVERY_LOCATION = '{{deliveryLocation}}'
+FULFILLMENT_DETAIL = '{{fulfillmentDetail}}'
+FULFILLMENT_NEXT_STEP = '{{fulfillmentNextStep}}'
+PICKUP_ADDRESS = '{{pickupAddress}}'
+PICKUP_HOURS = '{{pickupHours}}'
 CHANGE_TYPE = '{{changeType}}'
 ORIGINAL_WINDOW = '{{originalWindow}}'
 NEW_WINDOW = '{{newWindow}}'
@@ -344,9 +348,10 @@ def _admin_order_created() -> str:
             ('订单金额', ORDER_AMOUNT),
             ('客户昵称', CUSTOMER_NICKNAME),
             ('联系电话', CUSTOMER_PHONE),
+            ('领取方式', FULFILLMENT_DETAIL),
         ])
         + _note('联系客户',
-                '请留意添加客户微信，确认文件细节与配送安排；电话仅用于必要联系。')
+                '请留意添加客户微信，确认文件细节与领取安排；电话仅用于必要联系。')
         + _button('查看订单', ORDER_LINK)
         + _fallback(ORDER_LINK)
     )
@@ -382,10 +387,11 @@ def _admin_after_sale_created() -> str:
 def _payment_success() -> str:
     content = (
         _paragraph(f'{BRAND} 已确认收到订单 {ORDER_CODE} 的付款，正在安排打印。')
-        + _multi_facts([('付款金额', PAID_AMOUNT), ('订单号', ORDER_CODE)])
+        + _multi_facts([('付款金额', PAID_AMOUNT), ('订单号', ORDER_CODE),
+                        ('领取方式', FULFILLMENT_DETAIL)])
         + _button('查看订单', ORDER_LINK)
         + _fallback(ORDER_LINK)
-        + _note('接下来', '打印与配送完成后，我们会再发送一封签收确认邮件。')
+        + _note('接下来', FULFILLMENT_NEXT_STEP)
     )
     return _shell('付款成功', _eyebrow('订单动态'), '付款已确认', content,
                   _ORDER_FOOTER)
@@ -405,6 +411,19 @@ def _order_delivered() -> str:
     )
     return _shell('签收成功', _eyebrow('订单动态'), '订单已签收', content,
                   _ORDER_FOOTER)
+
+
+def _pickup_ready() -> str:
+    content = (
+        _paragraph(f'{BRAND} 已装好您的打印资料，可以前来自取。')
+        + _multi_facts([('提取码', ORDER_CODE), ('自取地点', PICKUP_ADDRESS),
+                        ('开放时间', PICKUP_HOURS)])
+        + _note('取件时', '请自行核对资料袋上的提取码，确认无误后取走。')
+        + _button('查看订单', ORDER_LINK)
+        + _fallback(ORDER_LINK)
+    )
+    return _shell('自取提醒', _eyebrow('订单动态'), '打印资料可以自取', content,
+                  '此邮件发送至订单所属账号的已验证邮箱。')
 
 
 def _delivery_updated() -> str:
@@ -511,6 +530,7 @@ _TEMPLATE_BUILDERS = {
     'COURIER_BATCH_UPDATED': _courier_batch_updated,
     'PAYMENT_SUCCESS': _payment_success,
     'ORDER_DELIVERED': _order_delivered,
+    'PICKUP_READY': _pickup_ready,
     'ACCOUNT_DELETED': _account_deleted,
     'ORDER_CREATED': _order_created,
     'ORDER_STATUS_UPDATED': _order_status,

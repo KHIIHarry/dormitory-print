@@ -15,6 +15,7 @@ const mailNames: Record<string, string> = {
   ORDER_STATUS_UPDATED: "订单状态通知",
   ORDER_DELIVERED: "送达通知",
   DELIVERY_UPDATED: "配送变更通知",
+  PICKUP_READY: "可自取通知",
   ADMIN_ORDER_CREATED: "后台下单通知",
 };
 
@@ -164,7 +165,9 @@ export function OrderEmailPanel({
                     </time>
                     {!!row.attempts && <span>尝试 {row.attempts} 次</span>}
                   </p>
-                  {row.errorClass && (
+                  {row.templateKey === "PICKUP_READY" && row.status === "NO_EMAIL" ? (
+                    <p className="muted">暂无已验证邮箱。客户仍可在订单页查看领取状态。</p>
+                  ) : row.errorClass && (
                     <p className="muted">原因：{row.errorClass}</p>
                   )}
                   {retryable && (
@@ -187,7 +190,7 @@ export function OrderEmailPanel({
       {target && (
         <Modal
           className="delivery-notice-retry-dialog"
-          title="重试配送通知"
+          title={target.kind === "PICKUP_READY" ? "重试可自取通知" : "重试配送通知"}
           onClose={() => {
             if (!busy) setTarget(null);
           }}

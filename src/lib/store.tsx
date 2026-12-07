@@ -367,8 +367,14 @@ export function Provider({ children }: { children: ReactNode }) {
               if (!owns()) return state;
               let value: unknown =
                 resource.name === "config" ? result : payload.items || result;
-              if (resource.name === "orders" && !Array.isArray(value))
-                value = [value];
+              if (resource.name === "orders") {
+                const orders = Array.isArray(value) ? value : [value];
+                value = orders.map((order: Order) => ({
+                  ...order,
+                  locationId: order.locationId ?? "",
+                  slotId: order.slotId ?? "",
+                }));
+              }
               return {
                 ...state,
                 [resource.name]:

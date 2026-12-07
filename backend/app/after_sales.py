@@ -326,6 +326,11 @@ def review_case(db,actor,case,body):
             touch(assignment)
         _refresh_affected_batches(db,affected_batches)
         order.status='PENDING_PRINT';order.packing_status='BLOCKED';order.refund_locked=False
+        if order.fulfillment_method == 'PICKUP':
+            data = dict(order.data or {})
+            data.pop('pickedUpAt', None)
+            data.pop('pickupReadyAt', None)
+            order.data = data
         case.status='REPRINTING';case.data={**case.data,'reprintTaskIds':task_ids}
         db.add(BusinessException(order_id=order.id,type='AFTER_SALE_REPRINT',reason='商家责任售后重做，完成核对后重新安排交付',blocks_delivery=True,data={'afterSaleId':case.id}))
     case.data={**case.data,'reviewReason':body.reason,'reviewedAt':utcnow().isoformat(),'reviewedBy':actor.staff_id}
@@ -356,7 +361,7 @@ def record_refund(db,actor,case,body):
     db.add(row);db.flush()
     order.refunded_cents+=body.amount_cents
     full=order.refunded_cents==order.cash_received_cents
-    if full and order.status!='DELIVERED':
+    if full and order.status not in ('DELIVERED', 'PICKED_UP'):
         slot=lock(db,DeliverySlot,order.confirmed_slot_id) if order.confirmed_slot_id else None
         order.status='CANCELLED'
         affected_batches=set()
@@ -400,9 +405,15 @@ def reprint_ready(case_id:str,body:CaseAction,db=Depends(get_db),actor:Actor=Dep
         raise DomainError('PACKING_REQUIRED','重做须全部生产及人工装袋完成',409)
     tasks=list(db.scalars(select(PrintTask).where(PrintTask.id.in_(case.data.get('reprintTaskIds',[])))))
     if not tasks or any(task.status!='COMPLETED' for task in tasks):raise DomainError('PRODUCTION_INCOMPLETE','重做任务未完成',409)
-    for exception in db.scalars(select(BusinessException).where(BusinessException.order_id==order.id,BusinessException.type=='AFTER_SALE_REPRINT',BusinessException.status=='OPEN')):
+    for exception in db.scalars(select(BusinessException).where(
+            BusinessException.order_id == order.id, BusinessException.type == 'AFTER_SALE_REPRINT',
+            BusinessException.status.in_(('OPEN', 'IN_PROGRESS')))):
         if exception.data.get('afterSaleId')==case.id:exception.status='RESOLVED';touch(exception)
     case.status='REPRINT_READY';touch(case)
+    if order.fulfillment_method == 'PICKUP':
+        from .production import refresh_production
+
+        refresh_production(db, order)
     audit(db,actor,'REPRINT_READY','AFTER_SALE',case.id,body.reason)
     return ok(case_view(case,True,db=db,actor=actor))
 
@@ -411,7 +422,13 @@ def reprint_ready(case_id:str,body:CaseAction,db=Depends(get_db),actor:Actor=Dep
 def complete_case(case_id:str,body:CaseAction,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     require_admin(actor,'production.manage');case,order=_lock_case_order(db,case_id,body.expected_version)
     proof=db.scalar(select(DeliveryProof).where(DeliveryProof.order_id==order.id,DeliveryProof.created_at>=case.created_at).order_by(DeliveryProof.created_at.desc()).limit(1))
-    if case.status!='REPRINT_READY' or order.status!='DELIVERED' or not proof:
+    if order.fulfillment_method == 'PICKUP':
+        picked_up = (order.data or {}).get('pickedUpAt')
+        fulfilled = order.status == 'PICKED_UP' and bool(
+            picked_up and datetime.fromisoformat(picked_up) >= case.created_at)
+    else:
+        fulfilled = order.status == 'DELIVERED' and proof is not None
+    if case.status != 'REPRINT_READY' or not fulfilled:
         raise DomainError('REDELIVERY_REQUIRED','免费重做尚未完成重新交付',409)
     case.status='COMPLETED';case.data={**case.data,'completedAt':utcnow().isoformat()};touch(case)
     audit(db,actor,'AFTER_SALE_COMPLETED','AFTER_SALE',case.id,body.reason)

@@ -255,6 +255,9 @@
             "title": "Formats",
             "type": "array"
           },
+          "fulfillment": {
+            "$ref": "#/components/schemas/FulfillmentView"
+          },
           "guide": {
             "title": "Guide",
             "type": "string"
@@ -420,6 +423,7 @@
           "mapVersion",
           "assetId",
           "prices",
+          "fulfillment",
           "versions",
           "version",
           "quoteMinutes",
@@ -711,6 +715,14 @@
             "title": "Files",
             "type": "array"
           },
+          "fulfillmentMethod": {
+            "enum": [
+              "DELIVERY",
+              "PICKUP"
+            ],
+            "title": "Fulfillmentmethod",
+            "type": "string"
+          },
           "history": {
             "items": {
               "$ref": "#/components/schemas/HistoryView"
@@ -735,8 +747,15 @@
             "title": "Identificationprogress"
           },
           "locationId": {
-            "title": "Locationid",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locationid"
           },
           "locationSnapshot": {
             "anyOf": [
@@ -806,6 +825,16 @@
             "title": "Pickupcode",
             "type": "string"
           },
+          "pickupSnapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PickupLocationView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "priority": {
             "title": "Priority",
             "type": "boolean"
@@ -832,8 +861,15 @@
             "type": "integer"
           },
           "requestedSlotId": {
-            "title": "Requestedslotid",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requestedslotid"
           },
           "settlement": {
             "anyOf": [
@@ -846,8 +882,15 @@
             ]
           },
           "slotId": {
-            "title": "Slotid",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slotid"
           },
           "slotProposal": {
             "anyOf": [
@@ -862,12 +905,19 @@
             "title": "Slotproposal"
           },
           "slotStatus": {
-            "enum": [
-              "REQUESTED",
-              "CONFIRMED"
+            "anyOf": [
+              {
+                "enum": [
+                  "REQUESTED",
+                  "CONFIRMED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Slotstatus",
-            "type": "string"
+            "title": "Slotstatus"
           },
           "status": {
             "enum": [
@@ -877,7 +927,9 @@
               "DELIVERING",
               "DELIVERED",
               "CANCELLED",
-              "DELIVERY_EXCEPTION"
+              "DELIVERY_EXCEPTION",
+              "READY_FOR_PICKUP",
+              "PICKED_UP"
             ],
             "title": "Status",
             "type": "string"
@@ -916,6 +968,7 @@
           "status",
           "nickname",
           "phone",
+          "fulfillmentMethod",
           "locationId",
           "slotId",
           "requestedSlotId",
@@ -4666,6 +4719,9 @@
           "contact": {
             "$ref": "#/components/schemas/ContactConfigView"
           },
+          "fulfillment": {
+            "$ref": "#/components/schemas/FulfillmentSettingsView"
+          },
           "photo": {
             "$ref": "#/components/schemas/PhotoConfigView"
           },
@@ -5283,6 +5339,116 @@
           "reason"
         ],
         "title": "CourierExceptionInput",
+        "type": "object"
+      },
+      "CourierPickupConfirm": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedVersion": {
+            "title": "Expectedversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expectedVersion"
+        ],
+        "title": "CourierPickupConfirm",
+        "type": "object"
+      },
+      "CourierPickupList": {
+        "additionalProperties": false,
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CourierPickupOrderView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          }
+        },
+        "required": [
+          "items",
+          "counts"
+        ],
+        "title": "CourierPickupList",
+        "type": "object"
+      },
+      "CourierPickupOrderView": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "fileCount": {
+            "title": "Filecount",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "pickedUpAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickedupat"
+          },
+          "pickupCode": {
+            "title": "Pickupcode",
+            "type": "string"
+          },
+          "pickupSnapshot": {
+            "$ref": "#/components/schemas/PickupLocationView"
+          },
+          "status": {
+            "enum": [
+              "READY_FOR_PICKUP",
+              "PICKED_UP"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "pickupCode",
+          "status",
+          "version",
+          "createdAt",
+          "pickupSnapshot",
+          "fileCount"
+        ],
+        "title": "CourierPickupOrderView",
         "type": "object"
       },
       "Crop": {
@@ -7745,6 +7911,42 @@
         "title": "Envelope[CourierBatchDetailView]",
         "type": "object"
       },
+      "Envelope_CourierPickupList_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CourierPickupList"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[CourierPickupList]",
+        "type": "object"
+      },
+      "Envelope_CourierPickupOrderView_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CourierPickupOrderView"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[CourierPickupOrderView]",
+        "type": "object"
+      },
       "Envelope_CustomerAccountView_": {
         "additionalProperties": false,
         "properties": {
@@ -8085,6 +8287,24 @@
           "requestId"
         ],
         "title": "Envelope[FinanceSummary]",
+        "type": "object"
+      },
+      "Envelope_FulfillmentSettingsView_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FulfillmentSettingsView"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[FulfillmentSettingsView]",
         "type": "object"
       },
       "Envelope_GrantableAccountList_": {
@@ -10017,6 +10237,110 @@
           "legacyArchiveCount"
         ],
         "title": "FinanceSummary",
+        "type": "object"
+      },
+      "FulfillmentPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptingOrders": {
+            "title": "Acceptingorders",
+            "type": "boolean"
+          },
+          "deliveryEnabled": {
+            "title": "Deliveryenabled",
+            "type": "boolean"
+          },
+          "expectedVersion": {
+            "title": "Expectedversion",
+            "type": "integer"
+          },
+          "pickup": {
+            "$ref": "#/components/schemas/PickupLocationInput"
+          },
+          "pickupEnabled": {
+            "title": "Pickupenabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "acceptingOrders",
+          "deliveryEnabled",
+          "pickupEnabled",
+          "pickup"
+        ],
+        "title": "FulfillmentPatch",
+        "type": "object"
+      },
+      "FulfillmentSettingsView": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptingOrders": {
+            "title": "Acceptingorders",
+            "type": "boolean"
+          },
+          "deliveryEnabled": {
+            "title": "Deliveryenabled",
+            "type": "boolean"
+          },
+          "pickup": {
+            "$ref": "#/components/schemas/PickupLocationView"
+          },
+          "pickupAvailable": {
+            "title": "Pickupavailable",
+            "type": "boolean"
+          },
+          "pickupEnabled": {
+            "title": "Pickupenabled",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "acceptingOrders",
+          "deliveryEnabled",
+          "pickupEnabled",
+          "pickupAvailable",
+          "pickup",
+          "version"
+        ],
+        "title": "FulfillmentSettingsView",
+        "type": "object"
+      },
+      "FulfillmentView": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptingOrders": {
+            "title": "Acceptingorders",
+            "type": "boolean"
+          },
+          "deliveryEnabled": {
+            "title": "Deliveryenabled",
+            "type": "boolean"
+          },
+          "pickup": {
+            "$ref": "#/components/schemas/PickupLocationView"
+          },
+          "pickupAvailable": {
+            "title": "Pickupavailable",
+            "type": "boolean"
+          },
+          "pickupEnabled": {
+            "title": "Pickupenabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "acceptingOrders",
+          "deliveryEnabled",
+          "pickupEnabled",
+          "pickupAvailable",
+          "pickup"
+        ],
+        "title": "FulfillmentView",
         "type": "object"
       },
       "GrantableAccountList": {
@@ -12280,9 +12604,25 @@
             "title": "Customernote",
             "type": "string"
           },
-          "locationId": {
-            "title": "Locationid",
+          "fulfillmentMethod": {
+            "default": "DELIVERY",
+            "enum": [
+              "DELIVERY",
+              "PICKUP"
+            ],
+            "title": "Fulfillmentmethod",
             "type": "string"
+          },
+          "locationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locationid"
           },
           "preparationId": {
             "title": "Preparationid",
@@ -12300,17 +12640,22 @@
             "type": "string"
           },
           "slotId": {
-            "title": "Slotid",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slotid"
           }
         },
         "required": [
           "preparationId",
           "quoteId",
           "previewAcks",
-          "contact",
-          "locationId",
-          "slotId"
+          "contact"
         ],
         "title": "OrderSubmit",
         "type": "object"
@@ -12474,6 +12819,14 @@
             "title": "Files",
             "type": "array"
           },
+          "fulfillmentMethod": {
+            "enum": [
+              "DELIVERY",
+              "PICKUP"
+            ],
+            "title": "Fulfillmentmethod",
+            "type": "string"
+          },
           "history": {
             "items": {
               "$ref": "#/components/schemas/HistoryView"
@@ -12498,8 +12851,15 @@
             "title": "Identificationprogress"
           },
           "locationId": {
-            "title": "Locationid",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locationid"
           },
           "locationSnapshot": {
             "anyOf": [
@@ -12569,6 +12929,16 @@
             "title": "Pickupcode",
             "type": "string"
           },
+          "pickupSnapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PickupLocationView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "priority": {
             "title": "Priority",
             "type": "boolean"
@@ -12595,8 +12965,15 @@
             "type": "integer"
           },
           "requestedSlotId": {
-            "title": "Requestedslotid",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requestedslotid"
           },
           "settlement": {
             "anyOf": [
@@ -12609,8 +12986,15 @@
             ]
           },
           "slotId": {
-            "title": "Slotid",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slotid"
           },
           "slotProposal": {
             "anyOf": [
@@ -12625,12 +13009,19 @@
             "title": "Slotproposal"
           },
           "slotStatus": {
-            "enum": [
-              "REQUESTED",
-              "CONFIRMED"
+            "anyOf": [
+              {
+                "enum": [
+                  "REQUESTED",
+                  "CONFIRMED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Slotstatus",
-            "type": "string"
+            "title": "Slotstatus"
           },
           "status": {
             "enum": [
@@ -12640,7 +13031,9 @@
               "DELIVERING",
               "DELIVERED",
               "CANCELLED",
-              "DELIVERY_EXCEPTION"
+              "DELIVERY_EXCEPTION",
+              "READY_FOR_PICKUP",
+              "PICKED_UP"
             ],
             "title": "Status",
             "type": "string"
@@ -12679,6 +13072,7 @@
           "status",
           "nickname",
           "phone",
+          "fulfillmentMethod",
           "locationId",
           "slotId",
           "requestedSlotId",
@@ -13288,6 +13682,97 @@
         "title": "PhotoView",
         "type": "object"
       },
+      "PickupLocationInput": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "default": "",
+            "maxLength": 150,
+            "title": "Address",
+            "type": "string"
+          },
+          "hours": {
+            "default": "",
+            "maxLength": 90,
+            "title": "Hours",
+            "type": "string"
+          },
+          "locationId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locationid"
+          },
+          "photoAssetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photoassetid"
+          }
+        },
+        "title": "PickupLocationInput",
+        "type": "object"
+      },
+      "PickupLocationView": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "default": "",
+            "maxLength": 150,
+            "title": "Address",
+            "type": "string"
+          },
+          "hours": {
+            "default": "",
+            "maxLength": 90,
+            "title": "Hours",
+            "type": "string"
+          },
+          "locationId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locationid"
+          },
+          "photoAssetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photoassetid"
+          },
+          "photoUrl": {
+            "default": "",
+            "title": "Photourl",
+            "type": "string"
+          }
+        },
+        "title": "PickupLocationView",
+        "type": "object"
+      },
       "PolicyCatalogDTO": {
         "additionalProperties": false,
         "properties": {
@@ -13678,6 +14163,21 @@
             "minItems": 1,
             "title": "Files",
             "type": "array"
+          },
+          "fulfillmentMethod": {
+            "anyOf": [
+              {
+                "enum": [
+                  "DELIVERY",
+                  "PICKUP"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fulfillmentmethod"
           },
           "promotionIntent": {
             "anyOf": [
@@ -15371,6 +15871,9 @@
             "title": "Formats",
             "type": "array"
           },
+          "fulfillment": {
+            "$ref": "#/components/schemas/FulfillmentView"
+          },
           "guide": {
             "title": "Guide",
             "type": "string"
@@ -15526,6 +16029,7 @@
           "mapVersion",
           "assetId",
           "prices",
+          "fulfillment",
           "versions",
           "version",
           "quoteMinutes",
@@ -15662,6 +16166,15 @@
           "expiresAt": {
             "format": "date-time",
             "title": "Expiresat",
+            "type": "string"
+          },
+          "fulfillmentMethod": {
+            "default": "DELIVERY",
+            "enum": [
+              "DELIVERY",
+              "PICKUP"
+            ],
+            "title": "Fulfillmentmethod",
             "type": "string"
           },
           "id": {
@@ -16234,6 +16747,21 @@
       "RequoteInput": {
         "additionalProperties": false,
         "properties": {
+          "fulfillmentMethod": {
+            "anyOf": [
+              {
+                "enum": [
+                  "DELIVERY",
+                  "PICKUP"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fulfillmentmethod"
+          },
           "promotionIntent": {
             "anyOf": [
               {
@@ -16503,9 +17031,25 @@
             "title": "Expectedversion",
             "type": "integer"
           },
-          "locationId": {
-            "title": "Locationid",
+          "fulfillmentMethod": {
+            "default": "DELIVERY",
+            "enum": [
+              "DELIVERY",
+              "PICKUP"
+            ],
+            "title": "Fulfillmentmethod",
             "type": "string"
+          },
+          "locationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locationid"
           },
           "preparationId": {
             "title": "Preparationid",
@@ -16523,8 +17067,15 @@
             "type": "string"
           },
           "slotId": {
-            "title": "Slotid",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slotid"
           }
         },
         "required": [
@@ -16532,8 +17083,6 @@
           "quoteId",
           "previewAcks",
           "contact",
-          "locationId",
-          "slotId",
           "expectedVersion"
         ],
         "title": "RevisionSubmit",
@@ -20002,6 +20551,7 @@
               "PUBLIC_WECHAT_QR",
               "PUBLIC_IDENTIFICATION_QR",
               "PUBLIC_MAP",
+              "PUBLIC_PICKUP_PHOTO",
               "DELIVERY_PROOF"
             ],
             "title": "Purpose",
@@ -21522,7 +22072,9 @@
           "DELIVERING",
           "DELIVERED",
           "CANCELLED",
-          "DELIVERY_EXCEPTION"
+          "DELIVERY_EXCEPTION",
+          "READY_FOR_PICKUP",
+          "PICKED_UP"
         ],
         "description": "前端兼容别名。复制自实际 OrderView.status 的枚举值，并非独立后端 DTO。"
       },
@@ -24284,6 +24836,120 @@
           }
         },
         "summary": "Update Contact Config",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "description": "必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "description": "浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/config/fulfillment": {
+      "get": {
+        "operationId": "get_fulfillment_settings_api_v1_admin_config_fulfillment_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_FulfillmentSettingsView_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get Fulfillment Settings"
+      },
+      "patch": {
+        "operationId": "update_fulfillment_settings_api_v1_admin_config_fulfillment_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FulfillmentPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_FulfillmentSettingsView_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Update Fulfillment Settings",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -28213,6 +28879,26 @@
                 }
               ],
               "title": "Batch"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fulfillmentMethod",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "DELIVERY",
+                    "PICKUP"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fulfillmentmethod"
             }
           },
           {
@@ -36845,6 +37531,202 @@
           }
         },
         "summary": "Courier Proof"
+      }
+    },
+    "/courier/pickups": {
+      "get": {
+        "operationId": "courier_pickups_api_v1_courier_pickups_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "READY_FOR_PICKUP",
+                    "PICKED_UP"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 40,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_CourierPickupList_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Courier Pickups"
+      }
+    },
+    "/courier/pickups/{order_id}/confirm": {
+      "post": {
+        "operationId": "confirm_courier_pickup_api_v1_courier_pickups__order_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "description": "必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "description": "浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CourierPickupConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_CourierPickupOrderView_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Confirm Courier Pickup"
       }
     },
     "/customer/account": {

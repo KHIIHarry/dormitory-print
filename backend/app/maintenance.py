@@ -122,7 +122,7 @@ from .models import (
 router = APIRouter()
 logger = logging.getLogger('dormprint.maintenance')
 
-TERMINAL_ORDER_STATUSES = {'DELIVERED', 'COMPLETED', 'CLOSED', 'CANCELLED', 'CANCELED', 'REFUNDED'}
+TERMINAL_ORDER_STATUSES = {'DELIVERED', 'PICKED_UP', 'COMPLETED', 'CLOSED', 'CANCELLED', 'CANCELED', 'REFUNDED'}
 TERMINAL_AFTER_SALE_STATUSES = {'COMPLETED', 'CLOSED', 'REJECTED', 'CANCELLED', 'CANCELED', 'REFUNDED'}
 ACTIVE_EXCEPTION_STATUSES = {'OPEN', 'IN_PROGRESS'}
 
@@ -163,7 +163,7 @@ TARGET_ALIASES = {
     'EXPORT': 'EXPORT_JOB',
 }
 TRASH_STATUSES = ('DELETED', 'PURGE_PENDING')
-PUBLIC_PURPOSES = {'PUBLIC_WECHAT_QR', 'PUBLIC_MAP', 'PUBLIC_IDENTIFICATION_QR'}
+PUBLIC_PURPOSES = {'PUBLIC_WECHAT_QR', 'PUBLIC_MAP', 'PUBLIC_IDENTIFICATION_QR', 'PUBLIC_PICKUP_PHOTO'}
 
 
 def _now() -> datetime:
@@ -309,7 +309,7 @@ def _order_active_blockers(db, order: Order) -> list[str]:
     if order.settlement_kind:
         if order.status not in TERMINAL_ORDER_STATUSES:
             blockers.append('ACTIVE_FULFILLMENT')
-        elif order.status in ('DELIVERED', 'COMPLETED'):
+        elif order.status in ('DELIVERED', 'PICKED_UP', 'COMPLETED'):
             # ``DELIVERED`` is a fact only when the operational records agree;
             # a reopened print/binding/packing/delivery task is unfinished work.
             if db.scalar(select(DeliveryAssignment.id).where(
@@ -374,6 +374,15 @@ def _asset_referenced(db, asset: Asset) -> bool:
                 Job.kind == 'ORDER_IDENTIFICATION',
                 Job.status.in_(('QUEUED', 'PROCESSING', 'FAILED')),
                 Job.data['qrAssetId'].as_string() == asset_id),
+        )
+    if asset.purpose == 'PUBLIC_PICKUP_PHOTO':
+        checks += (
+            select(ConfigSection.id).where(
+                ConfigSection.section == 'fulfillment',
+                ConfigSection.data['pickup']['photoAssetId'].as_string() == asset_id),
+            select(Order.id).where(
+                Order.fulfillment_method == 'PICKUP',
+                Order.data['pickupSnapshot']['photoAssetId'].as_string() == asset_id),
         )
     return any(db.scalar(query.limit(1)) for query in checks)
 
@@ -1489,7 +1498,7 @@ def _order_ledger(db, order: Order, quote: Quote | None) -> dict:
             totals['supplementaryFeesCents'] += charge.amount_cents
             totals['supplementaryOutstandingCents'] += max(
                 0, charge.amount_cents - charge.cash_received_cents)
-    if order.status == 'DELIVERED':
+    if order.status in ('DELIVERED', 'PICKED_UP'):
         totals['deliveredCount'] = 1
     totals['cashFlowByDay'] = order_cash_days(db, order.id)
     return totals

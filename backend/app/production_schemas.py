@@ -264,11 +264,12 @@ def packing_status_for(
     return 'READY'
 
 
-def next_order_status(current: str, packing: str) -> str:
-    if current not in ('PENDING_PRINT', 'READY_FOR_DELIVERY'):
+def next_order_status(current: str, packing: str, fulfillment_method: str = 'DELIVERY') -> str:
+    if current not in ('PENDING_PRINT', 'READY_FOR_DELIVERY', 'READY_FOR_PICKUP'):
         # DELIVERING/DELIVERED/CANCELLED are never rewritten by a projection.
         return current
-    return 'READY_FOR_DELIVERY' if packing == 'PACKED' else 'PENDING_PRINT'
+    ready = 'READY_FOR_PICKUP' if fulfillment_method == 'PICKUP' else 'READY_FOR_DELIVERY'
+    return ready if packing == 'PACKED' else 'PENDING_PRINT'
 
 
 def checklist_version_matches(

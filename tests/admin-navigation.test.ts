@@ -9,8 +9,8 @@ import {
 } from "../src/admin/navigation";
 describe("后台分级导航", () => {
   it("保留各管理入口并加入报表分组，每个功能只出现一次", () => {
-    expect(adminNavigationItems).toHaveLength(29);
-    expect(new Set(adminNavigationItems.map((item) => item.to)).size).toBe(29);
+    expect(adminNavigationItems).toHaveLength(30);
+    expect(new Set(adminNavigationItems.map((item) => item.to)).size).toBe(30);
     expect(adminNavGroups.map((group) => group.label)).toEqual([
       "报表统计",
       "订单与生产",
@@ -39,6 +39,7 @@ describe("后台分级导航", () => {
     ["settings/promotions", "优惠活动", "customers"],
     ["settings/volume-discounts", "满量折扣", "customers"],
     ["settings", "系统配置", "system"],
+    ["settings/fulfillment", "领取方式", "system"],
     ["orders/o-1", "订单管理", "orders"],
     ["print/task-1", "打印中心", "orders"],
     ["batches/b-1", "配送调度", "delivery"],
@@ -83,4 +84,11 @@ it("后台根路径的尾斜线不改变授权，邮件管理员不会误进工�
   const { adminNavAllowed } = await import("../src/admin/resources");
   expect(adminNavAllowed(`${ADMIN}/`, ["orders.manage"])).toBe(true);
   expect(adminNavAllowed(`${ADMIN}/`, ["mail.manage"])).toBe(false);
+});
+
+it("领取方式配置仅向系统配置管理员开放", async () => {
+  const { adminNavAllowed } = await import("../src/admin/resources");
+  const route = `${ADMIN}/settings/fulfillment`;
+  expect(adminNavAllowed(route, ["config.manage"])).toBe(true);
+  expect(adminNavAllowed(route, ["mail.manage"])).toBe(false);
 });

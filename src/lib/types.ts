@@ -84,6 +84,21 @@ export type AdminOrderPickup = {
   placedWithAccount: boolean;
   customerDetailId: string | null;
 };
+export type FulfillmentMethod = "DELIVERY" | "PICKUP";
+export type PickupLocation = {
+  locationId: string | null;
+  address: string;
+  hours: string;
+  photoAssetId: string | null;
+  photoUrl: string;
+};
+export type FulfillmentSettings = {
+  acceptingOrders: boolean;
+  deliveryEnabled: boolean;
+  pickupEnabled: boolean;
+  pickupAvailable: boolean;
+  pickup: PickupLocation;
+};
 export type OrderEmail = import("./api-schema").components["schemas"]["OrderEmailView"];
 export type Order = {
   emails?: OrderEmail[];
@@ -127,6 +142,8 @@ export type Order = {
   version: number;
   contentRevision: number;
   status: OrderStatus;
+  fulfillmentMethod?: FulfillmentMethod;
+  pickupSnapshot?: PickupLocation | null;
   actualStartedAt?: string | null;
   refundLocked?: boolean;
   nickname: string;
@@ -308,6 +325,7 @@ export type Config = {
   };
   volumeDiscounts?: VolumePolicy;
   serviceEnabled: boolean;
+  fulfillment?: FulfillmentSettings;
   announcement: string;
   orderWebsiteUrl?: string;
   prices: {

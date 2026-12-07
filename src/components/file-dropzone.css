@@ -1,0 +1,49 @@
+.file-dropzone {
+  width: 100%;
+  min-height: 84px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1.5px dashed #dfbfa8;
+  border-radius: 12px;
+  background: #fcf9f6;
+  color: var(--primary);
+  text-align: start;
+  letter-spacing: normal;
+}
+
+.file-dropzone:hover:not(:disabled),
+.file-dropzone.dragging {
+  border-color: var(--primary);
+  background: var(--cream);
+}
+
+.file-dropzone:disabled {
+  opacity: 0.65;
+}
+
+.file-dropzone-icon {
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--cream);
+}
+
+.file-dropzone-copy {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.file-dropzone-copy b {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.file-dropzone-copy small {
+  color: var(--muted);
+  font-size: 12px;
+}

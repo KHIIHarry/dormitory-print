@@ -58,6 +58,7 @@ TEMPLATE_KEYS = (
     'COURIER_BATCH_UPDATED',
     'PAYMENT_SUCCESS',
     'ORDER_DELIVERED',
+    'PICKUP_READY',
     'REFERRAL_REWARD_GRANTED',
     'ACCOUNT_DELETED',
     'ORDER_CREATED',
@@ -95,6 +96,10 @@ VARIABLE_DESCRIPTIONS = {
     'changeReason': '对客户可见的调整原因',
     'confirmationRequired': '是否需要客户确认',
     'deliveryLocation': '配送楼栋或地点',
+    'fulfillmentDetail': '领取方式和地点',
+    'fulfillmentNextStep': '付款后的打印与领取说明',
+    'pickupAddress': '自取点地址',
+    'pickupHours': '自取开放时间',
     'deliveredAt': '签收时间',
     'orderCount': '本批订单数量',
     'deletionDeadline': '注销完成期限',
@@ -142,12 +147,15 @@ DEFAULT_TEMPLATES: dict[str, dict[str, Any]] = {
         'textBody': (
             '{{brandName}} 收到一笔新订单 {{orderCode}}，金额 {{orderAmount}}。\n'
             '客户昵称：{{customerNickname}}\n联系电话：{{customerPhone}}\n'
+            '领取方式：{{fulfillmentDetail}}\n'
             '请及时核对文件并安排打印，留意添加客户微信以便沟通。\n'
             '查看订单：{{orderLink}}'
         ),
         'htmlBody': template_html('ADMIN_ORDER_CREATED'),
         'variables': ['brandName', 'orderCode', 'orderAmount', 'customerNickname',
-                      'customerPhone', 'orderLink'],
+                      'customerPhone', 'orderLink', 'fulfillmentDetail'],
+        'required': ['brandName', 'orderCode', 'orderAmount', 'customerNickname',
+                     'customerPhone', 'orderLink'],
         'critical': False,
         'enabled': True,
     },
@@ -224,11 +232,13 @@ DEFAULT_TEMPLATES: dict[str, dict[str, Any]] = {
         'subject': '{{brandName}}｜订单 {{orderCode}} 付款成功',
         'textBody': (
             '您好！{{brandName}} 已确认收到订单 {{orderCode}} 的付款 {{paidAmount}}。\n'
-            '我们正在安排打印与配送，签收后会再发送确认邮件。\n'
+            '领取方式：{{fulfillmentDetail}}\n{{fulfillmentNextStep}}\n'
             '查看订单：{{orderLink}}'
         ),
         'htmlBody': template_html('PAYMENT_SUCCESS'),
-        'variables': ['brandName', 'orderCode', 'paidAmount', 'orderLink'],
+        'variables': ['brandName', 'orderCode', 'paidAmount', 'orderLink',
+                      'fulfillmentDetail', 'fulfillmentNextStep'],
+        'required': ['brandName', 'orderCode', 'paidAmount', 'orderLink'],
         'critical': False,
         'enabled': True,
     },
@@ -243,6 +253,19 @@ DEFAULT_TEMPLATES: dict[str, dict[str, Any]] = {
         'htmlBody': template_html('ORDER_DELIVERED'),
         'variables': ['brandName', 'orderCode', 'deliveredAt',
                       'deliveryLocation', 'orderLink'],
+        'critical': False,
+        'enabled': True,
+    },
+    'PICKUP_READY': {
+        'name': '自取提醒',
+        'subject': '{{brandName}}｜订单 {{orderCode}} 可以自取',
+        'textBody': (
+            '您好！{{brandName}} 已装好您的打印资料，可以前来自取。\n'
+            '提取码：{{orderCode}}\n自取地点：{{pickupAddress}}\n开放时间：{{pickupHours}}\n'
+            '请自行核对资料袋上的提取码，确认无误后取走。\n查看订单：{{orderLink}}'
+        ),
+        'htmlBody': template_html('PICKUP_READY'),
+        'variables': ['brandName', 'orderCode', 'pickupAddress', 'pickupHours', 'orderLink'],
         'critical': False,
         'enabled': True,
     },
@@ -342,6 +365,10 @@ SAMPLE_VARIABLES = {
     'deliveryDate': '2026-10-31',
     'deliverySlot': '19:00–20:00',
     'deliveryLocation': '示例公寓 3 栋',
+    'fulfillmentDetail': '自取 · 示例校区文印室东门',
+    'fulfillmentNextStep': '我们正在安排打印，资料装袋后会发送自取提醒。',
+    'pickupAddress': '示例校区文印室东门',
+    'pickupHours': '每日 09:00–22:00',
     'deliveredAt': '2026-10-31 20:12',
     'changeType': '配送时间调整',
     'originalWindow': '2026-10-31 19:00 – 20:00',
@@ -712,13 +739,8 @@ def _template_view(row: MailTemplate) -> MailTemplateDTO:
     )
 
 
-def _upgrade_delivery_template(row: MailTemplate, default: dict) -> None:
-    """Upgrade the trusted variable contract without overwriting custom mail.
-
-    The delivery rollout replaced HTML independently of persisted metadata.
-    Repair that hybrid on every entry point, including direct preview/send.
-    New variables are allowed in custom templates but are not newly required.
-    """
+def _upgrade_template_contract(row: MailTemplate, default: dict) -> None:
+    """Add trusted variables and upgrade system defaults while preserving custom text."""
     before = _template_data(row)
     data = dict(before)
     old_required = data.get('required') or [
@@ -733,7 +755,8 @@ def _upgrade_delivery_template(row: MailTemplate, default: dict) -> None:
         row.subject = default['subject']
         row.text_body = default['textBody']
         row.html_body = default.get('htmlBody') or ''
-        data['required'] = [key for key in default['variables'] if key != 'logoUrl']
+        data['required'] = [key for key in (default.get('required') or default['variables'])
+                            if key != 'logoUrl']
     else:
         data['required'] = old_required
     if data != before or content != (row.subject, row.text_body, row.html_body):
@@ -745,17 +768,18 @@ def ensure_template(db, key: str) -> MailTemplate:
     key = key.strip().upper()
     default = _template_default(key)
     query = select(MailTemplate).where(MailTemplate.key == key)
-    if key == 'DELIVERY_UPDATED':
+    upgraded_contract = key in ('DELIVERY_UPDATED', 'PAYMENT_SUCCESS', 'ADMIN_ORDER_CREATED')
+    if upgraded_contract:
         # Serialise automatic upgrades with editor writes and refresh cached rows.
         query = query.with_for_update().execution_options(populate_existing=True)
     row = db.scalar(query)
-    if row is None and key == 'COURIER_BATCH_UPDATED':
+    if row is None and (upgraded_contract or key in ('COURIER_BATCH_UPDATED', 'PICKUP_READY')):
         # Existing deployments may first see this default in two batch commits at once.
         advisory_lock(db, f'mail-template-init:{key}')
         row = db.scalar(query)
     if row:
-        if key == 'DELIVERY_UPDATED':
-            _upgrade_delivery_template(row, default)
+        if upgraded_contract:
+            _upgrade_template_contract(row, default)
         return row
     row = MailTemplate(
         key=key,
@@ -1139,6 +1163,22 @@ def process_email_job(db, job_id: str) -> None:
     if _courier_dispatch_superseded(db, job):
         _purge_payload(job, 'CANCELLED', 'BATCH_DISPATCH_SUPERSEDED')
         return
+    job_data = job.data or {}
+    pickup_order_id = job_data.get('pickupOrderId')
+    if job.template_key == 'PICKUP_READY' and pickup_order_id:
+        from .growth import _active_customer, pickup_readiness_current
+        from .models import Order
+
+        # Serialize SMTP submission with pickup and packing transitions for this order.
+        order = db.scalar(select(Order).where(Order.id == pickup_order_id)
+                          .with_for_update(read=True).execution_options(populate_existing=True))
+        if not pickup_readiness_current(order, job_data.get('eventCreatedAt')):
+            _purge_payload(job, 'CANCELLED', 'PICKUP_NOTICE_SUPERSEDED')
+            return
+        account = _active_customer(db, order, current_owner_only=True)
+        if account is None or account.id != job_data.get('pickupOwnerId'):
+            _purge_payload(job, 'CANCELLED', 'PICKUP_RECIPIENT_CHANGED')
+            return
     change_id = (job.data or {}).get('deliveryChangeId')
     if change_id:
         from .models import DeliveryChange
@@ -1164,6 +1204,9 @@ def process_email_job(db, job_id: str) -> None:
         payload = unseal(job.protected_payload)
         if not isinstance(payload, dict) or not payload.get('to'):
             raise DomainError('MAIL_TEMPLATE_INVALID', '邮件载荷无效')
+        if job.template_key == 'PICKUP_READY' and pickup_order_id and payload['to'] != account.email:
+            _purge_payload(job, 'CANCELLED', 'PICKUP_RECIPIENT_CHANGED')
+            return
         _, values = _config_values(db)
         _send(values, payload)
     except MailTransportError as error:
@@ -1520,7 +1563,7 @@ def mail_status_message(status: str) -> str:
 
 
 _ORDER_MAIL_TEMPLATES = (
-    'PAYMENT_SUCCESS', 'ORDER_DELIVERED', 'DELIVERY_UPDATED',
+    'PAYMENT_SUCCESS', 'ORDER_DELIVERED', 'DELIVERY_UPDATED', 'PICKUP_READY',
     'ORDER_CREATED', 'ORDER_STATUS_UPDATED',
 )
 

@@ -411,6 +411,7 @@ const templateNames: Record<string, string> = {
   CUSTOMER_RESET_PASSWORD: "用户重置密码",
   ORDER_CREATED: "下单回执",
   ORDER_STATUS_UPDATED: "订单进度",
+  PICKUP_READY: "可自取通知",
   REFERRAL_REWARD_GRANTED: "邀请奖励到账",
 };
 type Preview = { subject: string; textBody: string; htmlBody: string };

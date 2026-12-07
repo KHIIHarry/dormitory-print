@@ -9,16 +9,18 @@ import {
   ChevronRight,
   FileCheck2,
   MapPin,
+  PackageCheck,
   RefreshCw,
   Search,
   ShieldCheck,
+  Truck,
 } from "lucide-react";
 import { z } from "zod";
 import { DEMO, useStore } from "../lib/store";
 import { photoCrop, photoPaper } from "../lib/photo-layout";
 import { parseRanges, pricingErrors } from "../lib/domain";
 import { isUncertainSubmission, money, now } from "../lib/api";
-import type { Order, Campus } from "../lib/types";
+import type { Order, Campus, FulfillmentMethod } from "../lib/types";
 import { selectableBuildingsForCampus, slotsForCampus } from "../lib/campus";
 import type { Artifact } from "../lib/artifacts";
 import {
@@ -36,6 +38,7 @@ import {
 } from "../components/ui";
 import { TaskStatus } from "../components/feedback";
 import { CampusMap } from "../components/campus-map";
+import { SlotCardDetails } from "../components/delivery-slot-card";
 import { MotionFold } from "../components/motion-fold";
 import { DocPreview } from "../components/doc-preview";
 import { growthRequest, useGrowthResource } from "../growth/client";
@@ -43,6 +46,7 @@ import { useIdentity } from "../growth/identity";
 import { assertQuote } from "../growth/pricing";
 import type { Coupon, PromotionIntent, Quote } from "../growth/types";
 import { CustomerAuthForm } from "./account";
+import { PickupLocationPanel } from "./pickup-location";
 import { guestOrderLink, originalGuestAccessVersion } from "./guest-order-policy";
 import {
   checkoutSignature,
@@ -62,10 +66,16 @@ const contactSchema = z.object({
     .min(1, "请填写微信昵称")
     .max(40, "昵称最多 40 字"),
   phone: z.string().regex(/^1[3-9]\d{9}$/, "请输入正确的 11 位手机号"),
-  building: z.string().min(1, "请选择目标楼栋"),
-  slot: z.string().min(1, "请选择一个开放时段"),
   customerNote: orderNoteSchema,
 });
+const deliveryContactSchema = contactSchema.extend({
+  building: z.string().min(1, "请选择目标楼栋"),
+  slot: z.string().min(1, "请选择一个开放时段"),
+});
+const fulfillmentOptions = {
+  DELIVERY: { label: "配送", description: "送到所选楼栋", icon: Truck },
+  PICKUP: { label: "自取", description: "到指定地点自行领取", icon: PackageCheck },
+};
 type Preparation = {
   id: string;
   version: number;
@@ -81,6 +91,7 @@ type CheckoutSnapshot = {
   quote: Quote | null;
   generation: number;
   promotionIntent?: PromotionIntent;
+  fulfillmentMethod?: FulfillmentMethod | null;
   name: string;
   phone: string;
   building: string;
@@ -128,6 +139,32 @@ function ReviewContent() {
   const signatureRef = useRef(signature);
   signatureRef.current = signature;
   const saved = checkoutMemory[signature] as CheckoutSnapshot | undefined;
+  const fulfillment = data.config.fulfillment;
+  const [preferredMethod, setPreferredMethod] = useState(saved?.fulfillmentMethod);
+  const availableMethods: FulfillmentMethod[] = [];
+  if (original) {
+    availableMethods.push(original.fulfillmentMethod ?? "DELIVERY");
+  } else {
+    if (fulfillment?.deliveryEnabled ?? true) availableMethods.push("DELIVERY");
+    if (fulfillment?.pickupEnabled && fulfillment.pickupAvailable)
+      availableMethods.push("PICKUP");
+  }
+  const defaultMethod = data.config.prices.delivery === null && availableMethods.includes("PICKUP")
+    ? "PICKUP"
+    : availableMethods[0] ?? null;
+  const method = preferredMethod && availableMethods.includes(preferredMethod)
+    ? preferredMethod
+    : defaultMethod;
+  const methodRef = useRef(method);
+  methodRef.current = method;
+  const delivery = method === "DELIVERY";
+  const hasMethod = method !== null;
+  const acceptingOrders = data.config.serviceEnabled && (fulfillment?.acceptingOrders ?? true);
+  const pickup = original ? original.pickupSnapshot : fulfillment?.pickup;
+  const unpaidTimeoutMinutes = (data.config as { unpaidTimeoutMinutes?: number | null }).unpaidTimeoutMinutes;
+  const unpaidDeadlineHint = typeof unpaidTimeoutMinutes === "number" && unpaidTimeoutMinutes > 0
+    ? `提交后 ${unpaidTimeoutMinutes} 分钟内未确认收款，订单将自动关闭。`
+    : "提交后请及时联系管理员确认收款。";
   const preparingId = useRef(saved?.preparationId || ""),
     prepVersion = useRef(saved?.preparationVersion || 1),
     prepState = useRef("");
@@ -336,7 +373,8 @@ function ReviewContent() {
     setClock(Date.now());
   };
   const prepare = async () => {
-    if (!configReadyRef.current) return;
+    const fulfillmentMethod = methodRef.current;
+    if (!configReadyRef.current || !fulfillmentMethod) return;
     const configEpoch = readinessEpoch.current;
     const seq = ++sequence.current,
       generation = identityRef.current.generation,
@@ -386,6 +424,7 @@ function ReviewContent() {
                 replacesOrderId: original?.id,
                 expectedOrderVersion: original?.version,
                 checkoutAccountId: original?.checkoutAccountId || null,
+                fulfillmentMethod,
                 promotionIntent: { selectionMode: "AUTO" },
               },
             });
@@ -446,6 +485,7 @@ function ReviewContent() {
                 files,
                 replacesOrderId: original?.id,
                 expectedOrderVersion: original?.version,
+                fulfillmentMethod,
                 promotionIntent: { selectionMode: "AUTO" },
               },
             });
@@ -539,9 +579,11 @@ function ReviewContent() {
   const refreshQuote = async (
     intent: PromotionIntent = { selectionMode: "AUTO" },
     adopt: boolean | "withdraw" = false,
+    fulfillmentMethod = methodRef.current,
   ) => {
     if (
       !configReadyRef.current ||
+      !fulfillmentMethod ||
       !preparingId.current ||
       quoteLock.current ||
       submissionLock.current
@@ -563,7 +605,7 @@ function ReviewContent() {
           method: "POST",
           body: adopt
             ? { expectedVersion: prepVersion.current, confirm: true }
-            : { promotionIntent: intent },
+            : { promotionIntent: intent, fulfillmentMethod },
         },
       );
       if (
@@ -585,6 +627,8 @@ function ReviewContent() {
         return;
       const next = "quote" in response ? response.quote : (response as Quote);
       if (!next) throw new Error("服务端尚未返回完整新报价");
+      if ((next.fulfillmentMethod ?? "DELIVERY") !== fulfillmentMethod)
+        throw new Error("领取方式已变更，请重新获取报价");
       prepVersion.current = prepared.version;
       if (prepared.artifacts?.length) {
         const previousArtifacts = artifactsRef.current;
@@ -659,13 +703,13 @@ function ReviewContent() {
       setPreview(null);
       return;
     }
-    if (!draft.length) return;
+    if (!draft.length || !hasMethod) return;
     if (hasStarted.current && preparingId.current) {
       setBusy(false);
       void refreshQuoteRef.current({ selectionMode: "AUTO" });
     } else void prepare();
     hasStarted.current = true;
-  }, [configReady, identity.generation]);
+  }, [configReady, hasMethod, identity.generation]);
   useEffect(() => {
     const timer = setInterval(() => setClock(Date.now()), 1000);
     return () => clearInterval(timer);
@@ -708,6 +752,7 @@ function ReviewContent() {
         quote,
         generation: identity.generation,
         promotionIntent,
+        fulfillmentMethod: method,
         name,
         phone,
         building,
@@ -723,6 +768,7 @@ function ReviewContent() {
     quote,
     identity.generation,
     promotionIntent,
+    method,
     name,
     phone,
     building,
@@ -731,13 +777,18 @@ function ReviewContent() {
     customerNote,
     setCheckoutMemory,
   ]);
+  const quoteMatchesMethod = !!quote && (quote.fulfillmentMethod ?? "DELIVERY") === method;
+  useEffect(() => {
+    if (!configReady || !method || !quote || quoteMatchesMethod || busy || quoteBusy || quoteError || submitting) return;
+    void refreshQuoteRef.current(promotionIntent);
+  }, [configReady, method, quote, quoteMatchesMethod, busy, quoteBusy, quoteError, submitting, promotionIntent]);
   useEffect(() => {
     if (!verified) {
       adoptForAccount.current = null;
       return;
     }
     const accountId = identity.customer.account?.id;
-    if (original || !accountId || !quote || quoteBusy || submitting) return;
+    if (original || !accountId || !quote || !quoteMatchesMethod || quoteBusy || submitting) return;
     if (quote.checkoutAccountId === accountId) return;
     if (adoptForAccount.current === accountId) return;
     adoptForAccount.current = accountId;
@@ -746,6 +797,7 @@ function ReviewContent() {
     verified,
     original,
     quote,
+    quoteMatchesMethod,
     quoteBusy,
     submitting,
     identity.customer.account?.id,
@@ -800,7 +852,8 @@ function ReviewContent() {
       error
     )
       return;
-    if (!activeCampus) {
+    if (!method) return;
+    if (delivery && !activeCampus) {
       const message =
         campus && selectedCampus && !selectedCampus.selectionEnabled
           ? "该校区暂未开放选点，请选择其他校区"
@@ -815,7 +868,7 @@ function ReviewContent() {
       });
       return;
     }
-    const result = contactSchema.safeParse({
+    const result = (delivery ? deliveryContactSchema : contactSchema).safeParse({
       nickname: name,
       phone,
       building,
@@ -841,8 +894,8 @@ function ReviewContent() {
       return;
     }
     if (
-      (!DEMO && !resources.buildings?.hasData) ||
-      !campusBuildings.some((item) => item.id === building)
+      delivery && ((!DEMO && !resources.buildings?.hasData) ||
+      !campusBuildings.some((item) => item.id === building))
     ) {
       setFields({ building: "请选择当前校区可用的楼栋" });
       return;
@@ -850,6 +903,7 @@ function ReviewContent() {
     setFields({});
     if (
       !quote ||
+      !quoteMatchesMethod ||
       !quoteIsCurrent(quote) ||
       confirmedQuote !== quote.id ||
       quoteBusy ||
@@ -862,11 +916,11 @@ function ReviewContent() {
       toast("请逐项检查并确认全部最终 PDF", "warning");
       return;
     }
-    if (!data.config.serviceEnabled) {
+    if (!acceptingOrders) {
       toast("当前已暂停接单，请稍后重试", "warning");
       return;
     }
-    if (!selectableSlots.some((s) => s.id === slot)) {
+    if (delivery && !selectableSlots.some((s) => s.id === slot)) {
       toast("原预约时段已截单、封批或关闭，请重新选择可预约时段", "warning");
       return;
     }
@@ -911,8 +965,10 @@ function ReviewContent() {
           status: "PENDING_CONFIRMATION",
           nickname: name,
           phone,
-          locationId: building,
-          slotId: slot,
+          locationId: delivery ? building : "",
+          slotId: delivery ? slot : "",
+          fulfillmentMethod: method,
+          pickupSnapshot: delivery ? null : pickup,
           createdAt: original?.createdAt || now(),
           totalCents: submittedQuote.totalCents,
           quote: submittedQuote,
@@ -955,7 +1011,7 @@ function ReviewContent() {
           allowedActions: [
             "ORDER_REVISE_PENDING",
             "ORDER_CANCEL_PENDING",
-            "ORDER_CHANGE_LOCATION_PRE_DELIVERY",
+            ...(delivery ? ["ORDER_CHANGE_LOCATION_PRE_DELIVERY"] : []),
           ],
         };
       } else {
@@ -977,13 +1033,17 @@ function ReviewContent() {
                 sha256: a.sha256,
               })),
               contact: { wechatNickname: name, phone },
-              locationId: building,
-              slotId: slot,
+              fulfillmentMethod: method,
+              ...(delivery ? { locationId: building, slotId: slot } : {}),
               customerNote: result.data.customerNote,
             },
           },
         );
-        order = response.order;
+        order = {
+          ...response.order,
+          locationId: response.order.locationId ?? "",
+          slotId: response.order.slotId ?? "",
+        };
         issuedToken = response.accessToken;
       }
       if (
@@ -1075,7 +1135,7 @@ function ReviewContent() {
       </Link>
       <PageHeading
         title="最后检查一下，就可以下单了"
-        description="确认打印效果，告诉我们把资料送到哪里。"
+        description="确认打印效果和领取方式。"
       />
       <Steps step={2} />
       <div className="checkout-layout">
@@ -1086,7 +1146,9 @@ function ReviewContent() {
               <span className="soft-tag">{artifacts.length} 个独立任务</span>
             }
           >
-            {!configReady ||
+            {configReady && !hasMethod ? (
+              <Notice>有可用的领取方式后，即可准备最终打印文件。</Notice>
+            ) : !configReady ||
             busy ||
             (!contentCurrent && !error && !quoteError) ? (
               <Loading
@@ -1347,7 +1409,7 @@ function ReviewContent() {
               <Field
                 label="手机号码 *"
                 error={fields.phone}
-                hint="配送时用于联系"
+                hint={method === "PICKUP" ? "订单处理时用于联系" : "配送时用于联系"}
               >
                 <input
                   data-checkout-field="phone"
@@ -1375,7 +1437,42 @@ function ReviewContent() {
               <p className="order-note-count">{customerNote.length} / 30</p>
             </div>
           </Panel>
-          <Panel title="把资料送到哪里？">
+          {configReady && (fulfillment || method === "PICKUP") && (
+            <Panel title="领取方式" className="checkout-fulfillment">
+              <div className="checkout-fulfillment-methods">
+                {availableMethods.map((option) => {
+                  const { icon: Icon, label, description } = fulfillmentOptions[option];
+                  if (availableMethods.length === 1) {
+                    return <div className="checkout-method-single" key={option}>
+                      <Icon size={20} aria-hidden="true" />{label}
+                    </div>;
+                  }
+                  return <button
+                    key={option}
+                    type="button"
+                    className="checkout-method-option"
+                    aria-pressed={option === method}
+                    disabled={quoteBusy || submitting}
+                    onClick={() => {
+                      if (option === method) return;
+                      setPreferredMethod(option);
+                      setConfirmedQuote("");
+                      setQuoteError("");
+                      if (quote && !busy) void refreshQuote(promotionIntent, false, option);
+                    }}
+                  >
+                    <Icon size={18} aria-hidden="true" />
+                    <span><strong>{label}</strong><small>{description}</small></span>
+                    {option === method && <Check size={16} aria-hidden="true" />}
+                  </button>;
+                })}
+              </div>
+              {!hasMethod && <Notice type="warning">当前没有可用的领取方式。</Notice>}
+              {hasMethod && !acceptingOrders && <Notice type="warning">当前已暂停接单。</Notice>}
+            </Panel>
+          )}
+          {method === "PICKUP" && <PickupLocationPanel pickup={pickup} waitUntilReady />}
+          {delivery && <Panel title="把资料送到哪里？">
             {hasCampusChoices && (
               <div
                 data-checkout-field="campus"
@@ -1482,8 +1579,8 @@ function ReviewContent() {
                 </div>
               )}
             </MotionFold>
-          </Panel>
-          <Panel title="选择预约配送时段">
+          </Panel>}
+          {delivery && <Panel title="选择预约配送时段">
             <div
               data-checkout-field="slot"
               tabIndex={-1}
@@ -1498,26 +1595,7 @@ function ReviewContent() {
                     setFields((current) => ({ ...current, slot: "" }));
                   }}
                 >
-                  <span>
-                    {s.date.slice(5).replace("-", "月")}日 · {s.weekday}
-                  </span>
-                  <b>{s.name}</b>
-                  <small>
-                    {s.start} – {s.end}
-                  </small>
-                  {s.cutoffAt && (
-                    <small>
-                      截单{" "}
-                      {new Intl.DateTimeFormat("zh-CN", {
-                        timeZone: "Asia/Shanghai",
-                        month: "2-digit",
-                        day: "2-digit",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        hourCycle: "h23",
-                      }).format(new Date(s.cutoffAt))}
-                    </small>
-                  )}
+                  <SlotCardDetails slot={s} />
                   {slot === s.id && <CheckCircle2 size={18} />}
                 </button>
               ))}
@@ -1535,25 +1613,14 @@ function ReviewContent() {
             <p className="form-hint">
               所选为申请时段：人工确认收款后才占用时段容量，结算前不保证名额。最终配送时间以管理员更新计划为准。
             </p>
-            {(() => {
-              const minutes = (
-                data.config as unknown as {
-                  unpaidTimeoutMinutes?: number | null;
-                }
-              ).unpaidTimeoutMinutes;
-              return (
-                <p className="form-hint">
-                  {typeof minutes === "number" && minutes > 0
-                    ? `提交后 ${minutes} 分钟内未确认收款，订单将自动关闭。`
-                    : "提交后请及时联系管理员确认收款。"}
-                </p>
-              );
-            })()}
-          </Panel>
+            <p className="form-hint">{unpaidDeadlineHint}</p>
+          </Panel>}
         </div>
         <aside className="checkout-summary">
           <Panel title="订单费用">
-            {!configReady ||
+            {configReady && !hasMethod ? (
+              <Notice>当前没有可报价的领取方式。</Notice>
+            ) : !configReady ||
             busy ||
             (!contentCurrent && !error && !quoteError) ? (
               <Loading
@@ -1561,7 +1628,7 @@ function ReviewContent() {
               />
             ) : error ? (
               <Notice type="error">请先完成打印文件准备。</Notice>
-            ) : contentCurrent && quote ? (
+            ) : contentCurrent && quote && quoteMatchesMethod ? (
               <>
                 <PriceRows total={quote.totalCents} quote={quote} />
                 <p className="form-hint">
@@ -1636,10 +1703,10 @@ function ReviewContent() {
                   </span>
                 </label>
               </>
-            ) : (
+            ) : quoteBusy ? null : (
               <Notice>尚无可用的完整报价，请重新获取。</Notice>
             )}
-            {quoteBusy && <TaskStatus label="正在重新核验身份与优惠…" />}
+            {quoteBusy && <TaskStatus label={quoteMatchesMethod ? "正在重新核验身份与优惠…" : "正在更新领取方式与报价…"} />}
             {quoteError && (
               <div role="alert">
                 <Notice type="error" reveal>
@@ -1647,7 +1714,7 @@ function ReviewContent() {
                 </Notice>
               </div>
             )}
-            {!busy && (quoteError || expired || !quote) && (
+            {hasMethod && !busy && (quoteError || expired || !quote) && (
               <Button
                 variant="secondary"
                 onClick={() => void refreshQuote(promotionIntent)}
@@ -1656,11 +1723,12 @@ function ReviewContent() {
                 重新获取报价
               </Button>
             )}
-            <Notice>
-              {quote?.totalCents === 0
+            {quote && quoteMatchesMethod && <Notice>
+              {quote.totalCents === 0
                 ? "本单优惠后无需转账，下单后联系管理员人工确认零元结算。"
                 : "下单后添加管理员微信，核对提取码与金额后线下付款。"}
-            </Notice>
+            </Notice>}
+            {method === "PICKUP" && <p className="form-hint">{unpaidDeadlineHint}</p>}
             {submissionIssue && (
               <Notice type="warning">
                 {submissionIssue} <Link to="/u/orders">查看订单</Link>
@@ -1684,7 +1752,9 @@ function ReviewContent() {
                 confirmedQuote !== quote.id ||
                 !allArtifactsAcknowledged(artifacts, acks) ||
                 !artifacts.length ||
-                !selectableSlots.length
+                !quoteMatchesMethod ||
+                !acceptingOrders ||
+                (delivery && !selectableSlots.length)
               }
             >
               确认并提交订单

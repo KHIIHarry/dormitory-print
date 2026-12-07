@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
-import { Button, Field, Modal, Notice } from "../components/ui";
+import { SlotCardDetails } from "../components/delivery-slot-card";
+import { FileDropzone } from "../components/file-dropzone";
+import { Button, Modal, Notice } from "../components/ui";
 import { ApiError, mutation, request } from "../lib/api";
 import type { components } from "../lib/api-schema";
 import { formatDisplayTime } from "../lib/display-format";
@@ -14,6 +16,10 @@ const apiBase = (import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(
 const workbookMime =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const maxFileBytes = 2 * 1024 * 1024;
+const weekdayFormatter = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  weekday: "short",
+});
 
 type ImportRow = components["schemas"]["SlotImportRowPreview"];
 type ImportIssue = components["schemas"]["SlotImportIssue"];
@@ -74,16 +80,18 @@ function SlotImportDialog({
   const issues = preview?.errors ?? [];
   const planId = preview?.rows.length && !issues.length ? preview.planId : null;
 
-  const selectFile = (selected: File | null) => {
-    const message = !selected
-      ? ""
-      : !/\.xlsx$/i.test(selected.name)
-        ? "请选择 .xlsx 文件"
-        : selected.size > maxFileBytes
-          ? "文件不能超过 2 MB"
-          : selected.size === 0
-            ? "所选文件为空，请重新选择"
-            : "";
+  const selectFile = (files: FileList) => {
+    const selected = files[0];
+    const message =
+      files.length !== 1
+        ? "每次请选择一个 .xlsx 文件"
+        : !/\.xlsx$/i.test(selected.name)
+          ? "请选择 .xlsx 文件"
+          : selected.size > maxFileBytes
+            ? "文件不能超过 2 MB"
+            : selected.size === 0
+              ? "所选文件为空，请重新选择"
+              : "";
     setFile(message ? null : selected);
     setFileError(message);
     setError("");
@@ -153,20 +161,24 @@ function SlotImportDialog({
             下载 Excel 模板
           </a>
         </div>
-        <Field
-          label="Excel 文件"
-          error={fileError}
-          hint="支持 .xlsx，最多 200 个时段，文件不超过 2 MB。"
-        >
-          <input
-            type="file"
+        <div className="field">
+          <span>Excel 文件</span>
+          <FileDropzone
+            label="Excel 文件"
             accept={`.xlsx,${workbookMime}`}
+            icon={<FileSpreadsheet size={20} />}
+            title={file?.name || "选择 Excel 文件"}
+            hint={file ? "点击或拖放以更换" : "点击选择或拖放文件"}
             disabled={!!busy}
-            onChange={(event) =>
-              selectFile(event.currentTarget.files?.[0] ?? null)
-            }
+            onFiles={selectFile}
           />
-        </Field>
+          <small>支持 .xlsx，最多 200 个时段，文件不超过 2 MB。</small>
+          {fileError && (
+            <small className="field-error" role="alert">
+              {fileError}
+            </small>
+          )}
+        </div>
         {planId && preview && <SlotImportPreview rows={preview.rows} />}
         {(error || issues.length > 0) && (
           <Notice type="error" role="alert" reveal>
@@ -223,36 +235,30 @@ function SlotImportPreview({ rows }: { rows: ImportRow[] }) {
       <p role="status">
         <strong>{rows.length} 个待导入时段</strong> · 北京时间
       </p>
-      <ul tabIndex={0} aria-label="待导入时段">
+      <ul className="slot-choices" tabIndex={0} aria-label="待导入时段">
         {rows.map((row) => (
-          <li key={row.row}>
-            <strong>{row.name}</strong>
-            <p>
-              {row.campusName} · 第 {row.row} 行
-            </p>
-            <dl>
-              <div>
-                <dt>配送</dt>
-                <dd>
-                  {row.date} · {row.start}–{row.end}
-                </dd>
-              </div>
-              <div>
-                <dt>开放</dt>
-                <dd>{formatDisplayTime(row.openAt)}</dd>
-              </div>
-              <div>
-                <dt>截单</dt>
-                <dd>{formatDisplayTime(row.cutoffAt)}</dd>
-              </div>
-              <div>
-                <dt>设置</dt>
-                <dd>
-                  {row.capacity} 单 · {row.enabled ? "启用" : "停用"} ·{" "}
-                  {row.autoPublish ? "截单后自动发布" : "手动发布"}
-                </dd>
-              </div>
-            </dl>
+          <li className="slot-preview-card" key={row.row}>
+            <SlotCardDetails
+              slot={{
+                ...row,
+                weekday: weekdayFormatter.format(
+                  new Date(`${row.date}T00:00:00+08:00`),
+                ),
+              }}
+            />
+            <footer>
+              <span>
+                {row.campusName} · 第 {row.row} 行
+              </span>
+              <span>开放 {formatDisplayTime(row.openAt)}</span>
+              <span>
+                {row.capacity} 单 ·{" "}
+                {row.autoPublish ? "截单后自动发布" : "手动发布"}
+              </span>
+              <span className="slot-preview-state" data-enabled={row.enabled}>
+                {row.enabled ? "启用" : "停用"}
+              </span>
+            </footer>
           </li>
         ))}
       </ul>

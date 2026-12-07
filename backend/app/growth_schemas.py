@@ -13,6 +13,7 @@ from pydantic import AwareDatetime, Field as PField, model_validator
 from .core import AdminOrderPickup, DTO
 
 SelectionMode = Literal['AUTO', 'NO_COUPON', 'SPECIFIC_COUPON']
+FulfillmentMethod = Literal['DELIVERY', 'PICKUP']
 PromotionType = Literal['NONE', 'COUPON', 'VOLUME_TIER', 'STAFF_GRADE']
 Service = Literal['A4', 'PHOTO', 'BINDING', 'ALL']
 CatalogService = Literal['A4', 'PHOTO', 'ALL']
@@ -38,6 +39,7 @@ class PromotionIntent(DTO):
 
 class RequoteInput(DTO):
     promotion_intent: PromotionIntent | None = None
+    fulfillment_method: FulfillmentMethod | None = None
 
 
 class PriceLineDTO(DTO):
@@ -132,6 +134,7 @@ class QuoteDTO(DTO):
     discount_cents: int = PField(ge=0)
     total_cents: int = PField(ge=0)
     delivery_fee_cents: int = PField(default=0, ge=0)
+    fulfillment_method: FulfillmentMethod = 'DELIVERY'
     checkout_account_id: str | None
     selected_eligible_subtotal_cents: int = PField(ge=0)
     promotion_rule_version: str
@@ -149,6 +152,8 @@ class QuoteDTO(DTO):
             raise ValueError('商品小计必须等于各行金额之和')
         if self.total_cents != self.subtotal_cents - self.discount_cents + self.delivery_fee_cents:
             raise ValueError('应付必须等于商品小计减折扣加配送费')
+        if self.fulfillment_method == 'PICKUP' and self.delivery_fee_cents:
+            raise ValueError('自取报价不能包含配送费')
         if not 0 <= self.discount_cents <= self.selected_eligible_subtotal_cents:
             raise ValueError('折扣不能超过适用商品小计')
         if self.selected_eligible_subtotal_cents > self.subtotal_cents:

@@ -92,7 +92,8 @@ BYTES_PER_MB = 1024 * 1024
 DEFAULT_CHUNK_BYTES = 8 * BYTES_PER_MB
 MAX_CHUNK_BYTES = 32 * BYTES_PER_MB
 IDENTIFICATION_QR_PURPOSE = 'PUBLIC_IDENTIFICATION_QR'
-PUBLIC_PURPOSES = frozenset({'PUBLIC_WECHAT_QR', 'PUBLIC_MAP', IDENTIFICATION_QR_PURPOSE})
+PICKUP_PHOTO_PURPOSE = 'PUBLIC_PICKUP_PHOTO'
+PUBLIC_PURPOSES = frozenset({'PUBLIC_WECHAT_QR', 'PUBLIC_MAP', IDENTIFICATION_QR_PURPOSE, PICKUP_PHOTO_PURPOSE})
 CUSTOMER_PURPOSES = frozenset({'PRINT_SOURCE'})
 STAFF_PURPOSES = frozenset({'DELIVERY_PROOF'})
 IDENTIFICATION_PURPOSE = 'PRINT_IDENTIFICATION'
@@ -207,7 +208,8 @@ def _require_file_processing_open(db) -> dict:
     services = _services(db)
     workflow = _config(db, 'workflow')
     pauses = workflow.get('pauses') or {}
-    if not services.get('serviceEnabled'):
+    fulfillment = db.scalar(select(ConfigSection.data).where(ConfigSection.section == 'fulfillment')) or {}
+    if fulfillment.get('acceptingOrders') is None and not services.get('serviceEnabled'):
         raise DomainError('FILE_PROCESSING_PAUSED', '文件处理服务已暂停，请稍后再试', 503)
     if pauses.get('fileProcessing'):
         raise DomainError('FILE_PROCESSING_PAUSED', '管理员已暂停文件处理，请稍后再试', 503)
@@ -763,6 +765,29 @@ def _asset_linked_orders(db, asset):
     return orders
 
 
+def _pickup_photo_visible(db, actor: Actor, asset: Asset) -> bool:
+    if actor.staff_role == 'ADMIN' and _has_capability(actor, 'config.manage'):
+        return True
+    settings = db.scalar(select(ConfigSection.data).where(ConfigSection.section == 'fulfillment'))
+    if ((settings or {}).get('pickup') or {}).get('photoAssetId') == asset.id:
+        return True
+    if not (actor.account_id or actor.principal_id or actor.guest_principal_id or actor.grant_ids):
+        return False
+    orders = db.scalars(select(Order).where(
+        Order.fulfillment_method == 'PICKUP',
+        Order.deleted_at.is_(None),
+        Order.data['pickupSnapshot']['photoAssetId'].as_string() == asset.id,
+    ))
+    can_manage_orders = actor.staff_role == 'ADMIN' and any(
+        _has_capability(actor, capability)
+        for capability in ('orders.view', 'orders.manage', 'production.manage', 'delivery.manage',
+                           'payment.manage', 'customer.manage')
+    )
+    customer = _customer_scope_actor(actor)
+    return any(can_manage_orders or owns_order(db, customer, order)
+               or 'ORDER_VIEW' in grant_scopes(db, customer, order.id) for order in orders)
+
+
 def _asset_for_read(db, actor: Actor, asset_id: str) -> Asset:
     asset_id = _resolve_asset_identifier(db, asset_id)
     asset = db.get(Asset, asset_id)
@@ -770,6 +795,10 @@ def _asset_for_read(db, actor: Actor, asset_id: str) -> Asset:
         raise DomainError('NOT_FOUND', '文件不存在或不可访问', 404)
     if asset.purpose == IDENTIFICATION_QR_PURPOSE:
         if _require_admin_purpose(actor, asset.purpose):
+            return asset
+        raise DomainError('NOT_FOUND', '文件不存在或不可访问', 404)
+    if asset.purpose == PICKUP_PHOTO_PURPOSE:
+        if _pickup_photo_visible(db, actor, asset):
             return asset
         raise DomainError('NOT_FOUND', '文件不存在或不可访问', 404)
     if asset.purpose in PUBLIC_PURPOSES:
@@ -993,6 +1022,10 @@ async def create_asset(
                         png.load()
                 except OSError as error:
                     raise DomainError('INVALID_IDENTIFICATION_QR', '二维码图片无法读取，请重新上传', 422) from error
+            elif purpose == PICKUP_PHOTO_PURPOSE:
+                if info.kind not in ('JPEG', 'PNG', 'WEBP'):
+                    raise DomainError('UNSUPPORTED_FORMAT', '请上传 JPG、PNG 或 WebP 自取点照片', 415)
+                pdf_engine.validate_image(temporary, info.kind, max_pixels=int(services.get('maxPixels') or 40_000_000))
             elif info.kind == 'SVG':
                 if purpose not in PUBLIC_PURPOSES:
                     raise DomainError('FORMAT_DISABLED', 'SVG 仅支持公开图片上传', 415)
@@ -1528,7 +1561,7 @@ def _content_response(asset: Asset, range_header: str | None) -> Response:
         'ETag': f'"{asset.sha256}"',
         'X-Content-Type-Options': 'nosniff',
     }
-    if asset.purpose == IDENTIFICATION_QR_PURPOSE:
+    if asset.purpose in (IDENTIFICATION_QR_PURPOSE, PICKUP_PHOTO_PURPOSE):
         headers['Cache-Control'] = 'private, no-store'
     if asset.mime == 'image/svg+xml':
         headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
@@ -2066,6 +2099,12 @@ def _photo_spec(db, actor: Actor, item, services: dict, photo_config: dict, budg
     }
 
 
+def _preparation_fulfillment_method(order: Order, requested: str | None) -> str:
+    if requested is not None and requested != order.fulfillment_method:
+        raise DomainError('FULFILLMENT_METHOD_LOCKED', '修订订单须保留原领取方式', 409)
+    return order.fulfillment_method
+
+
 @router.post('/preparations', response_model=Envelope[PreparationView])
 def create_preparation(
     payload: PreparationInput,
@@ -2079,6 +2118,7 @@ def create_preparation(
     if len(body.files) > int(services.get('maxFiles') or 10):
         raise DomainError('FILE_LIMIT_EXCEEDED', '文件数量超过上限', 422)
     replaces_order = None
+    fulfillment_method = body.fulfillment_method or 'DELIVERY'
     checkout_account_id = None
     checkout_auth_kind = 'ANONYMOUS'
     source_grant_id = None
@@ -2092,6 +2132,7 @@ def create_preparation(
         if body.expected_order_version is None or body.expected_order_version != replaces_order.version:
             raise DomainError('VERSION_CONFLICT', '订单已变化，请刷新后重试', 409,
                               {'currentVersion': replaces_order.version})
+        fulfillment_method = _preparation_fulfillment_method(replaces_order, body.fulfillment_method)
         # A revision must retain the original checkout identity and auth kind;
         # neither may be changed by the client or downgraded to guest. The quote
         # is built for that account so its reserved coupon terms survive.
@@ -2129,9 +2170,10 @@ def create_preparation(
             if asset_principals == {account.principal_id}:
                 checkout_account_id = account.id
                 checkout_auth_kind = 'REGISTERED'
+    print_input = body.model_dump(by_alias=True, exclude={'fulfillment_method'})
     input_hash = canonical_hash(
         {
-            'input': body.model_dump(by_alias=True),
+            'input': print_input,
             'assets': [
                 {'assetId': spec['assetId'], 'sha256': db.get(Asset, spec['assetId']).sha256}
                 for spec in specs
@@ -2151,7 +2193,7 @@ def create_preparation(
         expected_order_version=body.expected_order_version,
         status='QUEUED',
         content_revision=1,
-        input=body.model_dump(by_alias=True),
+        input={**print_input, 'fulfillmentMethod': fulfillment_method},
         data={
             'files': specs,
             'promotionIntent': body.promotion_intent.model_dump(by_alias=True)
@@ -2421,6 +2463,15 @@ def requote_preparation(
                           {'status': preparation.status})
     if _is_expired(preparation.expires_at):
         raise DomainError('PREPARATION_EXPIRED', '准备草稿已过期，请重新准备', 410)
+    stored_input = dict(preparation.input or {})
+    fulfillment_method = body.fulfillment_method or stored_input.get('fulfillmentMethod') or 'DELIVERY'
+    order_id = preparation.replaces_order_id
+    order = db.get(Order, order_id) if order_id else db.scalar(
+        select(Order).where(Order.preparation_id == preparation.id, Order.deleted_at.is_(None))
+    )
+    if order is not None:
+        fulfillment_method = _preparation_fulfillment_method(order, body.fulfillment_method)
+    preparation.input = {**stored_input, 'fulfillmentMethod': fulfillment_method}
     intent = body.promotion_intent
     if intent is None:
         stored = (preparation.data or {}).get('promotionIntent')

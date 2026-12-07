@@ -2,12 +2,12 @@ from copy import deepcopy
 from typing import Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import Field, HttpUrl, StrictInt, create_model, model_validator
+from pydantic import Field, HttpUrl, StrictBool, StrictInt, create_model, field_validator, model_validator
 from sqlalchemy import select
 
 from .core import Actor, DTO, DomainError, Envelope, actor_dep, advisory_lock, audit, lock, ok, require_admin, touch
 from .db import get_db
-from .models import ConfigSection
+from .models import Asset, Campus, ConfigSection, Location
 from .settings import get_settings
 
 router = APIRouter()
@@ -27,6 +27,8 @@ DEFAULTS = {
         'orderIdentificationQrAssetId':None,'pauses':{'newOrders':False,'fileProcessing':False,'production':False,'delivery':False}},
     'retention': {'sourceDays':7,'finalDays':30,'proofDays':30,'draftHours':24,'exportHours':24,'trashHours':24},
     'map': {'mapUrl':'','mapVersion':1,'assetId':None},
+    'fulfillment': {'acceptingOrders': None, 'deliveryEnabled': True, 'pickupEnabled': None,
+                    'pickup': {'locationId': None, 'address': '', 'hours': '', 'photoAssetId': None}},
     'volume-discounts': {'id':'volume-main','enabled':False,'description':'','effectiveAt':None,'tiers':[],'stackable':False},
     'mail': {'enabled':False,'host':None,'port':None,'securityMode':'STARTTLS','smtpAuthEnabled':True,'username':None,
         'fromName':None,'fromAddress':None,'replyTo':None,'connectionTimeoutSeconds':10,'configurationStatus':'UNCONFIGURED'},
@@ -74,6 +76,99 @@ def order_website_url(workflow):
     return workflow['orderIdentificationWebsiteUrl'] or identification_default_website_url()
 
 
+class PickupLocationInput(DTO):
+    location_id: str | None = Field(default=None, max_length=64)
+    address: str = Field(default='', max_length=150)
+    hours: str = Field(default='', max_length=90)
+    photo_asset_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator('address', 'hours')
+    @classmethod
+    def strip_copy(cls, value: str) -> str:
+        return value.strip()
+
+
+class PickupLocationView(PickupLocationInput):
+    photo_url: str = ''
+
+
+class FulfillmentView(DTO):
+    accepting_orders: bool
+    delivery_enabled: bool
+    pickup_enabled: bool
+    pickup_available: bool
+    pickup: PickupLocationView
+
+
+class FulfillmentSettingsView(FulfillmentView):
+    version: int
+
+
+class FulfillmentPatch(DTO):
+    expected_version: StrictInt
+    accepting_orders: StrictBool
+    delivery_enabled: StrictBool
+    pickup_enabled: StrictBool
+    pickup: PickupLocationInput
+
+
+def fulfillment_config(db, *, row=None, announcement=None, workflow=None, map_data=None):
+    row = row if row is not None else get_config(db, 'fulfillment')
+    data = section_data('fulfillment', row)
+    accepting = data['acceptingOrders']
+    if accepting is None:
+        announcement = announcement if announcement is not None else get_config(db, 'announcement').data
+        workflow = workflow if workflow is not None else get_config(db, 'workflow').data
+        accepting = bool(announcement.get('serviceEnabled') and not (workflow.get('pauses') or {}).get('newOrders'))
+    pickup_enabled = data['pickupEnabled']
+    if pickup_enabled is None:
+        map_data = map_data if map_data is not None else get_config(db, 'map').data
+        mapped_campus = db.scalar(select(Campus.id).where(
+            Campus.selection_enabled.is_(True),
+            (Campus.map_url != '') | Campus.map_asset_id.is_not(None),
+        ).limit(1))
+        pickup_enabled = not bool(map_data.get('mapUrl') or map_data.get('assetId') or mapped_campus)
+    pickup = {**DEFAULTS['fulfillment']['pickup'], **(data.get('pickup') or {})}
+    asset_id = pickup['photoAssetId']
+    pickup['photoUrl'] = f'/api/v1/assets/{asset_id}/content' if asset_id else ''
+    return {
+        'version': row.version,
+        'acceptingOrders': accepting,
+        'deliveryEnabled': data['deliveryEnabled'],
+        'pickupEnabled': pickup_enabled,
+        'pickupAvailable': bool(pickup_enabled and pickup['address']),
+        'pickup': pickup,
+    }
+
+
+@router.get('/admin/config/fulfillment', response_model=Envelope[FulfillmentSettingsView])
+def get_fulfillment_settings(db=Depends(get_db), actor: Actor=Depends(actor_dep)):
+    require_admin(actor, 'config.manage')
+    return ok(fulfillment_config(db))
+
+
+@router.patch('/admin/config/fulfillment', response_model=Envelope[FulfillmentSettingsView])
+def update_fulfillment_settings(body: FulfillmentPatch, db=Depends(get_db), actor: Actor=Depends(actor_dep)):
+    require_admin(actor, 'config.manage')
+    row = lock(db, ConfigSection, get_config(db, 'fulfillment').id, body.expected_version)
+    if body.pickup.location_id:
+        location = db.get(Location, body.pickup.location_id)
+        if location is None:
+            raise DomainError('INVALID_PICKUP_LOCATION', '请选择现有校园地图楼栋', 422)
+    if body.pickup.photo_asset_id:
+        asset = db.scalar(select(Asset).where(Asset.id == body.pickup.photo_asset_id)
+                          .with_for_update().execution_options(populate_existing=True))
+        if (asset is None or asset.purpose != 'PUBLIC_PICKUP_PHOTO' or asset.status != 'READY'
+                or asset.deleted_at or not asset.storage_key):
+            raise DomainError('INVALID_PICKUP_PHOTO', '请选择已上传的自取点照片', 422)
+    row.data = body.model_dump(by_alias=True, exclude={'expected_version'})
+    touch(row)
+    audit(db, actor, 'CONFIG_UPDATED', 'CONFIG', 'fulfillment',
+          data={'version': row.version, 'deliveryEnabled': body.delivery_enabled,
+                'pickupEnabled': body.pickup_enabled, 'acceptingOrders': body.accepting_orders})
+    return ok(fulfillment_config(db, row=row))
+
+
 def public_config(db):
     sections = {name:get_config(db,name) for name in ('prices','services','photo','contact','announcement','workflow','map')}
     result = {}
@@ -88,6 +183,12 @@ def public_config(db):
                    'pauses':workflow.get('pauses',{}),'bindingApproved':True,
                    'locationMaxAgeSeconds':workflow.get('locationMaxAgeSeconds',300),
                    'locationMaxAccuracyMeters':workflow.get('locationMaxAccuracyMeters',100)})
+    fulfillment = fulfillment_config(db, announcement=result, workflow=workflow, map_data=result)
+    result['versions']['fulfillment'] = fulfillment.pop('version')
+    result['version'] = max(result['versions'].values())
+    result['fulfillment'] = fulfillment
+    result['serviceEnabled'] = fulfillment['acceptingOrders'] and (
+        fulfillment['deliveryEnabled'] or fulfillment['pickupAvailable'])
     result['features'] = {'guestCheckoutEnabled':True,'customerEmailAuthAvailable':False,'promotionsEnabled':True,
         'resumableUploads':True,'serverDrafts':True,'afterSales':True,'selfDeletionRequest':True}
     try:
@@ -255,6 +356,7 @@ class PublicConfigView(DTO):
     map_version:int
     asset_id:str|None
     prices:PricesView
+    fulfillment:FulfillmentView
     versions:dict[str,int]
     version:int
     quote_minutes:int
@@ -292,7 +394,8 @@ for _name,_schema in PATCH_TYPES.items():
         fields['quote_minutes']=(int,None)
         fields['order_identification_default_website_url']=(str,...)
     SECTION_VIEWS[_name]=create_model(_name.title()+'ConfigView',__base__=DTO,**fields)
-SectionsView=create_model('ConfigSectionsView',__base__=DTO,**{name:(value,None) for name,value in SECTION_VIEWS.items()})
+SectionsView=create_model('ConfigSectionsView',__base__=DTO,fulfillment=(FulfillmentSettingsView,None),
+                          **{name:(value,None) for name,value in SECTION_VIEWS.items()})
 
 
 class AdminConfigView(PublicConfigView):
@@ -314,6 +417,7 @@ def config_admin(db=Depends(get_db), actor:Actor=Depends(actor_dep)):
             row=get_config(db,name)
             result['sections'][name]={'version':row.version,**section_data(name,row)}
         result['sections']['workflow']['orderIdentificationDefaultWebsiteUrl'] = identification_default_website_url()
+        result['sections']['fulfillment'] = {'version':result['versions']['fulfillment'], **result['fulfillment']}
     return ok(result)
 
 

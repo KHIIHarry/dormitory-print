@@ -12,7 +12,7 @@ from typing import Annotated, Literal, Union
 from pydantic import Field, StrictInt, field_validator, model_validator
 
 from .core import DTO
-from .growth_schemas import PromotionIntent, QuoteDTO
+from .growth_schemas import FulfillmentMethod, PromotionIntent, QuoteDTO
 
 ColorMode = Literal['BW', 'COLOR']
 Sides = Literal['SINGLE', 'DUPLEX']
@@ -30,6 +30,7 @@ AssetPurpose = Literal[
     'PUBLIC_WECHAT_QR',
     'PUBLIC_IDENTIFICATION_QR',
     'PUBLIC_MAP',
+    'PUBLIC_PICKUP_PHOTO',
     'DELIVERY_PROOF',
 ]
 UploadSessionStatus = Literal['UPLOADING', 'COMPLETED', 'CANCELLED', 'EXPIRED']
@@ -139,6 +140,7 @@ class PreparationInput(DTO):
     replaces_order_id: str | None = Field(default=None, max_length=64)
     expected_order_version: int | None = Field(default=None, ge=0)
     promotion_intent: PromotionIntent | None = None
+    fulfillment_method: FulfillmentMethod | None = None
 
     @model_validator(mode='after')
     def unique_files_and_binding_rules(self):

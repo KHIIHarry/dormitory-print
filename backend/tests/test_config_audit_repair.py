@@ -16,11 +16,12 @@ def test_superadmin_can_read_authoritative_admin_config(db, api, admin_client):
     assert data['version'] >= 1
     assert set(data['versions']) == {
         'prices', 'services', 'photo', 'contact', 'announcement',
-        'workflow', 'map',
+        'workflow', 'map', 'fulfillment',
     }
     assert data['sections']['prices']['version'] == data['versions']['prices']
     assert data['sections']['services']['version'] == data['versions']['services']
     assert data['sections']['workflow']['version'] == data['versions']['workflow']
+    assert data['sections']['fulfillment']['version'] == data['versions']['fulfillment']
     assert data['sections']['prices']['bwSingle'] is None
     assert 'host' not in data['sections']
 

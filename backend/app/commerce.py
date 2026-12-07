@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import AwareDatetime, Field, StrictBool, StrictInt, field_validator
 from sqlalchemy import and_, func, or_, select
 
-from .config import get_config, public_config
+from .config import PickupLocationView, fulfillment_config, get_config
 from .core import (Actor, AdminOrderPickup, DTO, DomainError, Envelope, actor_dep, admin_order_pickup, audit, authorize_order,
                    current_guest_grant, grant_scopes, lock, ok, owns_order, owns_principal,
                    require_admin, require_customer, touch, unseal)
@@ -17,13 +17,14 @@ from .proof_photos import proof_photo_ids
 from .models import (AccessGrant, Account, Artifact, Asset, AuditLog, BindingTask, BusinessException, DeliveryAssignment, DeliveryBatch,
     DeliveryProof, DeliverySlot, Location, Order, OrderFile, OrderRevision, PackingTask, Payment, Preparation,
     Principal, PrintAttempt, PrintTask, Quote, Receipt, ReceiptAdjustment, utcnow)
-from .growth_schemas import QuoteDTO
+from .growth_schemas import FulfillmentMethod, QuoteDTO
 from .mail_schemas import OrderEmailView
 from .supplementary_schemas import SupplementarySummaryDTO
 from .work_queue import admin_order_rank, admin_order_rank_sql, order_priority
 
 router=APIRouter()
-STATUS=Literal['PENDING_CONFIRMATION','PENDING_PRINT','READY_FOR_DELIVERY','DELIVERING','DELIVERED','CANCELLED','DELIVERY_EXCEPTION']
+STATUS=Literal['PENDING_CONFIRMATION','PENDING_PRINT','READY_FOR_DELIVERY','DELIVERING','DELIVERED','CANCELLED',
+               'DELIVERY_EXCEPTION','READY_FOR_PICKUP','PICKED_UP']
 PAYMENT_TIMEOUT_REASON = '超过待确认期限自动关闭'
 LOCATION_CHANGE_ORDER_STATUSES = ('PENDING_CONFIRMATION', 'PENDING_PRINT', 'READY_FOR_DELIVERY')
 LOCATION_CHANGE_BATCH_STATUSES = ('PLANNED', 'PUBLISHED', 'POSTPONED')
@@ -52,8 +53,9 @@ class OrderSubmit(DTO):
     quote_id:str
     preview_acks:list[PreviewAck]
     contact:Contact
-    location_id:str
-    slot_id:str
+    fulfillment_method: FulfillmentMethod = 'DELIVERY'
+    location_id:str | None = None
+    slot_id:str | None = None
     customer_note:str=Field(default='',max_length=30)
 
     @field_validator('customer_note',mode='before')
@@ -307,12 +309,14 @@ class OrderView(DTO):
     status:STATUS
     nickname:str
     phone:str
-    location_id:str
+    fulfillment_method: FulfillmentMethod
+    pickup_snapshot: PickupLocationView | None = None
+    location_id:str | None
     location_snapshot:OrderLocationSnapshot|None=None
-    slot_id:str
-    requested_slot_id:str
+    slot_id:str | None
+    requested_slot_id:str | None
     confirmed_slot_id:str|None=None
-    slot_status:Literal['REQUESTED','CONFIRMED']
+    slot_status:Literal['REQUESTED','CONFIRMED'] | None
     slot_proposal:dict|None=None
     created_at:str
     close_at:str
@@ -458,8 +462,13 @@ def _active_delivery_assignment(db, order, *, for_update=False):
     return db.scalar(query)
 
 
+def _require_delivery_order(order):
+    if order.fulfillment_method == 'PICKUP':
+        raise DomainError('PICKUP_ORDER', '自取订单没有配送地点或时段', 409)
+
+
 def _location_change_allowed(order, assignment, batch):
-    return order.status in LOCATION_CHANGE_ORDER_STATUSES and (
+    return order.fulfillment_method != 'PICKUP' and order.status in LOCATION_CHANGE_ORDER_STATUSES and (
         assignment is None or (
             assignment.status == 'PLANNED' and not (assignment.data or {}).get('startedAt')
             and batch is not None and batch.deleted_at is None
@@ -485,6 +494,8 @@ def _scope_actions(db,order,actor,assignment):
         allowed.update(scopes & {'ORDER_CHANGE_LOCATION_PRE_DELIVERY'})
     if not order.settlement_kind:
         allowed.discard('ORDER_AFTER_SALES')
+    if order.fulfillment_method == 'PICKUP':
+        allowed.difference_update(('DELIVERY_PROOF_VIEW', 'ORDER_AGREE_SLOT'))
     if (not (order.data or {}).get('slotProposal')
             or order.status in ('CANCELLED', 'DELIVERED')):
         allowed.discard('ORDER_AGREE_SLOT')
@@ -564,7 +575,7 @@ def order_view(db,order,actor):
     from .supplementary import supplementary_summary
     extra_summary=supplementary_summary(db,order)
     from .delivery_plan import arrangement_for_order
-    arrangement=arrangement_for_order(db,order)
+    arrangement=arrangement_for_order(db,order) if order.fulfillment_method != 'PICKUP' else None
     unmatched=[]
     if actor.staff_role=='ADMIN' and ({'*','payment.manage'} & actor.capabilities):
         for receipt in db.scalars(select(Receipt).where(
@@ -603,9 +614,11 @@ def order_view(db,order,actor):
     return {'id':order.id,'pickupCode':order.pickup_code,'version':order.version,'contentRevision':order.content_revision,
         'identificationProgress':identification_progress(db, order),
         'status':order.status,'nickname':order.nickname,'phone':order.phone,'locationId':order.location_id,
+        'fulfillmentMethod':order.fulfillment_method,'pickupSnapshot':data.get('pickupSnapshot'),
         'locationSnapshot':safe_location_snapshot,
         'slotId':order.confirmed_slot_id or order.requested_slot_id,'requestedSlotId':order.requested_slot_id,
-        'confirmedSlotId':order.confirmed_slot_id,'slotStatus':'CONFIRMED' if order.confirmed_slot_id else 'REQUESTED',
+        'confirmedSlotId':order.confirmed_slot_id,'slotStatus':(
+            None if order.fulfillment_method == 'PICKUP' else 'CONFIRMED' if order.confirmed_slot_id else 'REQUESTED'),
         'slotProposal':proposal,'arrangement':arrangement,
         'unmatchedReceipts':unmatched,'deliveryNotices':notices,
         'createdAt':order.created_at.isoformat(),'closeAt':order.close_at.isoformat(),
@@ -664,12 +677,29 @@ def _current_ready(db,actor,payload,order=None):
         raise DomainError('CHECKOUT_AUTH_CHANGED','修订既有订单须保持原结算身份',409)
     if order and quote.checkout_account_id and quote.checkout_account_id!=actor.account_id:
         raise DomainError('CHECKOUT_AUTH_CHANGED','请重新登录原结算账号后修改订单',409)
-    config=public_config(db)
-    workflow=get_config(db,'workflow').data
-    if not config.get('serviceEnabled') or workflow.get('pauses',{}).get('newOrders'):
-        raise DomainError('SERVICE_DISABLED','当前暂停接单',409)
+    method = payload.fulfillment_method
+    if order and order.fulfillment_method != method:
+        raise DomainError('FULFILLMENT_METHOD_LOCKED', '修订订单须保留原领取方式', 409)
+    if ((quote.data or {}).get('fulfillmentMethod', 'DELIVERY') != method
+            or (prep.input or {}).get('fulfillmentMethod', 'DELIVERY') != method):
+        raise DomainError('FULFILLMENT_QUOTE_CHANGED', '领取方式已变更，请重新确认报价', 409)
+    settings = fulfillment_config(db, row=get_config(db, 'fulfillment', read_lock=True))
+    if not settings['acceptingOrders'] or not (settings['deliveryEnabled'] or settings['pickupAvailable']):
+        raise DomainError('SERVICE_DISABLED', '当前暂停接单', 409)
+    workflow = get_config(db, 'workflow').data
     if not workflow.get('unpaidTimeoutMinutes'):
-        raise DomainError('WORKFLOW_NOT_CONFIGURED','管理员尚未配置待确认订单期限',409)
+        raise DomainError('WORKFLOW_NOT_CONFIGURED', '管理员尚未配置待确认订单期限', 409)
+    if method == 'PICKUP':
+        if payload.location_id is not None or payload.slot_id is not None:
+            raise DomainError('PICKUP_HAS_DELIVERY_FIELDS', '自取订单无需选择配送地点和时段', 422)
+        snapshot = (order.data or {}).get('pickupSnapshot') if order else settings['pickup']
+        if not snapshot or not snapshot.get('address') or (not order and not settings['pickupAvailable']):
+            raise DomainError('PICKUP_UNAVAILABLE', '目前无法自取，请重新选择领取方式', 409)
+        return prep, quote, artifacts, None, None, utcnow(), snapshot
+    if not settings['deliveryEnabled'] and order is None:
+        raise DomainError('DELIVERY_UNAVAILABLE', '目前无法配送，请重新选择领取方式', 409)
+    if not payload.location_id or not payload.slot_id:
+        raise DomainError('DELIVERY_FIELDS_REQUIRED', '请选择配送楼栋和时段', 422)
     location=db.get(Location,payload.location_id)
     # Lock the slot before the order insert/update. Without this, an admin
     # archive can scan (and miss) the not-yet-inserted order between this read
@@ -689,7 +719,7 @@ def _current_ready(db,actor,payload,order=None):
     from .delivery_plan import ensure_slot_accepting
     admitted_at = utcnow()
     ensure_slot_accepting(db, slot, admitted_at)
-    return prep,quote,artifacts,location,slot,admitted_at
+    return prep,quote,artifacts,location,slot,admitted_at,None
 
 
 def _activate(db,order,prep,quote,artifacts):
@@ -744,7 +774,7 @@ def require_order_account(db, actor):
 def submit_order(db,actor,payload):
     require_customer(actor)
     require_order_account(db, actor)
-    prep,quote,artifacts,location,slot,admitted_at=_current_ready(db,actor,payload)
+    prep,quote,artifacts,location,slot,admitted_at,pickup=_current_ready(db,actor,payload)
     from .delivery_plan import booking_slot_snapshot
     if db.scalar(select(Order.id).where(Order.preparation_id==prep.id)):
         raise DomainError('PREPARATION_ALREADY_SUBMITTED','该准备单已经提交，请核实已有订单',409)
@@ -753,14 +783,18 @@ def submit_order(db,actor,payload):
     code=''.join(secrets.choice(alphabet) for _ in range(workflow['shortCodeLength']))
     while db.scalar(select(Order.id).where(Order.pickup_code==code)):
         code=''.join(secrets.choice(alphabet) for _ in range(workflow['shortCodeLength']))
+    fulfillment = ({'pickupSnapshot': pickup} if pickup else {
+        'locationSnapshot': location_campus_snapshot(db,location),
+        'requestedSlotSnapshot': booking_slot_snapshot(db,slot),
+    })
     order=Order(created_at=admitted_at,principal_id=prep.principal_id,checkout_account_id=quote.checkout_account_id,
         owner_account_id=quote.checkout_account_id,pickup_code=code,
         preparation_id=prep.id,quote_id=quote.id,total_cents=quote.total_cents,nickname=payload.contact.wechat_nickname.strip(),
-        phone=payload.contact.phone,customer_note=payload.customer_note,location_id=location.id,requested_slot_id=slot.id,
+        phone=payload.contact.phone,customer_note=payload.customer_note,fulfillment_method=payload.fulfillment_method,
+        location_id=location.id if location else None,requested_slot_id=slot.id if slot else None,
         close_at=utcnow()+timedelta(minutes=workflow['unpaidTimeoutMinutes']),data={'quote':quote_view(quote),
         'checkoutAuthKind':'REGISTERED' if quote.checkout_account_id else 'ANONYMOUS',
-        'locationSnapshot':location_campus_snapshot(db,location),
-        'requestedSlotSnapshot':booking_slot_snapshot(db,slot),'history':[]})
+        **fulfillment,'history':[]})
     db.add(order);db.flush()
     from .growth import reserve_coupon
     reserve_coupon(db,order,quote)
@@ -768,7 +802,8 @@ def submit_order(db,actor,payload):
     if not order.owner_account_id:
         from .auth import issue_order_grant
         issue_order_grant(db, order, actor)
-    add_history(order,'订单已提交','等待管理员人工结算，所选为申请时段，确认前不保证名额')
+    add_history(order,'订单已提交','等待管理员人工结算，装袋完成后可自取' if pickup
+                else '等待管理员人工结算，所选为申请时段，确认前不保证名额')
     audit(db,actor,'ORDER_CREATED','ORDER',order.id)
     from .growth import notify_order_event
     notify_order_event(db,order,'CREATED')
@@ -791,7 +826,8 @@ def _list_query(db,actor,admin=False):
 
 def _order_list(db,actor,admin=False,cursor=None,limit=50,**filters):
     query=_list_query(db,actor,admin)
-    for name,column in (('status',Order.status),('building',Order.location_id),('slot',Order.requested_slot_id)):
+    for name,column in (('status',Order.status),('building',Order.location_id),('slot',Order.requested_slot_id),
+                        ('fulfillment_method',Order.fulfillment_method)):
         if filters.get(name):query=query.where(column==filters[name])
     if q:=filters.get('q'):
         pattern = '%' + q + '%'
@@ -869,9 +905,10 @@ def customer_order(order_id:str,db=Depends(get_db),actor:Actor=Depends(actor_dep
 
 @router.get('/admin/orders',response_model=Envelope[OrderList])
 def admin_orders(q:str|None=None,status:str|None=None,building:str|None=None,slot:str|None=None,batch:str|None=None,
-    cursor:str|None=None,limit:int=Query(default=50,ge=1,le=100),db=Depends(get_db),actor:Actor=Depends(actor_dep)):
+    fulfillment_method:FulfillmentMethod|None=Query(default=None,alias='fulfillmentMethod'),cursor:str|None=None,limit:int=Query(default=50,ge=1,le=100),db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     require_order_admin(actor)
-    return ok(_order_list(db,actor,True,cursor,limit,q=q,status=status,building=building,slot=slot,batch=batch))
+    return ok(_order_list(db,actor,True,cursor,limit,q=q,status=status,building=building,slot=slot,batch=batch,
+                          fulfillment_method=fulfillment_method))
 
 
 @router.get('/admin/orders/{order_id}', response_model=Envelope[AdminOrderDetailView])
@@ -884,7 +921,7 @@ def admin_order(order_id: str, db=Depends(get_db), actor: Actor=Depends(actor_de
     return ok(result)
 
 
-VOID_TERMINAL_STATUSES=('DELIVERED','COMPLETED','CLOSED','CANCELLED','CANCELED','REFUNDED')
+VOID_TERMINAL_STATUSES=('DELIVERED','PICKED_UP','COMPLETED','CLOSED','CANCELLED','CANCELED','REFUNDED')
 
 
 class VoidOrderInput(DTO):
@@ -957,7 +994,7 @@ def revise_order(order_id:str,body:RevisionSubmit,db=Depends(get_db),actor:Actor
     authorize_order(db,actor,order,'ORDER_REVISE_PENDING')
     if order.status!='PENDING_CONFIRMATION' or order.settlement_kind:
         raise DomainError('INVALID_TRANSITION','付款后不修改原单内容，请通过售后或新订单处理',409)
-    prep,quote,artifacts,location,slot,_admitted_at=_current_ready(db,actor,body,order)
+    prep,quote,artifacts,location,slot,_admitted_at,pickup=_current_ready(db,actor,body,order)
     from .growth import release_coupon,reserve_coupon
     old_quote=db.get(Quote,order.quote_id)
     if old_quote.selected_coupon_id!=quote.selected_coupon_id:
@@ -966,13 +1003,14 @@ def revise_order(order_id:str,body:RevisionSubmit,db=Depends(get_db),actor:Actor
     reserve_coupon(db,order,quote)
     order.content_revision+=1;order.preparation_id=prep.id;order.quote_id=quote.id;order.total_cents=quote.total_cents
     order.nickname=body.contact.wechat_nickname.strip();order.phone=body.contact.phone;order.customer_note=body.customer_note
-    order.location_id=location.id;order.requested_slot_id=slot.id
-    revised_data={**order.data,'quote':quote_view(quote),
-                  'locationSnapshot':location_campus_snapshot(db,location),
-                  'requestedSlotSnapshot':booking_slot_snapshot(db,slot)}
-    original_request=(order.data or {}).get('requestedSlotSnapshot')
-    if original_request and original_request!=revised_data['requestedSlotSnapshot']:
-        revised_data['previousRequestedSlots']=[*(order.data or {}).get('previousRequestedSlots',[]),original_request]
+    revised_data={**order.data,'quote':quote_view(quote)}
+    if not pickup:
+        order.location_id=location.id;order.requested_slot_id=slot.id
+        revised_data.update(locationSnapshot=location_campus_snapshot(db,location),
+                            requestedSlotSnapshot=booking_slot_snapshot(db,slot))
+        original_request=(order.data or {}).get('requestedSlotSnapshot')
+        if original_request and original_request!=revised_data['requestedSlotSnapshot']:
+            revised_data['previousRequestedSlots']=[*(order.data or {}).get('previousRequestedSlots',[]),original_request]
     # A customer's previous agreement concerns the previous destination and
     # request. It must not override the newly confirmed revision at settlement.
     revised_data.pop('slotProposal',None)
@@ -1069,6 +1107,7 @@ def change_admin_location(order_id: str, body: LocationInput, db=Depends(get_db)
 
 def _change_location(db, actor, order_id, body, *, admin_change=False):
     order=lock(db,Order,order_id,body.expected_version);authorize_order(db,actor,order,'ORDER_CHANGE_LOCATION_PRE_DELIVERY')
+    _require_delivery_order(order)
     if not admin_change and actor.staff_role == 'ADMIN' and not owns_order(db, actor, order):
         require_admin(actor, 'delivery.manage')
         admin_change = True
@@ -1141,6 +1180,7 @@ def update_admin_order(order_id:str,body:AdminOrderPatch,db=Depends(get_db),acto
 @router.post('/admin/orders/{order_id}/slot-proposals',response_model=Envelope[OrderView],deprecated=True)
 def propose_slot(order_id:str,body:SlotProposal,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     require_admin(actor,'payment.manage');order=lock(db,Order,order_id,body.expected_version)
+    _require_delivery_order(order)
     if order.status!='PENDING_CONFIRMATION':raise DomainError('INVALID_TRANSITION','仅待结算订单可确认申请时段',409)
     if ((order.data or {}).get('slotProposal') or {}).get('confirmed'):
         raise DomainError('SLOT_CHANGE_REQUIRED', '请直接调整已接受的旧时段', 409)
@@ -1156,6 +1196,7 @@ def propose_slot(order_id:str,body:SlotProposal,db=Depends(get_db),actor:Actor=D
 @router.post('/orders/{order_id}/slot-agreement',response_model=Envelope[OrderView],deprecated=True)
 def agree_slot(order_id:str,body:SlotAgreement,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     order=lock(db,Order,order_id,body.expected_version);authorize_order(db,actor,order,'ORDER_AGREE_SLOT')
+    _require_delivery_order(order)
     proposal=(order.data or {}).get('slotProposal')
     if order.status!='PENDING_CONFIRMATION' or not proposal or proposal['slotId']!=body.slot_id:
         raise DomainError('INVALID_TRANSITION','待确认时段已变化',409)
@@ -1171,6 +1212,7 @@ def agree_slot(order_id:str,body:SlotAgreement,db=Depends(get_db),actor:Actor=De
 @router.post('/orders/{order_id}/slot-rejection',response_model=Envelope[OrderView],deprecated=True)
 def reject_slot(order_id:str,body:VersionReason,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     order=lock(db,Order,order_id,body.expected_version);authorize_order(db,actor,order,'ORDER_AGREE_SLOT')
+    _require_delivery_order(order)
     proposal=(order.data or {}).get('slotProposal')
     if order.status!='PENDING_CONFIRMATION' or not proposal or proposal.get('rejected') or proposal.get('confirmed'):
         raise DomainError('INVALID_TRANSITION','当前没有可拒绝的待确认时段',409)
@@ -1261,58 +1303,65 @@ def settle_order(db,actor,order,body):
 
 
 def _complete_settlement(db,actor,order,body,receipt):
+    from .delivery_plan import slot_snapshot as plan_slot_snapshot
+
     proposal=(order.data or {}).get('slotProposal')
-    if proposal and not proposal.get('confirmed'):
-        raise DomainError('SLOT_AGREEMENT_REQUIRED','旧时段建议尚未处理，请先核对并保存配送时段',409,
-                          {'receiptId':receipt.id if receipt else None},commit=bool(receipt))
-    from .delivery_plan import pending_slot_id
-    slot_id=pending_slot_id(order)
-    slot=lock(db,DeliverySlot,slot_id)
-    ensure_slot_campus(db,slot,order_campus_id(db,order))
-    now = utcnow()
-    _ensure_order_settlement_open(db, order, receipt, now)
-    from .delivery_plan import (SLOT_ERRORS, add_to_auto_batch, campus_for_order,
-                               slot_acceptance, slot_snapshot as plan_slot_snapshot)
-    slot_details = {'slotId': slot.id}
-    if slot.open_at is None or slot.cutoff_at is None:
-        raise DomainError('SLOT_CONFIG_MISSING', '原时段缺少接单规则，请先补齐配置或协调新时段',
-                          409, slot_details)
-    state = slot_acceptance(db, slot, now, admitted_at=order.created_at)
-    if state['status'] == 'FULL':
-        raise DomainError('SLOT_CAPACITY_REVIEW_REQUIRED', '申请时段已满，请协调并调整配送时段',
-                          409, slot_details)
-    if state['status'] != 'OPEN':
-        code, message = SLOT_ERRORS[state['status']]
-        raise DomainError(code, message, 409, slot_details)
-    if slot.ends_at <= now:
-        raise DomainError('SLOT_WINDOW_ENDED', '原配送时段已结束，请协调并调整配送时段', 409, slot_details)
+    slot = auto_batch = None
     if order.refund_locked:
         raise DomainError('REFUND_REVIEW_PENDING', '退款审核中，不能结算', 409)
-    campus = campus_for_order(db, order)
-    if campus is None:
-        raise DomainError('CAMPUS_CONFIG_MISSING', '订单缺少校区信息，不能自动归集配送批次',
-                          409, slot_details)
-    try:
-        with db.begin_nested():
-            auto_batch, _ = add_to_auto_batch(db, actor, order, slot, campus)
-            if auto_batch.ends_at <= now:
-                raise DomainError('SLOT_WINDOW_ENDED', '原配送批次的时段已结束，请协调并调整配送时段',
-                                  409, slot_details)
-    except Exception as exc:
-        if isinstance(exc, DomainError) and exc.code in ('BATCH_NOT_ACCEPTING', 'SLOT_WINDOW_ENDED'):
-            raise
-        raise DomainError('AUTO_BATCH_FAILED', '已登记实收，但自动归集配送批次失败，待人工处理',
-                          409, slot_details) from exc
+    if order.fulfillment_method == 'PICKUP':
+        _ensure_order_settlement_open(db, order, receipt, utcnow())
+    else:
+        if proposal and not proposal.get('confirmed'):
+            raise DomainError('SLOT_AGREEMENT_REQUIRED','旧时段建议尚未处理，请先核对并保存配送时段',409,
+                              {'receiptId':receipt.id if receipt else None},commit=bool(receipt))
+        from .delivery_plan import pending_slot_id
+        slot_id=pending_slot_id(order)
+        slot=lock(db,DeliverySlot,slot_id)
+        ensure_slot_campus(db,slot,order_campus_id(db,order))
+        now = utcnow()
+        _ensure_order_settlement_open(db, order, receipt, now)
+        from .delivery_plan import SLOT_ERRORS, add_to_auto_batch, campus_for_order, slot_acceptance
+        slot_details = {'slotId': slot.id}
+        if slot.open_at is None or slot.cutoff_at is None:
+            raise DomainError('SLOT_CONFIG_MISSING', '原时段缺少接单规则，请先补齐配置或协调新时段',
+                              409, slot_details)
+        state = slot_acceptance(db, slot, now, service_open=True, admitted_at=order.created_at)
+        if state['status'] == 'FULL':
+            raise DomainError('SLOT_CAPACITY_REVIEW_REQUIRED', '申请时段已满，请协调并调整配送时段',
+                              409, slot_details)
+        if state['status'] != 'OPEN':
+            code, message = SLOT_ERRORS[state['status']]
+            raise DomainError(code, message, 409, slot_details)
+        if slot.ends_at <= now:
+            raise DomainError('SLOT_WINDOW_ENDED', '原配送时段已结束，请协调并调整配送时段', 409, slot_details)
+        campus = campus_for_order(db, order)
+        if campus is None:
+            raise DomainError('CAMPUS_CONFIG_MISSING', '订单缺少校区信息，不能自动归集配送批次',
+                              409, slot_details)
+        try:
+            with db.begin_nested():
+                auto_batch, _ = add_to_auto_batch(db, actor, order, slot, campus)
+                if auto_batch.ends_at <= now:
+                    raise DomainError('SLOT_WINDOW_ENDED', '原配送批次的时段已结束，请协调并调整配送时段',
+                                      409, slot_details)
+        except Exception as exc:
+            if isinstance(exc, DomainError) and exc.code in ('BATCH_NOT_ACCEPTING', 'SLOT_WINDOW_ENDED'):
+                raise
+            raise DomainError('AUTO_BATCH_FAILED', '已登记实收，但自动归集配送批次失败，待人工处理',
+                              409, slot_details) from exc
     from .growth import settle_coupon
     settle_coupon(db,order)
-    slot.occupied+=1;touch(slot)
+    if slot is not None:
+        slot.occupied+=1;touch(slot)
     if receipt:
         receipt.status = 'ALLOCATED'
         receipt_data = receipt.data or {}
         if receipt_data.get('reviewRequired') or receipt_data.get('refundRequired'):
             receipt.data = {**receipt_data, 'reviewRequired': False, 'refundRequired': False}
         touch(receipt)
-    order.confirmed_slot_id=slot.id;order.cash_received_cents=body.received_cents;order.settlement_kind=body.settlement_kind
+    order.confirmed_slot_id=slot.id if slot else None
+    order.cash_received_cents=body.received_cents;order.settlement_kind=body.settlement_kind
     order.status='PENDING_PRINT'
     quote=db.get(Quote,order.quote_id)
     difference=body.received_cents-order.total_cents
@@ -1322,15 +1371,17 @@ def _complete_settlement(db,actor,order,body,receipt):
              'confirmedAt':utcnow().isoformat(),'confirmedBy':actor.staff_id,
              'batchId':auto_batch.id if auto_batch else None,
              'batchName':auto_batch.name if auto_batch else None}
-    confirmed_snapshot = plan_slot_snapshot(slot, public=False, batch=auto_batch)
-    order.data={**order.data,'settlement':summary,'confirmedSlotSnapshot':confirmed_snapshot,
-                'settlementSlotSnapshot':confirmed_snapshot}
+    order.data={**order.data,'settlement':summary}
+    if slot:
+        confirmed_snapshot = plan_slot_snapshot(slot, public=False, batch=auto_batch)
+        order.data.update(confirmedSlotSnapshot=confirmed_snapshot, settlementSlotSnapshot=confirmed_snapshot)
     if proposal:
         data = dict(order.data)
         data.pop('slotProposal', None)
         order.data = data
-    order.arrangement_version=max(1,int(order.arrangement_version or 0))
-    order.arrangement_updated_at=utcnow()
+    if slot:
+        order.arrangement_version=max(1,int(order.arrangement_version or 0))
+        order.arrangement_updated_at=utcnow()
     db.add(Payment(order_id=order.id,receipt_id=receipt.id if receipt else None,amount_cents=body.received_cents,kind=body.settlement_kind,staff_id=actor.staff_id,data={'quoteId':quote.id,'discountCents':quote.discount_cents,**cash_facts,'note':body.note}))
     # Matching the cash does not bypass an unrelated blocker.
     for mismatch in db.scalars(select(BusinessException).where(BusinessException.order_id==order.id,BusinessException.type=='PAYMENT_MISMATCH',BusinessException.status.in_(('OPEN','IN_PROGRESS')))):
@@ -1339,7 +1390,8 @@ def _complete_settlement(db,actor,order,body,receipt):
             BusinessException.order_id==order.id,BusinessException.type=='AUTO_BATCH_FAILED',
             BusinessException.status.in_(('OPEN','IN_PROGRESS')))):
         failure.status='RESOLVED';touch(failure)
-    batch_note=f'已归入配送批次「{auto_batch.name}」' if auto_batch else '开始安排生产，配送时段已确认'
+    batch_note = ('开始安排生产，资料装袋后可自取' if not slot else
+                  f'已归入配送批次「{auto_batch.name}」' if auto_batch else '开始安排生产，配送时段已确认')
     settlement_title={
         'CASH_MANUAL':'线下收款已人工确认',
         'ZERO_PAYABLE':'零元结算已人工确认',
@@ -1351,20 +1403,21 @@ def _complete_settlement(db,actor,order,body,receipt):
     db.flush();refresh_production(db,order)
     from .order_identification import queue_identification
     queue_identification(db, order)
-    original = order.data.get('requestedSlotSnapshot') or {}
-    if original.get('id') != slot.id:
-        original = plan_slot_snapshot(slot)
-    try:
-        original_window = tuple(datetime.fromisoformat(original[key]) for key in ('startsAt', 'endsAt'))
-    except (KeyError, TypeError, ValueError):
-        original, original_window = plan_slot_snapshot(slot), (slot.starts_at, slot.ends_at)
-    if auto_batch and original_window != (auto_batch.starts_at, auto_batch.ends_at):
-        from .delivery_plan import record_change
-        from .growth import notify_delivery_change
-        change=record_change(db,order,kind='ETA_UPDATED',original=original,proposed=confirmed_snapshot,
-            reason=(auto_batch.reason or '配送时间调整')[:300],actor_id=actor.id,
-            batch_id=auto_batch.id,slot_id=slot.id)
-        notify_delivery_change(db,order,change)
+    if slot:
+        original = order.data.get('requestedSlotSnapshot') or {}
+        if original.get('id') != slot.id:
+            original = plan_slot_snapshot(slot)
+        try:
+            original_window = tuple(datetime.fromisoformat(original[key]) for key in ('startsAt', 'endsAt'))
+        except (KeyError, TypeError, ValueError):
+            original, original_window = plan_slot_snapshot(slot), (slot.starts_at, slot.ends_at)
+        if auto_batch and original_window != (auto_batch.starts_at, auto_batch.ends_at):
+            from .delivery_plan import record_change
+            from .growth import notify_delivery_change
+            change=record_change(db,order,kind='ETA_UPDATED',original=original,proposed=confirmed_snapshot,
+                reason=(auto_batch.reason or '配送时间调整')[:300],actor_id=actor.id,
+                batch_id=auto_batch.id,slot_id=slot.id)
+            notify_delivery_change(db,order,change)
     audit(db,actor,'PAYMENT_CONFIRMED','ORDER',order.id,body.note,cash_facts)
     from .growth import notify_payment_success
     notify_payment_success(db,order)
@@ -1378,6 +1431,7 @@ def change_order_slot(order_id: str, body: SlotChange, db=Depends(get_db),
 
     require_admin(actor)
     order = lock(db, Order, order_id, body.expected_version)
+    _require_delivery_order(order)
     require_admin(actor, 'delivery.manage' if order.settlement_kind else 'payment.manage')
     reason = body.reason.strip()
     if not reason:
@@ -1420,6 +1474,7 @@ def change_order_slot(order_id: str, body: SlotChange, db=Depends(get_db),
 @router.post('/admin/orders/{order_id}/arrangement-proposals',response_model=Envelope[OrderView],deprecated=True)
 def propose_arrangement(order_id:str,body:ArrangementProposal,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     require_admin(actor,'delivery.manage');order=lock(db,Order,order_id,body.expected_version)
+    _require_delivery_order(order)
     slot=db.get(DeliverySlot,body.slot_id)
     if slot is None:raise DomainError('SLOT_NOT_FOUND','配送时段不存在',404,{'slotId':body.slot_id})
     from .delivery_plan import propose_reschedule
@@ -1431,6 +1486,7 @@ def propose_arrangement(order_id:str,body:ArrangementProposal,db=Depends(get_db)
 @router.post('/orders/{order_id}/arrangement-agreement',response_model=Envelope[OrderView],deprecated=True)
 def agree_arrangement(order_id:str,body:ArrangementAgreement,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     order=lock(db,Order,order_id,body.expected_version);authorize_order(db,actor,order,'ORDER_AGREE_SLOT')
+    _require_delivery_order(order)
     from .delivery_plan import confirm_reschedule
     confirm_reschedule(db,actor,order,body.slot_id)
     db.flush()
@@ -1440,6 +1496,7 @@ def agree_arrangement(order_id:str,body:ArrangementAgreement,db=Depends(get_db),
 @router.post('/orders/{order_id}/arrangement-rejection',response_model=Envelope[OrderView],deprecated=True)
 def reject_arrangement(order_id:str,body:ArrangementRejection,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     order=lock(db,Order,order_id,body.expected_version);authorize_order(db,actor,order,'ORDER_AGREE_SLOT')
+    _require_delivery_order(order)
     from .delivery_plan import reject_reschedule
     reject_reschedule(db,actor,order,body.reason)
     db.flush()

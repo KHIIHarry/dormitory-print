@@ -333,7 +333,7 @@ export function qualifyReferral(
   });
   const accountId = order.checkoutAccountId;
   if (
-    order.status !== "DELIVERED" ||
+    !["DELIVERED", "PICKED_UP"].includes(order.status) ||
     order.checkoutAuthKind !== "REGISTERED" ||
     !accountId ||
     order.checkoutAccountVerified === false ||

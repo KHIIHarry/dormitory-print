@@ -29,6 +29,7 @@ import {
   LifeBuoy,
   LogOut,
   Menu,
+  Package,
   ShieldCheck,
   ShoppingBag,
   Truck,
@@ -456,6 +457,10 @@ export function CourierLayout() {
             <Truck size={17} />
             配送工作台
           </span>
+          <nav className="courier-desktop-nav" aria-label="配送工作台">
+            <NavLink to="/courier/" end>配送任务</NavLink>
+            <NavLink to="/courier/pickup">自取</NavLink>
+          </nav>
           <ReturnToCustomerLink />
           <WorkspaceSwitch current="courier" />
           <Link
@@ -475,6 +480,10 @@ export function CourierLayout() {
         <NavLink to="/courier/" end>
           <Truck size={23} />
           <span>配送任务</span>
+        </NavLink>
+        <NavLink to="/courier/pickup">
+          <Package size={23} />
+          <span>自取</span>
         </NavLink>
         <NavLink to="/courier/account">
           <User size={23} />

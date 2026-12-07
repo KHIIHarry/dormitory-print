@@ -9,6 +9,8 @@ export function CampusMap({
   onPlace,
   onMove,
   mapUrl,
+  readOnly = false,
+  label = "校园配送示意图",
 }: {
   buildings: Building[];
   value?: string;
@@ -17,6 +19,8 @@ export function CampusMap({
   onPlace?: (x: number, y: number) => void;
   onMove?: (id: string, x: number, y: number) => void;
   mapUrl?: string;
+  readOnly?: boolean;
+  label?: string;
 }) {
   const [zoom, setZoom] = useState(1);
   const mapRef = useRef<HTMLDivElement>(null);
@@ -49,7 +53,7 @@ export function CampusMap({
           ...(fitted ? { position: "absolute", top: "50%", left: "50%" } : {}),
         }}
         onClick={(e) => {
-          if (editable && onPlace && e.target === e.currentTarget) {
+          if (!readOnly && editable && onPlace && e.target === e.currentTarget) {
             const box = e.currentTarget.getBoundingClientRect();
             onPlace(
               ((e.clientX - box.left) / box.width) * 100,
@@ -168,7 +172,13 @@ export function CampusMap({
         )}
         {buildings
           .filter((b) => editable || b.enabled)
-          .map((b) => (
+          .map((b) => readOnly ? (
+            <div key={b.id} className={`map-hotspot ${value === b.id ? "selected" : ""}`}
+              style={{ left: `${b.x}%`, top: `${b.y}%`, cursor: "default" }}>
+              <MapPin size={20} fill="currentColor" aria-hidden="true" />
+              <span>{b.name}</span>
+            </div>
+          ) : (
             <button
               key={b.id}
               className={`map-hotspot ${value === b.id ? "selected" : ""} ${!b.enabled ? "disabled" : ""}`}
@@ -205,7 +215,7 @@ export function CampusMap({
             </button>
           ))}
       </div>
-      <span className="map-label">校园配送示意图</span>
+      <span className="map-label">{label}</span>
       <div className="map-controls">
         <button
           aria-label="放大地图"
@@ -220,7 +230,7 @@ export function CampusMap({
           <Minus size={16} />
         </button>
       </div>
-      {editable && (
+      {editable && !readOnly && (
         <span className="map-edit-hint">点击地图空白处添加楼栋热点</span>
       )}
     </div>

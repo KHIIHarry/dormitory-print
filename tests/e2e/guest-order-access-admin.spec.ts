@@ -867,14 +867,14 @@ test("order management distinguishes print, binding, packing and delivery stages
   await mount(page, "orders", false, states);
   const rows = page.locator("tbody tr");
   await expect(rows.nth(0).locator(".order-priority-star")).toBeVisible();
-  await expect(rows.nth(0).locator(".badge")).toHaveText("待装袋");
-  await expect(rows.nth(1).locator(".badge")).toHaveText("待打印");
-  await expect(rows.nth(2).locator(".badge")).toHaveText("待装订");
-  await expect(rows.nth(3).locator(".badge")).toHaveText("待配送");
+  await expect(rows.nth(0).locator(".order-stage .badge")).toHaveText("待装袋");
+  await expect(rows.nth(1).locator(".order-stage .badge")).toHaveText("待打印");
+  await expect(rows.nth(2).locator(".order-stage .badge")).toHaveText("待装订");
+  await expect(rows.nth(3).locator(".order-stage .badge")).toHaveText("待配送");
   const filter = page.getByRole("combobox", { name: "订单状态" });
   await filter.selectOption({ label: "生产中" });
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0).locator(".badge")).toHaveText("待装袋");
+  await expect(rows.nth(0).locator(".order-stage .badge")).toHaveText("待装袋");
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     const metrics = await filter.evaluate((control) => {
@@ -900,7 +900,7 @@ test("order management distinguishes print, binding, packing and delivery stages
       expect(metrics.fontSize).toBeGreaterThanOrEqual(16);
     }
     if (width === 390 || width === 1440) {
-      await rows.nth(2).locator(".badge").scrollIntoViewIfNeeded();
+      await rows.nth(2).locator(".order-stage .badge").scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`pack-ready-orders-${width}.png`), scale: "css" });
     }
   }
@@ -1153,7 +1153,7 @@ test("order management returns a delivered priority order to normal chronologica
     { status: "PENDING_PRINT", packingStatus: "READY", priority: true },
     { status: "CANCELLED", packingStatus: "BLOCKED", priority: false },
   ]);
-  await expect(page.locator("tbody tr .badge")).toHaveText([
+  await expect(page.locator("tbody tr .order-stage .badge")).toHaveText([
     "待装袋", "已送达", "待配送", "已撤销",
   ]);
 });

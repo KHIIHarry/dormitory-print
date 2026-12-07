@@ -24,7 +24,7 @@ import type {
   StaffSession,
   VolumePolicy,
 } from "./types";
-import type { Order } from "../lib/types";
+import type { FulfillmentSettings, Order } from "../lib/types";
 import { ApiError } from "../lib/api";
 import { buildQuote, validateVolumePolicy } from "./pricing";
 const date = () => new Date().toISOString();
@@ -81,13 +81,14 @@ const templateDefinitions: Array<{
     name: "新订单通知（管理员）",
     subject: "{{brandName}}｜新订单 {{orderCode}} 待处理",
     textBody:
-      "{{brandName}} 收到一笔新订单 {{orderCode}}，金额 {{orderAmount}}。\n客户昵称：{{customerNickname}}\n联系电话：{{customerPhone}}\n请及时核对文件并安排打印，留意添加客户微信以便沟通。\n查看订单：{{orderLink}}",
+      "{{brandName}} 收到一笔新订单 {{orderCode}}，金额 {{orderAmount}}。\n领取方式：{{fulfillmentDetail}}\n客户昵称：{{customerNickname}}\n联系电话：{{customerPhone}}\n请及时核对文件并安排打印，留意添加客户微信以便沟通。\n查看订单：{{orderLink}}",
     variables: [
       "brandName",
       "orderCode",
       "orderAmount",
       "customerNickname",
       "customerPhone",
+      "fulfillmentDetail",
       "orderLink",
     ],
   },
@@ -161,8 +162,8 @@ const templateDefinitions: Array<{
     name: "付款成功",
     subject: "{{brandName}}｜订单 {{orderCode}} 付款成功",
     textBody:
-      "您好！{{brandName}} 已确认收到订单 {{orderCode}} 的付款 {{paidAmount}}。\n我们正在安排打印与配送，签收后会再发送确认邮件。\n查看订单：{{orderLink}}",
-    variables: ["brandName", "orderCode", "paidAmount", "orderLink"],
+      "您好！{{brandName}} 已确认收到订单 {{orderCode}} 的付款 {{paidAmount}}。\n领取方式：{{fulfillmentDetail}}\n{{fulfillmentNextStep}}\n查看订单：{{orderLink}}",
+    variables: ["brandName", "orderCode", "paidAmount", "orderLink", "fulfillmentDetail", "fulfillmentNextStep"],
   },
   {
     key: "ORDER_DELIVERED",
@@ -177,6 +178,14 @@ const templateDefinitions: Array<{
       "deliveryLocation",
       "orderLink",
     ],
+  },
+  {
+    key: "PICKUP_READY",
+    name: "自取提醒",
+    subject: "{{brandName}}｜订单 {{orderCode}} 可以自取",
+    textBody:
+      "您好！{{brandName}} 已装好您的打印资料，可以前来自取。\n提取码：{{orderCode}}\n自取地点：{{pickupAddress}}\n开放时间：{{pickupHours}}\n请自行核对资料袋上的提取码，确认无误后取走。\n查看订单：{{orderLink}}",
+    variables: ["brandName", "orderCode", "pickupAddress", "pickupHours", "orderLink"],
   },
   {
     key: "ACCOUNT_DELETED",
@@ -222,6 +231,10 @@ const variableList = [
   { key: "orderLink", description: "订单详情链接" },
   { key: "orderAmount", description: "订单金额（含币种）" },
   { key: "paidAmount", description: "实付金额（含币种）" },
+  { key: "fulfillmentDetail", description: "领取方式和地点" },
+  { key: "fulfillmentNextStep", description: "订单领取指引" },
+  { key: "pickupAddress", description: "自取地点详细地址" },
+  { key: "pickupHours", description: "自取地点开放时间" },
   { key: "customerNickname", description: "客户昵称" },
   { key: "customerPhone", description: "客户联系电话" },
   { key: "afterSaleId", description: "售后单号" },
@@ -266,6 +279,15 @@ const defaults = templateDefinitions.map(
 );
 const db = {
   deliveryFeeCents: 0 as number | null,
+  fulfillment: {
+    version: 1,
+    acceptingOrders: true,
+    deliveryEnabled: true,
+    pickupEnabled: false,
+    pickupAvailable: false,
+    pickup: { address: "", hours: "", locationId: null, photoAssetId: null, photoUrl: "" },
+  } as FulfillmentSettings & { version: number },
+  pickupPhotoUrls: new Map<string, string>(),
   customer: {
     role: "CUSTOMER",
     authKind: "ANONYMOUS", recovered: false,
@@ -756,6 +778,28 @@ function quoteCoupons(accountId: string | null, original?: Order) {
 function grantCampaigns() {
   grantCampaignCoupons(db, db.customer.account!.id, "NEW_CUSTOMER");
 }
+
+function requireFulfillmentStaff(capability: string, courier = false) {
+  const staff = db.staff;
+  if (!staff || staff.mustChangePassword || !(
+    (courier && staff.role === "COURIER") ||
+    (staff.role === "ADMIN" && staff.capabilities?.some((item) => item === "*" || item === capability))
+  )) fail("没有权限执行此操作", "FORBIDDEN", 403);
+}
+
+function demoPickupView(order: Order) {
+  return {
+    id: order.id,
+    pickupCode: order.pickupCode,
+    status: order.status,
+    createdAt: order.createdAt,
+    pickedUpAt: order.history.find((item) => item.title === "自取完成")?.time ?? null,
+    version: order.version,
+    pickupSnapshot: order.pickupSnapshot,
+    fileCount: order.files.length,
+  };
+}
+
 export async function demoRequest(
   rawPath: string,
   options: { method?: string; body?: unknown } = {},
@@ -766,6 +810,70 @@ export async function demoRequest(
   const body = (options.body || {}) as Record<string, any>;
   const seg = path.split("/").filter(Boolean);
   const write = method !== "GET";
+  if (path === "/admin/config/fulfillment") {
+    requireFulfillmentStaff("config.manage");
+    if (!write) return db.fulfillment;
+    if (body.expectedVersion !== db.fulfillment.version)
+      fail("领取方式配置已更新，请刷新后重试", "VERSION_CONFLICT", 409);
+    const { address = "", hours = "", locationId = null, photoAssetId = null } = body.pickup || {};
+    const photoUrl = photoAssetId ? db.pickupPhotoUrls.get(photoAssetId) : "";
+    if (photoAssetId && !photoUrl) fail("请选择已上传的自取点照片");
+    db.fulfillment = {
+      version: db.fulfillment.version + 1,
+      acceptingOrders: body.acceptingOrders === true,
+      deliveryEnabled: body.deliveryEnabled === true,
+      pickupEnabled: body.pickupEnabled === true,
+      pickupAvailable: body.pickupEnabled === true && !!address.trim(),
+      pickup: { address: address.trim(), hours: hours.trim(), locationId, photoAssetId, photoUrl: photoUrl ?? "" },
+    };
+    return db.fulfillment;
+  }
+  if (path === "/assets" && method === "POST" && options.body instanceof FormData &&
+      options.body.get("purpose") === "PUBLIC_PICKUP_PHOTO") {
+    requireFulfillmentStaff("config.manage");
+    const file = options.body.get("file");
+    if (!(file instanceof Blob)) return fail("请选择现场照片");
+    const assetId = uid();
+    const url = URL.createObjectURL(file);
+    db.pickupPhotoUrls.set(assetId, url);
+    return { assetId, url };
+  }
+  if (path === "/courier/pickups") {
+    requireFulfillmentStaff("delivery.manage", true);
+    const orders = [...db.orders.values()].filter((order) => order.fulfillmentMethod === "PICKUP" &&
+      !!order.pickupSnapshot && (order.status === "READY_FOR_PICKUP" || order.status === "PICKED_UP"));
+    const status = query.get("status");
+    const q = query.get("q")?.trim().toLowerCase() ?? "";
+    const matches = orders.filter((order) => (!status || order.status === status) && order.pickupCode.toLowerCase().includes(q))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    const cursor = query.get("cursor");
+    const offset = cursor ? matches.findIndex((order) => order.id === cursor) + 1 : 0;
+    if (cursor && !offset) fail("领取列表已变化，请刷新后重试", "INVALID_CURSOR");
+    const limit = Math.min(100, Math.max(1, Number(query.get("limit")) || 100));
+    const items = matches.slice(offset, offset + limit).map(demoPickupView);
+    const ready = orders.filter((order) => order.status === "READY_FOR_PICKUP").length;
+    return { items, nextCursor: matches.length > offset + limit ? items.at(-1)?.id : null,
+      counts: { ready, pickedUp: orders.length - ready } };
+  }
+  const pickupConfirm = path.match(/^\/courier\/pickups\/([^/]+)\/confirm$/);
+  if (pickupConfirm && method === "POST") {
+    requireFulfillmentStaff("delivery.manage", true);
+    const order = db.orders.get(decodeURIComponent(pickupConfirm[1]));
+    if (order?.fulfillmentMethod !== "PICKUP" || !order.pickupSnapshot)
+      return fail("自取订单不存在", "NOT_FOUND", 404);
+    if (order.version !== body.expectedVersion)
+      fail("自取订单已更新，请刷新后重试", "VERSION_CONFLICT", 409);
+    if (order.status !== "READY_FOR_PICKUP" || order.packingStatus !== "PACKED" || !order.settlement?.confirmedAt || order.refundLocked)
+      fail("订单暂不能登记领取", "PICKUP_NOT_READY", 409);
+    const picked: Order = {
+      ...order,
+      status: "PICKED_UP",
+      version: order.version + 1,
+      history: [{ title: "自取完成", description: "配送工作台已登记领取", time: date() }, ...order.history],
+    };
+    db.orders.set(order.id, picked);
+    return demoPickupView(picked);
+  }
   if (path.startsWith("/admin/finance/"))
     return financeDemoRequest(path, query, method, body, db.staff, [...db.orders.values()]);
   if (path === "/__demo/staff") {
@@ -1006,6 +1114,11 @@ export async function demoRequest(
       : body.checkoutAccountId || null;
     if (accountId && !original && accountId !== requireAccount().id)
       fail("结算身份不匹配", "AUTH_CONTEXT_CHANGED", 409);
+    const fulfillmentMethod = original
+      ? original.fulfillmentMethod ?? "DELIVERY"
+      : body.fulfillmentMethod === "PICKUP" ? "PICKUP" : "DELIVERY";
+    if (original && body.fulfillmentMethod && body.fulfillmentMethod !== fulfillmentMethod)
+      fail("修订订单时领取方式保持原样", "FULFILLMENT_METHOD_CHANGED", 409);
     const quote = buildQuote(
       body.lines,
       db.volume,
@@ -1014,9 +1127,11 @@ export async function demoRequest(
       accountId,
       original?.id,
       db.deliveryFeeCents,
+      fulfillmentMethod,
     );
     const prep = {
       ...body,
+      fulfillmentMethod,
       checkoutAccountId: accountId,
       guestPrincipalId: db.guestPrincipalId,
       id,
@@ -1057,6 +1172,12 @@ export async function demoRequest(
     }
     if (["requote", "adopt-checkout", "withdraw-checkout"].includes(seg[2])) {
       const old = prep!.quote as Quote;
+      const fulfillmentMethod = seg[2] === "requote" && body.fulfillmentMethod
+        ? body.fulfillmentMethod === "PICKUP" ? "PICKUP" : "DELIVERY"
+        : old.fulfillmentMethod ?? "DELIVERY";
+      if (prep!.replacesOrderId && fulfillmentMethod !== old.fulfillmentMethod)
+        fail("修订订单时领取方式保持原样", "FULFILLMENT_METHOD_CHANGED", 409);
+      prep!.fulfillmentMethod = fulfillmentMethod;
       prep!.quote = buildQuote(
         prep!.lines as Quote["lines"],
         db.volume,
@@ -1078,6 +1199,7 @@ export async function demoRequest(
         (prep!.checkoutAccountId as string) || null,
         prep!.replacesOrderId as string | undefined,
         db.deliveryFeeCents,
+        fulfillmentMethod,
       );
       return prep!.quote;
     }
@@ -1317,6 +1439,10 @@ export async function demoRequest(
         orderLink: "[不可操作的订单样例链接]",
         orderAmount: "¥36.00",
         paidAmount: "¥36.00",
+        fulfillmentDetail: "自取 · 示例校区文印室东门",
+        fulfillmentNextStep: "我们正在安排打印，资料装袋后会发送自取提醒。",
+        pickupAddress: "示例校区文印室东门",
+        pickupHours: "每日 09:00–22:00",
         customerNickname: "示例同学",
         customerPhone: "138****0000",
         afterSaleId: "00000000-0000-4000-8000-000000000001",

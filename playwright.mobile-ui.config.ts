@@ -20,6 +20,7 @@ export default defineConfig({
     "v1-courier.spec.ts",
     "v1-customer.spec.ts",
     "upload-picker.spec.ts",
+    "staff-fulfillment.spec.ts",
   ],
   use: {
     baseURL: "http://localhost:5173",

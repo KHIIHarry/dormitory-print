@@ -49,7 +49,7 @@ export function planResources(
     return result;
   }
   if (path.startsWith("/courier")) {
-    if (path.includes("/account") || path.endsWith("/login")) return [];
+    if (path.includes("/account") || path.endsWith("/login") || /^\/courier\/pickup\/?$/.test(path)) return [];
     if (role !== "COURIER" && role !== "ADMIN") return [];
     // Mirrors StaffGuard's courier rule: ADMIN needs the delivery capability;
     // a mail-only admin must not prefetch delivery resources from a deep link.

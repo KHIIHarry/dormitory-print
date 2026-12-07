@@ -16,6 +16,7 @@ import {
 } from "./guest-order-policy";
 import { CustomerSavedLink } from "../growth/order-links";
 import { GuestOrderBoundary, useGuestOrderLink } from "./guest-order-access";
+import { PickupLocationPanel } from "./pickup-location";
 import { growthRequest } from "../growth/client";
 import { DocPreview } from "../components/doc-preview";
 import type { PrintFile } from "../lib/types";
@@ -85,6 +86,8 @@ const statusFilters = [
   ["待配送", "READY_FOR_DELIVERY"],
   ["配送中", "DELIVERING"],
   ["已送达", "DELIVERED"],
+  ["待自取", "READY_FOR_PICKUP"],
+  ["已领取", "PICKED_UP"],
 ];
 function displayOrderStatus(order: Order) {
   return order.status === "PENDING_PRINT" && order.actualStartedAt
@@ -279,10 +282,14 @@ export function OrderList() {
                 <FileRow key={f.id} file={f} />
               ))}
               <div className="order-meta">
-                <span>
-                  <MapPin size={14} />
-                  {data.buildings.find((b) => b.id === o.locationId)?.name ||
-                    orderLocationSnapshot(o)?.name}
+                <span className={o.fulfillmentMethod === "PICKUP" ? "order-pickup-meta" : undefined}>
+                  <MapPin size={14} aria-hidden="true" />
+                  {o.fulfillmentMethod === "PICKUP" ? (
+                    <span>{["自取", o.pickupSnapshot?.address].filter(Boolean).join(" · ")}</span>
+                  ) : (
+                    data.buildings.find((b) => b.id === o.locationId)?.name ||
+                    orderLocationSnapshot(o)?.name
+                  )}
                 </span>
                 <span>
                   <Clock size={14} />
@@ -359,6 +366,7 @@ function ContactContent() {
         />
       </main>
     );
+  const pickup = order.fulfillmentMethod === "PICKUP";
   const wechatPanel = (
     <Panel className="wechat-panel">
       <div className="wechat-title">
@@ -485,6 +493,13 @@ function ContactContent() {
         </Panel>
         {wechatPanel}
       </div>
+      {pickup && (
+        <PickupLocationPanel
+          pickup={order.pickupSnapshot}
+          waitUntilReady={order.status !== "READY_FOR_PICKUP"}
+          showInstructions={order.status !== "PICKED_UP"}
+        />
+      )}
       <CustomerSavedLink orderId={order.id} link={guestLink} />
       <div className="contact-actions">
         <LinkButton to={`/u/orders/${id}`}>
@@ -608,7 +623,8 @@ function OrderDetailContent() {
     );
   const access = effectiveOrderAccess(order, customer, orderAccess);
   const can = (action: string) => canOrderAction(order, action, access);
-  const canChangeBuilding = can("ORDER_CHANGE_LOCATION_PRE_DELIVERY");
+  const pickup = order.fulfillmentMethod === "PICKUP";
+  const canChangeBuilding = !pickup && can("ORDER_CHANGE_LOCATION_PRE_DELIVERY");
   const location = currentLocation;
   const slot = data.slots.find((s) => s.id === order.slotId);
   const batch = data.batches.find((b) => b.id === order.batchId);
@@ -621,14 +637,14 @@ function OrderDetailContent() {
   const closed = status === "CANCELLED";
   const deliveryException = status === "DELIVERY_EXCEPTION";
   const showDeliveryPriority =
-    status === "READY_FOR_DELIVERY" || status === "DELIVERING";
+    !pickup && (status === "READY_FOR_DELIVERY" || status === "DELIVERING");
   const proof =
-    order.proof && (!access || access.scopes.includes("DELIVERY_PROOF_VIEW"))
+    !pickup && order.proof && (!access || access.scopes.includes("DELIVERY_PROOF_VIEW"))
       ? order.proof
       : null;
   const locationName = location?.name || locationSnapshot?.name || "尚未设置";
   const openLocationEditor = () => {
-    setBuilding(order.locationId);
+    setBuilding(order.locationId ?? "");
     setEdit(true);
   };
   const statusHeading = {
@@ -638,16 +654,22 @@ function OrderDetailContent() {
     READY_FOR_DELIVERY: "资料已准备好，等待配送",
     DELIVERING: "你的资料正在路上",
     DELIVERED: "资料已送达，请及时领取",
+    READY_FOR_PICKUP: "资料已装袋，可以自取",
+    PICKED_UP: "资料已领取",
     CANCELLED: "订单已撤销",
     DELIVERY_EXCEPTION: "配送遇到一点问题",
   }[status];
-  const timeline = ["订单提交", "付款确认", "打印整理", "开始配送", "送达完成"];
+  const timeline = pickup
+    ? ["订单提交", "付款确认", "打印整理", "待自取", "已领取"]
+    : ["订单提交", "付款确认", "打印整理", "开始配送", "送达完成"];
   const stage = {
     PENDING_CONFIRMATION: 0,
     PENDING_PRINT: 2,
     READY_FOR_DELIVERY: 2,
     DELIVERING: 3,
     DELIVERED: 4,
+    READY_FOR_PICKUP: 3,
+    PICKED_UP: 4,
     CANCELLED: 0,
     DELIVERY_EXCEPTION: 3,
   }[order.status];
@@ -702,7 +724,7 @@ function OrderDetailContent() {
                 {order.status === "PENDING_PRINT"
                   ? order.packingStatus === "PACKED"
                     ? "资料已装袋"
-                    : "打印、整理和装袋完成后安排配送"
+                    : pickup ? "打印、整理和装袋完成后即可自取" : "打印、整理和装袋完成后安排配送"
                   : batch?.reason || "最新进度会在这里同步，请留意更新。"}
               </p>
             )
@@ -751,6 +773,7 @@ function OrderDetailContent() {
           <PriceRows
             total={order.totalCents}
             quote={order.quote}
+            fulfillmentMethod={order.fulfillmentMethod}
             showTotal={false}
           />
           {(can("ORDER_REVISE_PENDING") || can("ORDER_CANCEL_PENDING")) && (
@@ -783,6 +806,13 @@ function OrderDetailContent() {
           fallback={slot}
           locationName={locationName}
           onChangeLocation={canChangeBuilding ? openLocationEditor : undefined}
+        />
+      )}
+      {pickup && !closed && (
+        <PickupLocationPanel
+          pickup={order.pickupSnapshot}
+          waitUntilReady={status !== "READY_FOR_PICKUP"}
+          showInstructions={status !== "PICKED_UP"}
         />
       )}
       {status === "DELIVERED" && proof && <OrderDeliveryProof proof={proof} />}
@@ -851,12 +881,12 @@ function OrderDetailContent() {
               </div>
             ))}
           </OrderFilesPanel>
-          {!showDeliveryPriority && (
+          {!pickup && !showDeliveryPriority && (
             <ArrangementPanel order={order} fallback={slot} />
           )}
-          <Panel title="配送与联系信息">
+          <Panel title={pickup ? "联系方式" : "配送与联系信息"}>
             <dl className="detail-dl">
-              {!showDeliveryPriority && (
+              {!pickup && !showDeliveryPriority && (
                 <div>
                   <dt>目标楼栋</dt>
                   <dd>
@@ -872,7 +902,7 @@ function OrderDetailContent() {
                   </dd>
                 </div>
               )}
-              {(!showDeliveryPriority || !order.addressReview) && (
+              {!pickup && (!showDeliveryPriority || !order.addressReview) && (
                 <div>
                   <dt>当前配送批次</dt>
                   <dd>
@@ -939,6 +969,7 @@ function OrderDetailContent() {
               <PriceRows
                 total={order.totalCents}
                 quote={order.quote}
+                fulfillmentMethod={order.fulfillmentMethod}
                 totalLabel={closed ? "原订单金额" : undefined}
               />
               {closed ? (
@@ -1192,6 +1223,7 @@ export function ArrangementPanel({
 }
 
 export function OrderArrangementSummary({ order }: { order: Order }) {
+  if (order.fulfillmentMethod === "PICKUP") return null;
   const arrangement = (order as any).arrangement;
   if (!arrangement) return null;
   const slotLabel = slotBlockLabel(deliveryWindowOf(order).current);

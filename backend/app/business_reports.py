@@ -20,9 +20,9 @@ CASH_FIELDS = {
     'INK': 'ink_cents', 'OTHER': 'other_cents', 'WAGES': 'paid_wages_cents',
 }
 ORDER_STATES = {
-    'DELIVERED': 'completed_orders', 'CANCELLED': 'cancelled_orders',
+    'DELIVERED': 'completed_orders', 'PICKED_UP': 'completed_orders', 'CANCELLED': 'cancelled_orders',
     'PENDING_CONFIRMATION': 'processing_orders', 'PENDING_PRINT': 'processing_orders',
-    'READY_FOR_DELIVERY': 'processing_orders', 'DELIVERING': 'processing_orders',
+    'READY_FOR_DELIVERY': 'processing_orders', 'READY_FOR_PICKUP': 'processing_orders', 'DELIVERING': 'processing_orders',
     'DELIVERY_EXCEPTION': 'processing_orders',
 }
 

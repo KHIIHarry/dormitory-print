@@ -21,7 +21,7 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import object_session
 
-from .config import get_config
+from .config import fulfillment_config
 from .core import DomainError, lock, touch, utcnow
 from .delivery_schemas import to_shanghai_date
 from .models import (
@@ -92,10 +92,8 @@ BLOCKER_MESSAGES = {
 
 
 def service_accepting(db) -> bool:
-    announcement = get_config(db, 'announcement').data or {}
-    workflow = get_config(db, 'workflow').data or {}
-    pauses = workflow.get('pauses') or {}
-    return bool(announcement.get('serviceEnabled', False)) and not bool(pauses.get('newOrders'))
+    settings = fulfillment_config(db)
+    return settings['acceptingOrders'] and settings['deliveryEnabled']
 
 
 def slot_acceptance(db, slot: DeliverySlot, now: datetime | None = None,
@@ -349,6 +347,7 @@ def current_slot_orders(slot_id: str):
          legacy['slotId'].as_string()),
         else_=None)
     return select(Order).where(
+        Order.fulfillment_method == 'DELIVERY',
         Order.deleted_at.is_(None),
         Order.status.notin_(('CANCELLED', 'DELIVERED')),
         or_(Order.status != 'PENDING_CONFIRMATION', Order.close_at > utcnow()),

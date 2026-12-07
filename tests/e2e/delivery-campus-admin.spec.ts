@@ -384,7 +384,11 @@ test("Excel 导入校验、预览并确认新增配送时段", async ({ page, br
   await expect(confirm).toHaveCount(0);
   expect(commitKeys).toHaveLength(0);
 
-  await input.setInputFiles({ name: filename, mimeType: mediaType, buffer: Buffer.from("updated workbook") });
+  await dialog.getByRole("button", { name: /点击或拖放以更换/ }).evaluate((target, { filename, mediaType }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["updated workbook"], filename, { type: mediaType }));
+    target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  }, { filename, mediaType });
   await analyze.click();
   await expect(dialog).toContainText(row.name);
   await expect(dialog).toContainText("07:30");
@@ -402,8 +406,7 @@ test("Excel 导入校验、预览并确认新增配送时段", async ({ page, br
     const layout = await dialog.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
       const style = getComputedStyle(element);
-      const input = element.querySelector('input[type="file"]')!;
-      const controls = [...element.querySelectorAll("button, a, input")];
+      const controls = [...element.querySelectorAll("button, a, input:not([hidden])")];
       const rects = controls.map((control) => control.getBoundingClientRect());
       return {
         documentWidth: document.documentElement.scrollWidth,
@@ -414,9 +417,13 @@ test("Excel 导入校验、预览并确认新增配送时段", async ({ page, br
         contentLeft: bounds.left + parseFloat(style.paddingLeft),
         contentRight: bounds.right - parseFloat(style.paddingRight),
         minHeight: Math.min(...rects.map((rect) => rect.height)),
-        inputFont: parseFloat(getComputedStyle(input).fontSize),
+        metadataBelowSlot: [...element.querySelectorAll(".slot-preview-card")].every((card) => {
+          const footer = card.querySelector("footer")!.getBoundingClientRect();
+          return footer.top >= card.querySelector("small:last-of-type")!.getBoundingClientRect().bottom;
+        }),
       };
     });
+    expect(layout.metadataBelowSlot).toBe(true);
     expect(Math.min(...actionHeights), `${width}px 标题操作按钮`).toBeGreaterThanOrEqual(44);
     expect(layout.documentWidth).toBeLessThanOrEqual(width + 1);
     expect(layout.documentX).toBe(0);
@@ -424,7 +431,6 @@ test("Excel 导入校验、预览并确认新增配送时段", async ({ page, br
     expect(layout.left).toBeGreaterThanOrEqual(layout.contentLeft - 1);
     expect(layout.right).toBeLessThanOrEqual(layout.contentRight + 1);
     expect(layout.minHeight).toBeGreaterThanOrEqual(44);
-    expect(layout.inputFont).toBeGreaterThanOrEqual(16);
     if (width === 390 || width === 1440) {
       await dialog.screenshot({ path: info.outputPath(`slot-excel-import-${width}.png`), scale: "css" });
     }

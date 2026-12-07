@@ -576,7 +576,7 @@ function SettingsForm() {
     ["services", "服务与限制"],
     ["photo", "打印文件校准"],
     ["contact", "微信与联系"],
-    ["announcement", "公告与营业"],
+    ["announcement", "首页公告"],
     ["workflow", "工作流与暂停"],
     ["retention", "保留策略"],
     ["decisions", "业务决策"],
@@ -620,6 +620,7 @@ function SettingsForm() {
           : config,
         DEMO ? 1 : sectionVersion!,
       );
+      if (tab === "announcement") delete payload.serviceEnabled;
       if (DEMO) {
         const saved = { ...payload } as Record<string, unknown>;
         delete saved.expectedVersion;
@@ -1092,22 +1093,7 @@ function SettingsForm() {
           )}
           {tab === "announcement" && (
             <>
-              <h2>公告与营业状态</h2>
-              <div className="switch-row">
-                <div>
-                  <b>开放接单</b>
-                  <p>暂停后仍可查询历史订单</p>
-                </div>
-                <button
-                  className={`toggle ${config.serviceEnabled ? "on" : ""}`}
-                  aria-label="切换营业状态"
-                  onClick={() =>
-                    patch({ serviceEnabled: !config.serviceEnabled })
-                  }
-                >
-                  <i />
-                </button>
-              </div>
+              <h2>首页公告</h2>
               <Field label="首页公告">
                 <textarea
                   rows={5}
@@ -1120,7 +1106,7 @@ function SettingsForm() {
           )}
           {tab === "workflow" && (
             <>
-              <h2>工作流与四类暂停</h2>
+              <h2>工作流与暂停</h2>
               <p className="muted">
                 工作流参数独立于价目与服务限制保存。暂停只阻止新的对应动作，不抹除历史事实，也不冒充取消或成功。
               </p>
@@ -1257,9 +1243,8 @@ function SettingsForm() {
                   <p className="muted" role="status">二维码预览生成失败</p>
                 )}
               </section>
-              <h3>四类暂停</h3>
+              <h3>业务暂停</h3>
               {[
-                ["newOrders", "暂停新订单", "停止新提交，已下单订单继续履约"],
                 [
                   "fileProcessing",
                   "暂停文件处理",

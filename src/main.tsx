@@ -120,6 +120,12 @@ const Trash = lazy(() =>
 const Audit = lazy(() =>
   import("./admin/operations").then((m) => ({ default: m.Audit })),
 );
+const FulfillmentSettings = lazy(() =>
+  import("./admin/fulfillment-settings").then((m) => ({ default: m.FulfillmentSettingsPage })),
+);
+const CourierPickup = lazy(() =>
+  import("./courier/pickup").then((m) => ({ default: m.CourierPickup })),
+);
 const CourierHome = lazy(() =>
   import("./courier/pages").then((m) => ({ default: m.CourierHome })),
 );
@@ -450,6 +456,7 @@ function App() {
                   <Route path="slots" element={<Slots />} />
                   <Route path="map" element={<MapPage />} />
                   <Route path="settings" element={<ConfigPage />} />
+                  <Route path="settings/fulfillment" element={<FulfillmentSettings />} />
                   <Route path="settings/mail" element={<MailSettings />} />
                   <Route
                     path="settings/mail-templates"
@@ -488,6 +495,7 @@ function App() {
               <Route element={<StaffGuard courier />}>
                 <Route path="/courier" element={<CourierLayout />}>
                   <Route index element={<CourierHome />} />
+                  <Route path="pickup" element={<CourierPickup />} />
                   <Route path="batches/:id" element={<CourierBatch />} />
                   <Route path="orders/:id" element={<CourierOrder />} />
                   <Route path="orders/:id/proof" element={<Proof />} />

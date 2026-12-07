@@ -5,7 +5,7 @@ export function workRank(finished: boolean, priority?: boolean) {
 }
 
 function orderFinished(status: Order["status"]) {
-  return status === "DELIVERED" || status === "CANCELLED";
+  return status === "DELIVERED" || status === "PICKED_UP" || status === "CANCELLED";
 }
 
 export function adminOrderRank(order: Pick<Order, "status" | "priority">) {
@@ -14,7 +14,7 @@ export function adminOrderRank(order: Pick<Order, "status" | "priority">) {
 
 export function deliveryOrderWorkRank(order: Order) {
   const status = order.assignment?.status;
-  return status === "DELIVERED" || status === "CANCELLED"
+  return status === "DELIVERED" || status === "PICKED_UP" || status === "CANCELLED"
     ? 2
     : workRank(orderFinished(order.status), order.priority);
 }

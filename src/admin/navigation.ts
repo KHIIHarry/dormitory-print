@@ -99,6 +99,7 @@ export const adminNavGroups: readonly AdminNavGroup[] = [
     icon: Settings,
     items: [
       item("系统配置", "settings", Settings, true),
+      item("领取方式", "settings/fulfillment", Package, true),
       item("员工管理", "staff", Users),
       item("员工工资", "payroll", ScrollText),
       item("耗材与收支", "finance", ChartNoAxesCombined),

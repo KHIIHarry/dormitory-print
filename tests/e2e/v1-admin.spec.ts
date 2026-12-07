@@ -306,7 +306,7 @@ test("admin settings exposes section, workflow, retention and pause controls", a
     "服务与限制",
     "打印文件校准",
     "微信与联系",
-    "公告与营业",
+    "首页公告",
   ]) {
     await expect(
       page.getByRole("button", { name: new RegExp(label) }),
@@ -322,7 +322,8 @@ test("admin settings exposes section, workflow, retention and pause controls", a
   expect(a4Box && photoBox && a4Box.y < photoBox.y).toBe(true);
   await page.getByRole("button", { name: /工作流/ }).click();
   await expect(page.getByText("待付款自动关闭")).toBeVisible();
-  await expect(page.getByText("暂停新订单")).toBeVisible();
+  await expect(page.getByText("暂停新订单")).toHaveCount(0);
+  await expect(page.getByText("暂停文件处理")).toBeVisible();
   await page.getByRole("button", { name: /保留策略/ }).click();
   await expect(page.getByText("原件与中间 PDF")).toBeVisible();
 });

@@ -56,7 +56,8 @@ export function adminNavAllowed(
     relative.startsWith("/promotions/records")
   )
     return has("promotion.manage");
-  if (relative === "/settings") return has("config.manage");
+  if (["/settings", "/settings/fulfillment"].includes(relative))
+    return has("config.manage");
   if (relative.startsWith("/after-sales")) return has("payment.manage");
   if (
     relative.startsWith("/print") ||

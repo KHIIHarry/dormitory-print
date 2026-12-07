@@ -40,7 +40,7 @@ import {
 } from "lucide-react";
 import { useStore } from "../lib/store";
 import { money } from "../lib/api";
-import type { OrderStatus, PrintFile } from "../lib/types";
+import type { FulfillmentMethod, OrderStatus, PrintFile } from "../lib/types";
 export function Logo({ small = false }: { small?: boolean }) {
   return (
     <span className={`brand ${small ? "small" : ""}`}>
@@ -157,6 +157,8 @@ export function Badge({ status }: { status: OrderStatus | string }) {
     PENDING_PRINT: ["待打印", "blue"],
     PRINTING: ["打印中", "amber"],
     READY_FOR_DELIVERY: ["待配送", "purple"],
+    READY_FOR_PICKUP: ["待自取", "purple"],
+    PICKED_UP: ["已领取", "green"],
     DELIVERING: ["配送中", "cyan"],
     DELIVERED: ["已送达", "green"],
     CANCELLED: ["已撤销", "gray"],
@@ -639,8 +641,10 @@ export function PriceRows({
   quote,
   showTotal = true,
   totalLabel = "合计应付",
+  fulfillmentMethod = quote?.fulfillmentMethod,
 }: {
   quote?: Quote;
+  fulfillmentMethod?: FulfillmentMethod;
   total: number;
   print?: number;
   binding?: number;
@@ -693,7 +697,7 @@ export function PriceRows({
           </b>
         </div>
         <div>
-          <span>校园配送 · 1次</span>
+          <span>{fulfillmentMethod === "PICKUP" ? "到点自取" : "校园配送 · 1次"}</span>
           <b className={quote.deliveryFeeCents === 0 ? "red-text" : undefined}>
             {quote.deliveryFeeCents === 0 ? "免费" : money(quote.deliveryFeeCents)}
           </b>
@@ -717,7 +721,7 @@ export function PriceRows({
         <b>{money(binding)}</b>
       </div>
       <div>
-        <span>校园配送</span>
+        <span>{fulfillmentMethod === "PICKUP" ? "到点自取" : "校园配送"}</span>
         <b className="red-text">免费</b>
       </div>
       {showTotal && (

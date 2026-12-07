@@ -473,7 +473,7 @@ def test_no_coupon_and_specific_coupon_still_compare_all_sources(db):
     assert db.get(Coupon, coupon.id).status == 'AVAILABLE'
 
 
-def test_quote_without_staff_keeps_legacy_payload_shape(db):
+def test_quote_without_staff_keeps_promotion_payload_shape(db):
     base_config(db, volume=volume_policy([
         {'id': 't1', 'minSheets': 10, 'payRateBps': 9000}]))
     account = make_account(db)
@@ -484,12 +484,13 @@ def test_quote_without_staff_keeps_legacy_payload_shape(db):
 
     expected = {
         'id', 'priceVersion', 'expiresAt', 'lines', 'subtotalCents',
-        'discountCents', 'totalCents', 'deliveryFeeCents', 'checkoutAccountId',
+        'discountCents', 'totalCents', 'deliveryFeeCents', 'fulfillmentMethod', 'checkoutAccountId',
         'selectedEligibleSubtotalCents', 'promotionRuleVersion', 'selectionMode',
         'selectedPromotionType', 'volumeDiscountCandidate', 'discounts',
         'discountAllocations',
     }
     assert set(view) == expected
+    assert view['fulfillmentMethod'] == 'DELIVERY'
     assert 'staffDiscountCandidate' not in view
     assert view['selectedPromotionType'] == 'VOLUME_TIER'
     assert view['promotionRuleVersion'] == 'volume-1'

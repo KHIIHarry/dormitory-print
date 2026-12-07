@@ -1,0 +1,99 @@
+.fulfillment-settings,
+.fulfillment-pickup-fields > div {
+  min-width: 0;
+}
+
+.fulfillment-settings-switch {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.fulfillment-settings-switch > div:first-child {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.fulfillment-settings-switch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+
+.fulfillment-settings-switch-actions .btn {
+  min-height: 44px;
+}
+
+.fulfillment-settings-switch-target {
+  display: grid;
+  place-content: center;
+  min-width: 50px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+}
+
+.fulfillment-settings-switch-target:disabled {
+  opacity: 0.55;
+}
+
+.fulfillment-pickup-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-block: 8px 20px;
+}
+
+.fulfillment-pickup-fields input,
+.fulfillment-pickup-fields textarea,
+.fulfillment-pickup-fields select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.fulfillment-pickup-fields select {
+  height: 44px;
+}
+
+.fulfillment-pickup-fields .map-hotspot {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.fulfillment-photo-preview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.fulfillment-photo-preview img {
+  width: min(180px, 100%);
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: 12px;
+}
+
+.fulfillment-photo-preview .btn,
+.fulfillment-settings-save .btn {
+  min-height: 44px;
+}
+
+.fulfillment-settings-save {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+@media (min-width: 960px) {
+  .fulfillment-pickup-fields:has(> div:nth-child(2)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

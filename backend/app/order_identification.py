@@ -459,7 +459,7 @@ def process_identification(db, job):
     if not job or job.lease_token != lease_token or job.status != 'PROCESSING':
         return False
     if (not order or order.deleted_at or not order.settlement_kind
-            or order.status not in ('PENDING_PRINT', 'READY_FOR_DELIVERY')
+            or order.status not in ('PENDING_PRINT', 'READY_FOR_DELIVERY', 'READY_FOR_PICKUP')
             or order.content_revision != job.data['contentRevision']):
         return False
     if db.scalar(select(PrintTask.id).where(
