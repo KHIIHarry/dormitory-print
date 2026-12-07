@@ -2676,7 +2676,7 @@ test("pickup-code icon copies the complete contact message without a separate mo
       "",
       "用户账号订单",
       "请登录账号查看订单详情",
-      `网站访问链接：${publicConfig.orderWebsiteUrl}`,
+      `网站访问链接：${new URL("/u/", page.url()).href}`,
     ].join("\n"),
   );
   for (const width of [320, 375, 390, 430, 768, 1440]) {

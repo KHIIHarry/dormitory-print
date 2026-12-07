@@ -12,7 +12,7 @@ from PIL import Image, ImageOps
 from sqlalchemy import select
 
 from . import pdf_engine
-from .config import get_config, order_website_url, section_data
+from .config import get_config, identification_website_url, section_data
 from .core import DomainError, enqueue_job
 from .media import (
     IDENTIFICATION_PURPOSE, IDENTIFICATION_QR_PURPOSE, _artifact_key, _expiry_for,
@@ -374,7 +374,7 @@ def queue_identification(db, order):
     config = section_data('workflow', get_config(db, 'workflow', read_lock=True))
     if config['orderIdentificationEnabled']:
         qr_asset_id = config['orderIdentificationQrAssetId']
-        source = {'qrAssetId': qr_asset_id} if qr_asset_id else {'website': order_website_url(config)}
+        source = {'qrAssetId': qr_asset_id} if qr_asset_id else {'website': identification_website_url(config)}
         enqueue_job(db, JOB_KIND, order.id, f'order-identification:{order.id}', {
             'contentRevision': order.content_revision,
             **source,

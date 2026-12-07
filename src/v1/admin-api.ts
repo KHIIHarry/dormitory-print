@@ -275,7 +275,12 @@ export function configSectionPayload(
         ? { orderIdentificationEnabled: config.orderIdentificationEnabled }
         : {}),
       ...(qrAssetId
-        ? { orderIdentificationWebsiteUrl: "" }
+        ? {
+            orderIdentificationWebsiteUrl: "",
+            ...(typeof config.officialWebsiteUrl === "string"
+              ? { officialWebsiteUrl: validateIdentificationWebsite(config.officialWebsiteUrl) }
+              : {}),
+          }
         : typeof config.orderIdentificationWebsiteUrl === "string"
           ? { orderIdentificationWebsiteUrl: validateIdentificationWebsite(config.orderIdentificationWebsiteUrl) }
           : {}),

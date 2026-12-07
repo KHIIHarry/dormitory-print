@@ -11,7 +11,7 @@ from .models import Asset, Campus, ConfigSection, Location
 from .settings import get_settings
 
 router = APIRouter()
-IDENTIFICATION_WEBSITE_MAX_BYTES = 240
+WORKFLOW_WEBSITE_MAX_BYTES = 240
 DEFAULTS = {
     'prices': {**dict.fromkeys(('bwSingle','bwDuplex','colorSingle','colorDuplex','photo','corner','side','paperclip')), 'delivery': 0},
     'services': {'serviceEnabled':False,'maxFiles':10,'maxMb':50,'maxOrderMb':200,'maxPages':1000,'maxCopies':100,
@@ -23,7 +23,7 @@ DEFAULTS = {
     'contact': {'wechat':'','phone':'','qrUrl':'','displayName':'DormPrint','guide':''},
     'announcement': {'announcement':'','serviceEnabled':False},
     'workflow': {'unpaidTimeoutMinutes':None,'quoteMinutes':15,'locationMaxAgeSeconds':300,'locationMaxAccuracyMeters':100,
-        'shortCodeLength':5,'orderIdentificationEnabled':False,'orderIdentificationWebsiteUrl':'',
+        'shortCodeLength':5,'orderIdentificationEnabled':False,'orderIdentificationWebsiteUrl':'','officialWebsiteUrl':'',
         'orderIdentificationQrAssetId':None,'pauses':{'newOrders':False,'fileProcessing':False,'production':False,'delivery':False}},
     'retention': {'sourceDays':7,'finalDays':30,'proofDays':30,'draftHours':24,'exportHours':24,'trashHours':24},
     'map': {'mapUrl':'','mapVersion':1,'assetId':None},
@@ -68,12 +68,32 @@ def section_data(section, row):
     return data
 
 
-def identification_default_website_url():
+def customer_website_url():
     return get_settings().public_origin.rstrip('/') + '/u/'
 
 
-def order_website_url(workflow):
-    return workflow['orderIdentificationWebsiteUrl'] or identification_default_website_url()
+def identification_website_url(workflow):
+    return workflow['orderIdentificationWebsiteUrl'] or customer_website_url()
+
+
+def _validate_workflow_website(value: str, error_code: str) -> str:
+    url = value.strip()
+    if not url:
+        return ''
+    try:
+        scheme, separator, rest = url.partition('://')
+        if (scheme.lower() not in ('http', 'https') or not separator or not rest
+                or rest[0] in '/?#' or '\\' in url
+                or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url)):
+            raise ValueError
+        parsed = HttpUrl(url)
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError
+    except ValueError as error:
+        raise DomainError(error_code, '请输入完整的 http 或 https 链接，链接中不能包含账号或密码', 422) from error
+    if len(url.encode('utf-8')) > WORKFLOW_WEBSITE_MAX_BYTES:
+        raise DomainError(error_code, f'网站链接最多 {WORKFLOW_WEBSITE_MAX_BYTES} 字节，请缩短链接后重试', 422)
+    return url
 
 
 class PickupLocationInput(DTO):
@@ -178,8 +198,10 @@ def public_config(db):
     result['versions'] = {name:row.version for name,row in sections.items()}
     result['version'] = max(row.version for row in sections.values())
     workflow = section_data('workflow', sections['workflow'])
+    official_website = workflow['officialWebsiteUrl'] if workflow['orderIdentificationQrAssetId'] else ''
     result.update({'quoteMinutes':15,'unpaidTimeoutMinutes':workflow.get('unpaidTimeoutMinutes'),
-                   'orderWebsiteUrl':order_website_url(workflow),
+                   'orderWebsiteUrl':official_website or customer_website_url(),
+                   'officialWebsiteUrl':official_website,
                    'pauses':workflow.get('pauses',{}),'bindingApproved':True,
                    'locationMaxAgeSeconds':workflow.get('locationMaxAgeSeconds',300),
                    'locationMaxAccuracyMeters':workflow.get('locationMaxAccuracyMeters',100)})
@@ -284,8 +306,9 @@ class WorkflowPatch(DTO):
     location_max_accuracy_meters: StrictInt | None = Field(default=None,ge=1,le=1000)
     short_code_length: StrictInt | None = Field(default=None,ge=5,le=12)
     order_identification_enabled: bool | None = None
-    order_identification_website_url: str | None = Field(default=None, max_length=IDENTIFICATION_WEBSITE_MAX_BYTES)
+    order_identification_website_url: str | None = Field(default=None, max_length=WORKFLOW_WEBSITE_MAX_BYTES)
     order_identification_qr_asset_id: str | None = Field(default=None, min_length=1, max_length=64)
+    official_website_url: str | None = Field(default=None, max_length=WORKFLOW_WEBSITE_MAX_BYTES)
     pauses: PauseConfig | None = None
 
 
@@ -362,6 +385,7 @@ class PublicConfigView(DTO):
     quote_minutes:int
     unpaid_timeout_minutes:int|None
     order_website_url:str
+    official_website_url:str
     pauses:PauseConfig
     features:ConfigFeatures
     decisions:dict[str,str]
@@ -416,7 +440,7 @@ def config_admin(db=Depends(get_db), actor:Actor=Depends(actor_dep)):
         for name in PATCH_TYPES:
             row=get_config(db,name)
             result['sections'][name]={'version':row.version,**section_data(name,row)}
-        result['sections']['workflow']['orderIdentificationDefaultWebsiteUrl'] = identification_default_website_url()
+        result['sections']['workflow']['orderIdentificationDefaultWebsiteUrl'] = customer_website_url()
         result['sections']['fulfillment'] = {'version':result['versions']['fulfillment'], **result['fulfillment']}
     return ok(result)
 
@@ -446,30 +470,10 @@ def config_patch(section:str, payload:dict, db=Depends(get_db), actor:Actor=Depe
         asset=db.get(Asset,asset_id)
         if not asset or asset.purpose!='PUBLIC_WECHAT_QR' or asset.status!='READY' or not data['qrUrl'].startswith('/api/v1/assets/'):
             raise DomainError('INVALID_PUBLIC_ASSET','请选择已上传并就绪的公开二维码资产',422)
-    if section == 'workflow' and 'orderIdentificationWebsiteUrl' in update:
-        url = update['orderIdentificationWebsiteUrl'].strip()
-        if url:
-            try:
-                lower = url.lower()
-                if lower.startswith('https://'):
-                    rest = url[8:]
-                elif lower.startswith('http://'):
-                    rest = url[7:]
-                else:
-                    raise ValueError
-                if (not rest or rest[0] in '/?#' or '\\' in url
-                        or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url)):
-                    raise ValueError
-                parsed = HttpUrl(url)
-                if parsed.username is not None or parsed.password is not None:
-                    raise ValueError
-            except ValueError as error:
-                raise DomainError('INVALID_IDENTIFICATION_WEBSITE', '请输入完整的 http 或 https 链接，链接中不能包含账号或密码', 422) from error
-            if len(url.encode('utf-8')) > IDENTIFICATION_WEBSITE_MAX_BYTES:
-                raise DomainError('INVALID_IDENTIFICATION_WEBSITE',
-                                  f'网站链接最多 {IDENTIFICATION_WEBSITE_MAX_BYTES} 字节，请缩短链接后重试', 422)
-        data['orderIdentificationWebsiteUrl'] = url
     if section == 'workflow':
+        if 'orderIdentificationWebsiteUrl' in update:
+            data['orderIdentificationWebsiteUrl'] = _validate_workflow_website(
+                update['orderIdentificationWebsiteUrl'], 'INVALID_IDENTIFICATION_WEBSITE')
         qr_asset_id = update.get('orderIdentificationQrAssetId')
         if qr_asset_id:
             from .media import IDENTIFICATION_QR_PURPOSE
@@ -481,16 +485,22 @@ def config_patch(section:str, payload:dict, db=Depends(get_db), actor:Actor=Depe
             if (not asset or asset.purpose != IDENTIFICATION_QR_PURPOSE
                     or asset.status != 'READY' or asset.deleted_at or not asset.storage_key):
                 raise DomainError('INVALID_IDENTIFICATION_QR', '请选择已上传的二维码图片', 422)
-            # Keep the website link available for order sharing and switching back.
+            # Keep the QR website source for when the administrator switches back.
             data['orderIdentificationWebsiteUrl'] = previous['orderIdentificationWebsiteUrl']
         elif 'orderIdentificationWebsiteUrl' in update:
             data['orderIdentificationQrAssetId'] = None
+        if 'officialWebsiteUrl' in update:
+            official_website = _validate_workflow_website(
+                update['officialWebsiteUrl'], 'INVALID_OFFICIAL_WEBSITE')
+            if official_website and not data['orderIdentificationQrAssetId']:
+                raise DomainError('OFFICIAL_WEBSITE_REQUIRES_QR_IMAGE', '请先选择上传二维码图片', 422)
+            data['officialWebsiteUrl'] = official_website
     row.data=data
     touch(row)
     audit(db,actor,'CONFIG_UPDATED','CONFIG',section,data={'version':row.version,'fields':list(update)})
     result = {'version':row.version,**row.data}
     if section == 'workflow':
-        result['orderIdentificationDefaultWebsiteUrl'] = identification_default_website_url()
+        result['orderIdentificationDefaultWebsiteUrl'] = customer_website_url()
     return ok(result)
 
 

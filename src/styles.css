@@ -9209,6 +9209,16 @@ button.session-action svg { stroke-width: 1.7; }
   min-width: 0;
 }
 
+.identification-official-website {
+  flex-basis: 100%;
+}
+
+.identification-official-website .field > small {
+  font-size: 12px;
+  line-height: 1.6;
+  letter-spacing: normal;
+}
+
 .identification-qr-content > .field {
   margin: 0;
 }

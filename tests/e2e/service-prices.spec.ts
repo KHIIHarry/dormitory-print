@@ -9,6 +9,7 @@ async function mount(
   const main = await (await page.request.get("/src/main.tsx")).text();
   const react = main.match(/from "([^"]*\/react\.js\?[^"]*)"/)![1];
   const dom = main.match(/from "([^"]*\/react-dom_client\.js\?[^"]*)"/)![1];
+  const query = main.match(/from "([^"]*\/@tanstack_react-query\.js\?[^"]*)"/)![1];
   const source = await (await page.request.get("/src/admin/orders.tsx")).text();
   const router = source.match(
     /from "([^"]*\/react-router-dom\.js\?[^"]*)"/,
@@ -39,7 +40,7 @@ async function mount(
       body: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><div id="root"></div>
     <script type="module">import R from '/@react-refresh';R.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script>
     <script type="module">
-      import React from '${react}';import ReactDOM from '${dom}';import {MemoryRouter} from '${router}';
+      import React from '${react}';import ReactDOM from '${dom}';import {MemoryRouter} from '${router}';import {QueryClient,QueryClientProvider} from '${query}';
       import {Help} from '/src/customer/help.tsx';import {Settings} from '/src/admin/operations.tsx';
       import {PriceRows} from '/src/components/ui.tsx';import {buildQuote} from '/src/growth/pricing.ts';
       import {createDemo} from '/src/lib/demo.ts';import '/src/styles.css';
@@ -54,9 +55,9 @@ async function mount(
         {key:'binding',relatedId:'file',unit:'BOOKLET',quantity:3,unitPriceCents:5,amountCents:15,service:'BINDING'},
         {key:'clips',relatedId:'second',unit:'PIECE',quantity:3,unitPriceCents:12,amountCents:36,service:'BINDING'},
       ],policy,[],{},null,undefined,${free === true ? 0 : 250});
-      ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,null,
+      ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(QueryClientProvider,{client:new QueryClient()},React.createElement(MemoryRouter,null,
         ${surface === "help" ? "React.createElement(Help)" : "React.createElement('main',{className:'admin-content'},React.createElement(Settings))"},
-        React.createElement('section',{'aria-label':'报价验证',className:'panel'},React.createElement(PriceRows,{quote,total:quote.totalCents}))));
+        React.createElement('section',{'aria-label':'报价验证',className:'panel'},React.createElement(PriceRows,{quote,total:quote.totalCents})))));
     </script></html>`,
     }),
   );
@@ -414,20 +415,46 @@ test("workflow crops a rectangular QR image and saves just the selected source",
   expect(uploaded.readUInt32BE(20)).toBe(300);
   const preview = page.getByRole("img", { name: "网站二维码预览" });
   await expect(preview).toHaveAttribute("src", `/api/v1/assets/${assetId}/content`);
+  const official = page.getByRole("textbox", { name: "官网域名（选填）", exact: true });
+  await expect(official).toHaveValue("");
+  await official.fill("print.example.test");
+  await expect(official).toHaveAttribute("aria-invalid", "true");
+  await expect(save).toBeDisabled();
+  await official.fill("https://print.example.test");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 850 });
+    const layout = await official.evaluate((input) => {
+      const bounds = input.getBoundingClientRect();
+      const section = input.closest(".identification-qr")!;
+      const preview = section.querySelector(".identification-qr-frame")!.getBoundingClientRect();
+      const parent = section.getBoundingClientRect();
+      return { font: parseFloat(getComputedStyle(input).fontSize), height: bounds.height,
+        belowPreview: bounds.top >= preview.bottom, fits: bounds.left >= parent.left - 1 &&
+          bounds.right <= parent.right + 1 && document.documentElement.scrollWidth <= innerWidth + 1 };
+    });
+    expect(layout.font).toBeGreaterThanOrEqual(16);
+    expect(layout.height).toBeGreaterThanOrEqual(44);
+    expect(layout.belowPreview && layout.fits).toBe(true);
+    if (width === 390 || width === 1440)
+      await page.locator(".identification-qr").screenshot({ path: info.outputPath(`official-website-${width}.png`), scale: "css" });
+  }
   await save.click();
   const confirm = page.getByRole("button", { name: "确认保存当前分区", exact: true });
   await confirm.click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).priceFixture.writes.at(-1).body)).toMatchObject({
-    orderIdentificationQrAssetId: assetId, orderIdentificationWebsiteUrl: "",
+    orderIdentificationQrAssetId: assetId, orderIdentificationWebsiteUrl: "", officialWebsiteUrl: "https://print.example.test",
   });
   await page.getByRole("button", { name: "网站链接", exact: true }).click();
+  await expect(official).toHaveCount(0);
   await link.fill("https://example.test/after");
   await expect(preview).toHaveAttribute("src", /^data:image\/png;base64,/);
   await save.click();
   await confirm.click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).priceFixture.writes.at(-1).body)).toMatchObject({
+  const websitePayload = await page.evaluate(() => (window as any).priceFixture.writes.at(-1).body);
+  expect(websitePayload).toMatchObject({
     orderIdentificationQrAssetId: null, orderIdentificationWebsiteUrl: "https://example.test/after",
   });
+  expect(websitePayload).not.toHaveProperty("officialWebsiteUrl");
 });

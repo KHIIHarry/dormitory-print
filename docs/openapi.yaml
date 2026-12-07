@@ -313,6 +313,10 @@
             "title": "Maxpixels",
             "type": "integer"
           },
+          "officialWebsiteUrl": {
+            "title": "Officialwebsiteurl",
+            "type": "string"
+          },
           "orderWebsiteUrl": {
             "title": "Orderwebsiteurl",
             "type": "string"
@@ -429,6 +433,7 @@
           "quoteMinutes",
           "unpaidTimeoutMinutes",
           "orderWebsiteUrl",
+          "officialWebsiteUrl",
           "pauses",
           "features",
           "decisions"
@@ -15929,6 +15934,10 @@
             "title": "Maxpixels",
             "type": "integer"
           },
+          "officialWebsiteUrl": {
+            "title": "Officialwebsiteurl",
+            "type": "string"
+          },
           "orderWebsiteUrl": {
             "title": "Orderwebsiteurl",
             "type": "string"
@@ -16035,6 +16044,7 @@
           "quoteMinutes",
           "unpaidTimeoutMinutes",
           "orderWebsiteUrl",
+          "officialWebsiteUrl",
           "pauses",
           "features",
           "decisions"
@@ -21203,6 +21213,18 @@
             ],
             "title": "Locationmaxageseconds"
           },
+          "officialWebsiteUrl": {
+            "anyOf": [
+              {
+                "maxLength": 240,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Officialwebsiteurl"
+          },
           "orderIdentificationDefaultWebsiteUrl": {
             "title": "Orderidentificationdefaultwebsiteurl",
             "type": "string"
@@ -21327,6 +21349,18 @@
               }
             ],
             "title": "Locationmaxageseconds"
+          },
+          "officialWebsiteUrl": {
+            "anyOf": [
+              {
+                "maxLength": 240,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Officialwebsiteurl"
           },
           "orderIdentificationEnabled": {
             "anyOf": [

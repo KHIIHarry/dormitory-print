@@ -2946,7 +2946,7 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
     import pymupdf
     import qrcode
     from app.jobs import run_one
-    from app.config import get_config, identification_default_website_url
+    from app.config import get_config, customer_website_url
     from app.models import Job
 
     order, _ = _seed_checkout(db)
@@ -2955,8 +2955,8 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
     workflow.data = {**workflow.data, 'orderIdentificationQrUrl': '/api/v1/assets/legacy/content'}
     db.commit()
     section = api(admin_client, '/admin/config', method='GET').json()['data']['sections']['workflow']
-    assert section['orderIdentificationDefaultWebsiteUrl'] == identification_default_website_url()
-    assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == identification_default_website_url()
+    assert section['orderIdentificationDefaultWebsiteUrl'] == customer_website_url()
+    assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == customer_website_url()
     assert 'orderIdentificationQrUrl' not in section
     for invalid in ('javascript:alert(1)', 'ftp://example.test/', 'https://user:pass@example.test/',
                     'https://example.test/a b', 'https:///example.test/', 'http:///example.test/',
@@ -2972,7 +2972,7 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
     }, method='PATCH')
     assert saved.status_code == 200, saved.text
     assert saved.json()['data']['orderIdentificationWebsiteUrl'] == url
-    assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == url
+    assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == customer_website_url()
     http_url = 'http://example.test/campus?from=order%2Fsheet#upload'
     http_saved = api(admin_client, '/admin/config/workflow', {
         'expectedVersion': saved.json()['data']['version'],
@@ -2980,7 +2980,7 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
     }, method='PATCH')
     assert http_saved.status_code == 200, http_saved.text
     assert http_saved.json()['data']['orderIdentificationWebsiteUrl'] == http_url
-    assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == http_url
+    assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == customer_website_url()
     restored = api(admin_client, '/admin/config/workflow', {
         'expectedVersion': http_saved.json()['data']['version'],
         'orderIdentificationWebsiteUrl': url,
@@ -2995,7 +2995,7 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
         'orderIdentificationWebsiteUrl': '',
     }, method='PATCH')
     assert cleared.status_code == 200, cleared.text
-    assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == identification_default_website_url()
+    assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == customer_website_url()
     assert run_one(('ORDER_IDENTIFICATION',)) is True
     queue = api(admin_client, f'/admin/print-tasks?orderId={order.id}', method='GET').json()['data']
     sheet = queue['tasks'][0]
@@ -3027,7 +3027,7 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
     next_order, _ = _seed_checkout(db)
     _settle_real(api, admin_client, next_order, key='website-link-default-settlement')
     fallback_job = db.query(Job).filter_by(kind='ORDER_IDENTIFICATION', target_id=next_order.id).one()
-    assert fallback_job.data['website'] == identification_default_website_url()
+    assert fallback_job.data['website'] == customer_website_url()
 
 
 def test_production_queues_prioritize_open_work_and_sink_finished_priority_orders(db, admin_client, api):
@@ -3060,6 +3060,7 @@ def test_identification_uses_uploaded_square_qr_snapshotted_at_settlement(api, a
     import qrcode
     from PIL import Image
 
+    from app.config import customer_website_url
     from app.jobs import run_one
     from app.models import Asset, Job
 
@@ -3098,18 +3099,43 @@ def test_identification_uses_uploaded_square_qr_snapshotted_at_settlement(api, a
         'orderIdentificationWebsiteUrl': 'https://example.test/conflict',
     }, method='PATCH')
     assert conflict.status_code == 422, conflict.text
+    official_url = 'https://print.example.test'
     saved = api(admin_client, config_path, {
         'expectedVersion': section['version'], 'orderIdentificationEnabled': True,
         'orderIdentificationQrAssetId': asset_id, 'shortCodeLength': 8,
+        'officialWebsiteUrl': f'  {official_url}  ',
     }, method='PATCH')
     assert saved.status_code == 200, saved.text
+    assert saved.json()['data']['officialWebsiteUrl'] == official_url
+    assert api(admin_client, '/public/config', method='GET').json()['data']['officialWebsiteUrl'] == official_url
+    for invalid in ('print.example.test', 'javascript:alert(1)', 'https://user:password@print.example.test'):
+        rejected = api(admin_client, config_path, {
+            'expectedVersion': saved.json()['data']['version'], 'officialWebsiteUrl': invalid,
+        }, method='PATCH')
+        assert rejected.status_code == 422, rejected.text
+    updated = api(admin_client, config_path, {
+        'expectedVersion': saved.json()['data']['version'], 'officialWebsiteUrl': 'http://print.example.test',
+    }, method='PATCH')
+    assert updated.status_code == 200, updated.text
+    assert updated.json()['data']['officialWebsiteUrl'] == 'http://print.example.test'
+    cleared = api(admin_client, config_path, {
+        'expectedVersion': updated.json()['data']['version'], 'officialWebsiteUrl': '',
+    }, method='PATCH')
+    assert cleared.status_code == 200, cleared.text
+    public = api(admin_client, '/public/config', method='GET').json()['data']
+    assert public['officialWebsiteUrl'] == ''
+    assert public['orderWebsiteUrl'] == customer_website_url()
+    restored = api(admin_client, config_path, {
+        'expectedVersion': cleared.json()['data']['version'], 'officialWebsiteUrl': 'http://print.example.test',
+    }, method='PATCH')
+    assert restored.status_code == 200, restored.text
     reloaded = api(admin_client, '/admin/config', method='GET').json()['data']['sections']['workflow']
     assert reloaded['orderIdentificationQrAssetId'] == asset_id
     assert reloaded['orderIdentificationWebsiteUrl'] == share_url
     assert reloaded['shortCodeLength'] == 8
     public = api(admin_client, '/public/config', method='GET').json()['data']
     assert 'orderIdentificationQrAssetId' not in public
-    assert public['orderWebsiteUrl'] == share_url
+    assert public['orderWebsiteUrl'] == public['officialWebsiteUrl'] == 'http://print.example.test'
 
     def trash_qr():
         asset = db.get(Asset, asset_id, populate_existing=True)
@@ -3130,6 +3156,10 @@ def test_identification_uses_uploaded_square_qr_snapshotted_at_settlement(api, a
     }, method='PATCH')
     assert link.status_code == 200, link.text
     assert link.json()['data']['orderIdentificationQrAssetId'] is None
+    public = api(admin_client, '/public/config', method='GET').json()['data']
+    assert public['officialWebsiteUrl'] == ''
+    assert public['orderWebsiteUrl'] == customer_website_url()
+    assert link.json()['data']['officialWebsiteUrl'] == 'http://print.example.test'
     blocked = trash_qr()
     assert blocked.status_code == 409, blocked.text
     assert 'ASSET_IN_USE' in blocked.json()['error']['details']['blockers']

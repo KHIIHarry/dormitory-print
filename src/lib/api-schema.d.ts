@@ -4088,6 +4088,8 @@ export interface components {
             maxPages: number;
             /** Maxpixels */
             maxPixels: number;
+            /** Officialwebsiteurl */
+            officialWebsiteUrl: string;
             /** Orderwebsiteurl */
             orderWebsiteUrl: string;
             pauses: components["schemas"]["PauseConfig"];
@@ -9564,6 +9566,8 @@ export interface components {
             maxPages: number;
             /** Maxpixels */
             maxPixels: number;
+            /** Officialwebsiteurl */
+            officialWebsiteUrl: string;
             /** Orderwebsiteurl */
             orderWebsiteUrl: string;
             pauses: components["schemas"]["PauseConfig"];
@@ -11413,6 +11417,8 @@ export interface components {
             locationMaxAccuracyMeters?: number | null;
             /** Locationmaxageseconds */
             locationMaxAgeSeconds?: number | null;
+            /** Officialwebsiteurl */
+            officialWebsiteUrl?: string | null;
             /** Orderidentificationdefaultwebsiteurl */
             orderIdentificationDefaultWebsiteUrl: string;
             /** Orderidentificationenabled */
@@ -11439,6 +11445,8 @@ export interface components {
             locationMaxAccuracyMeters?: number | null;
             /** Locationmaxageseconds */
             locationMaxAgeSeconds?: number | null;
+            /** Officialwebsiteurl */
+            officialWebsiteUrl?: string | null;
             /** Orderidentificationenabled */
             orderIdentificationEnabled?: boolean | null;
             /** Orderidentificationqrassetid */

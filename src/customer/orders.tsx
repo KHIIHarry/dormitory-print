@@ -138,7 +138,7 @@ function OrderContactCopy({
         ...orderLines,
         "用户账号订单",
         "请登录账号查看订单详情",
-        `网站访问链接：${data.config.orderWebsiteUrl || new URL("/u/", window.location.origin).href}`,
+        `网站访问链接：${data.config.officialWebsiteUrl || new URL("/u/", window.location.origin).href}`,
       ].join("\n")
     : guestMessage(guestLink);
   const prepareGuestMessage =

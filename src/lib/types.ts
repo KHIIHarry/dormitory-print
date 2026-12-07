@@ -328,6 +328,7 @@ export type Config = {
   fulfillment?: FulfillmentSettings;
   announcement: string;
   orderWebsiteUrl?: string;
+  officialWebsiteUrl?: string;
   prices: {
     bwSingle: number | null;
     bwDuplex: number | null;

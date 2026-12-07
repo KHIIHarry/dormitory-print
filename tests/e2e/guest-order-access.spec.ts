@@ -14,6 +14,7 @@ async function mount(
     strict?: boolean;
     delayedToken?: string;
     copyOrder?: boolean;
+    officialWebsite?: string;
   } = {},
 ) {
   const main = await (await page.request.get("/src/main.tsx")).text();
@@ -61,10 +62,10 @@ async function mount(
  <script type="module">
  import React from '${react}';import ReactDOM from '${dom}';import {MemoryRouter,Routes,Route,useLocation,Link} from '${router}';
  import {GuestOrderBoundary} from '/src/customer/guest-order-access.tsx';import {Contact,OrderDetail} from '/src/customer/orders.tsx';import {OrderLinkPage,CustomerAuthForm} from '/src/customer/account.tsx';import {Help} from '/src/customer/help.tsx';import {Modal} from '/src/components/ui.tsx';import {createDemo} from '/src/lib/demo.ts';import '/src/styles.css';
- const registered=${options.registered ?? false};const copyOrder=${options.copyOrder ?? false};const data=createDemo();data.config.wechat=${JSON.stringify(options.wechat ?? "dormprint")};data.config.orderWebsiteUrl='https://print.invalid/u/';
+ const registered=${options.registered ?? false};const copyOrder=${options.copyOrder ?? false};const data=createDemo();data.config.wechat=${JSON.stringify(options.wechat ?? "dormprint")};data.config.orderWebsiteUrl='https://qr.example.test/scan';data.config.officialWebsiteUrl=${JSON.stringify(options.officialWebsite ?? "")};
  const order={...data.orders[0],id:'o1',pickupCode:'ABC12',ownerAccountId:${JSON.stringify(options.owned ? "account" : null)},accessKind:${JSON.stringify(options.owned ? "OWNER" : "GUEST_OWNER")},...(copyOrder?{nickname:'验收同学',totalCents:0,status:'PENDING_CONFIRMATION',settlement:null,files:[],allowedActions:[],history:[]}:null)};data.orders=[order];
  const f=window.guestFixture={calls:[],delayedToken:${JSON.stringify(options.delayedToken || "")},status:${JSON.stringify(options.status || "ACTIVE")},guestAccessVersion:1,expiresAt:new Date(Date.now()+${options.seconds ?? 120000}*1000).toISOString(),original:${options.original ?? true},order};
- function App(){const [state,setData]=React.useState(data);const [customer,setCustomer]=React.useState({authKind:registered?'REGISTERED':'ANONYMOUS',capabilities:[],account:registered?{id:'account',verified:true}:undefined});const [access,setOrderAccess]=React.useState(${options.access ? "{orderId:'o1',sourceGrantId:'root',scopes:['ORDER_VIEW'],allowedActions:['ORDER_VIEW'],expiresAt:f.expiresAt}" : "null"});const [saved,setSaved]=React.useState({o1:{url:'https://print.invalid/u/order-link?orderId=o1#token='+ 's'.repeat(64),version:1},o2:{url:'other-order-credential'}});
+ function App(){const [state,setData]=React.useState(data);const [customer,setCustomer]=React.useState({authKind:registered?'REGISTERED':'ANONYMOUS',capabilities:[],account:registered?{id:'account',verified:true}:undefined});const [access,setOrderAccess]=React.useState(${options.access ? "{orderId:'o1',sourceGrantId:'root',scopes:['ORDER_VIEW'],allowedActions:['ORDER_VIEW'],expiresAt:f.expiresAt}" : "null"});const [saved,setSaved]=React.useState({o1:{url:new URL('/u/order-link?orderId=o1#token='+'s'.repeat(64),window.location.origin).href,version:1},o2:{url:'other-order-credential'}});
  f.store={data:state,setData,resources:{config:{hasData:true}},pendingActions:{},savedAccessLinks:saved,setSavedAccessLinks:setSaved,refresh:async()=>{},toast:()=>{},setDraft:()=>{},setEditingOrderId:()=>{},setCheckoutMemory:()=>{}};
  f.identity={generation:0,customer,staff:null,orderAccess:access,setOrderAccess,invalidate:()=>{},refreshCustomer:async()=>{if(f.verified){const verified={authKind:'REGISTERED',capabilities:[],account:{id:'account',verified:true}};setCustomer(verified);return verified;}return customer;},loginCustomer:async()=>{setCustomer({authKind:'REGISTERED',capabilities:[],account:{id:'account',verified:true}});return false;}};
  React.useEffect(()=>{const end=e=>{f.ended=e.detail;setData(current=>({...current,orders:current.orders.filter(o=>o.id!==e.detail.orderId)}));};window.addEventListener('dormprint:order-access-ended',end);return()=>window.removeEventListener('dormprint:order-access-ended',end);},[]);
@@ -109,12 +110,13 @@ test("guest contact copy includes only the current link and switches after accou
     copyOrder: true,
     registered: true,
     path: "/u/orders/o1/contact",
+    officialWebsite: "https://official.example.test",
   });
   const copy = page.getByRole("button", { name: "复制联系文案", exact: true });
   const copied = () => page.evaluate(() => (window as any).orderCopiedText);
   await copy.click();
-  const valid =
-    "https://print.invalid/u/order-link?orderId=o1#token=" + "s".repeat(64);
+  const origin = new URL(page.url()).origin;
+  const valid = `${origin}/u/order-link?orderId=o1#token=${"s".repeat(64)}`;
   await expect
     .poll(copied)
     .toBe(
@@ -152,7 +154,7 @@ test("guest contact copy includes only the current link and switches after accou
     [
       "用户账号订单",
       "请登录账号查看订单详情",
-      "网站访问链接：https://print.invalid/u/",
+      "网站访问链接：https://official.example.test",
     ].join("\n"),
   );
 });

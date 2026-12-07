@@ -4,6 +4,7 @@ import { formatDisplayTime } from "../lib/display-format";
 import { AuditPage } from "./audit";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   ChevronRight,
@@ -27,6 +28,7 @@ import { SERVICE_PRICES } from "../lib/service-prices";
 import { mutation, now, request } from "../lib/api";
 import {
   createQrDataUrl,
+  IDENTIFICATION_QR_MAX_BYTES,
   validateIdentificationWebsite,
 } from "../lib/link-qr";
 import { growthRequest } from "../growth/client";
@@ -411,6 +413,7 @@ export function Settings() {
 }
 function SettingsForm() {
   const { data, act, toast, refresh } = useStore();
+  const queryClient = useQueryClient();
   const qrUploadLock = useRef(false);
   const [qrDragging, setQrDragging] = useState(false);
   const imageUpload = useRef(new AssetUpload(getIdentityGeneration));
@@ -439,6 +442,7 @@ function SettingsForm() {
   const patch = (change: Record<string, unknown>) =>
     setConfig((current) => ({ ...current, ...change }));
   const websiteInput: string = config.orderIdentificationWebsiteUrl ?? "";
+  const officialWebsiteInput: string = config.officialWebsiteUrl ?? "";
   const identificationQrAssetId: string | null = config.orderIdentificationQrAssetId ?? null;
   const uploadedQrPreview = identificationQrAssetId && (
     DEMO ? identificationQrAssetId : assetContentPath(identificationQrAssetId)
@@ -448,12 +452,16 @@ function SettingsForm() {
     (DEMO ? new URL("/u/", window.location.origin).href : "");
   let website = "";
   let websiteError = "";
-  if (!useUploadedQr) {
-    try {
+  let officialWebsiteError = "";
+  try {
+    if (useUploadedQr) {
+      validateIdentificationWebsite(officialWebsiteInput);
+    } else {
       website = validateIdentificationWebsite(websiteInput) || defaultWebsite;
-    } catch (error) {
-      websiteError = (error as Error).message;
     }
+  } catch (error) {
+    if (useUploadedQr) officialWebsiteError = (error as Error).message;
+    else websiteError = (error as Error).message;
   }
   const previewWebsite = tab === "workflow" ? website : "";
   const [websitePreview, setWebsitePreview] = useState<{
@@ -612,6 +620,14 @@ function SettingsForm() {
       if (DEMO) {
         const saved = { ...payload } as Record<string, unknown>;
         delete saved.expectedVersion;
+        if (tab === "workflow") {
+          const previous = (data.config as AdminConfig).sections?.workflow;
+          if (useUploadedQr) {
+            saved.orderIdentificationWebsiteUrl = previous?.orderIdentificationWebsiteUrl ?? "";
+          } else {
+            saved.officialWebsiteUrl = previous?.officialWebsiteUrl ?? "";
+          }
+        }
         const ok = await act(
           `/admin/config/${tab}`,
           payload,
@@ -623,6 +639,7 @@ function SettingsForm() {
                 tab,
                 saved,
               ),
+              ...(tab === "workflow" && !useUploadedQr ? { officialWebsiteUrl: "" } : {}),
               sections: {
                 ...((state.config as Record<string, any>).sections || {}),
                 [tab]: { version: 1, ...saved },
@@ -657,6 +674,9 @@ function SettingsForm() {
           ...current,
           [tab]: { version: result.version },
         }));
+        if (tab === "workflow") {
+          await queryClient.invalidateQueries({ queryKey: ["public-config"] });
+        }
         await refresh();
       }
       setReview(false);
@@ -695,7 +715,10 @@ function SettingsForm() {
               disabled={
                 imageState.busy ||
                 (!DEMO && !versionAvailable) ||
-                (tab === "workflow" && (useUploadedQr ? !identificationQrAssetId : !!websiteError))
+                (tab === "workflow" &&
+                  (useUploadedQr
+                    ? !identificationQrAssetId || !!officialWebsiteError
+                    : !!websiteError))
               }
               onClick={() => setReview(true)}
             >
@@ -1203,6 +1226,26 @@ function SettingsForm() {
                       alt="网站二维码预览"
                       onError={useUploadedQr ? () => setIdentificationQrError("二维码预览不可用，请重新上传图片") : undefined}
                     />
+                  </div>
+                )}
+                {useUploadedQr && (
+                  <div className="identification-qr-content identification-official-website">
+                    <Field
+                      label="官网域名（选填）"
+                      hint="用于账号订单的联系文案。留空时使用实际部署的网站地址。"
+                      error={officialWebsiteError || undefined}
+                    >
+                      <input
+                        type="url"
+                        value={officialWebsiteInput}
+                        placeholder="https://"
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        maxLength={IDENTIFICATION_QR_MAX_BYTES}
+                        onChange={(event) => patch({ officialWebsiteUrl: event.target.value })}
+                      />
+                    </Field>
                   </div>
                 )}
                 {!useUploadedQr && currentWebsitePreview && !identificationPreview && (
