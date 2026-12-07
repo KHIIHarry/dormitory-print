@@ -87,6 +87,7 @@ test("打印中心和任务详情显示每项任务的双面翻转方向", async
     fileName: "订单识别页.pdf", sides: "SINGLE", flip: "NONE", pages: 2,
     sheetCount: 2, pageRange: "", artifactId: "artifact-identification",
     generatedAt: "2026-11-12T01:00:00+00:00", status: "PENDING",
+    identificationRefreshStatus: null as string | null,
   };
   const inProgress = {
     ...tasks[1], id: "another-order", orderId: "order-2", pickupCode: "R9KPF",
@@ -250,6 +251,41 @@ test("打印中心和任务详情显示每项任务的双面翻转方向", async
     await expect(pdfPanel.getByText("打印结束后回到本页确认结果。", { exact: false })).toBeVisible();
   };
   await checkPdfLayout("identification");
+
+  identification.identificationRefreshStatus = "QUEUED";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const refreshing = page.getByText("正在更新识别页，生成后会自动刷新预览。");
+  await expect(refreshing).toBeVisible();
+  const finalPdf = page.getByRole("link", { name: "打开最终 PDF", exact: true });
+  const backToPrintCenter = page.getByRole("link", { name: "返回打印中心" });
+  await expect(finalPdf).toHaveCount(0);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await refreshing.evaluate((element) => {
+      const notice = element.getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        noticeFits: notice.left >= 0 && notice.right <= innerWidth,
+        letterSpacing: getComputedStyle(element).letterSpacing,
+      };
+    });
+    expect(bounds.overflow, `${width}px update notice overflow`).toBeLessThanOrEqual(1);
+    expect(bounds.noticeFits).toBe(true);
+    expect(bounds.letterSpacing).toBe("normal");
+    expect((await backToPrintCenter.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    if (width === 390 || width === 1440) {
+      await page.locator(".notice").filter({ has: refreshing }).screenshot({
+        path: info.outputPath(`identification-refresh-${width}.png`),
+      });
+    }
+  }
+  const currentArtifactPath = "/api/v1/assets/artifact-identification-updated/content";
+  const newPdf = page.waitForResponse((response) => new URL(response.url()).pathname === currentArtifactPath);
+  identification.artifactId = "artifact-identification-updated";
+  identification.identificationRefreshStatus = null;
+  await expect(finalPdf).toHaveAttribute("href", currentArtifactPath);
+  expect((await newPdf).ok()).toBe(true);
+
   await page.getByRole("link", { name: "返回打印中心" }).click();
   for (const { id, label } of cases) {
     const fileName = fileNames[id] || "文件名未记录";

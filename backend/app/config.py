@@ -496,6 +496,11 @@ def config_patch(section:str, payload:dict, db=Depends(get_db), actor:Actor=Depe
                 raise DomainError('OFFICIAL_WEBSITE_REQUIRES_QR_IMAGE', '请先选择上传二维码图片', 422)
             data['officialWebsiteUrl'] = official_website
     row.data=data
+    if section == 'workflow' and update.keys() & {
+        'orderIdentificationEnabled', 'orderIdentificationQrAssetId', 'orderIdentificationWebsiteUrl',
+    }:
+        from .order_identification import queue_identification_refreshes
+        queue_identification_refreshes(db, data)
     touch(row)
     audit(db,actor,'CONFIG_UPDATED','CONFIG',section,data={'version':row.version,'fields':list(update)})
     result = {'version':row.version,**row.data}

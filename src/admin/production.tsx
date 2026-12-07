@@ -1187,6 +1187,10 @@ function ServerPrintCenter() {
   const pendingJobs = queue.data?.identificationJobs;
   const refreshQueue = queue.reload;
   useEffect(() => {
+    window.addEventListener("focus", refreshQueue);
+    return () => window.removeEventListener("focus", refreshQueue);
+  }, [refreshQueue]);
+  useEffect(() => {
     if (
       queue.loading ||
       queue.error ||
@@ -1226,16 +1230,16 @@ function ServerPrintCenter() {
           Number(b.kind === "IDENTIFICATION") -
           Number(a.kind === "IDENTIFICATION"),
       );
-      const job = sorted.some((task) => task.kind === "IDENTIFICATION")
+      const identificationTasks = sorted.filter((task) => task.kind === "IDENTIFICATION");
+      const job = identificationTasks.some((task) => task.status !== "PENDING")
         ? undefined
         : pendingJobs?.[id];
-      const identificationTasks = sorted.filter((task) => task.kind === "IDENTIFICATION");
       const identificationPages = identificationTasks.reduce((sum, task) => sum + task.pages, 0);
       const identificationProgress = (identificationTasks.length > 0 || job) ? {
         enabled: true,
         completed: identificationTasks.reduce((sum, task) => sum + (task.status === "COMPLETED" ? task.pages : 0), 0),
         total: identificationPages,
-        status: identificationTasks[0]?.status || job || "QUEUED",
+        status: job || identificationTasks[0]?.status || "QUEUED",
       } : order?.identificationProgress ?? null;
       const documentTasks = sorted.filter(
         (task) => task.kind !== "IDENTIFICATION",
@@ -1259,7 +1263,7 @@ function ServerPrintCenter() {
       return {
         id,
         historical: id === historicalOrderId,
-        tasks: sorted,
+        tasks: job ? documentTasks : sorted,
         identificationProgress,
         code: sorted[0].pickupCode,
         pickup: order?.fulfillmentMethod === "PICKUP" || ["READY_FOR_PICKUP", "PICKED_UP"].includes(sorted[0].orderStatus),
@@ -1595,6 +1599,21 @@ function ServerPrintTask() {
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
   }, [reloadTask]);
+  useEffect(() => {
+    if (task?.kind !== "IDENTIFICATION" || task.status !== "PENDING") return;
+    window.addEventListener("focus", reloadTask);
+    return () => window.removeEventListener("focus", reloadTask);
+  }, [task?.kind, task?.status, reloadTask]);
+  const identificationRefresh = task?.identificationRefreshStatus;
+  useEffect(() => {
+    if (
+      taskState.loading ||
+      taskState.error ||
+      (identificationRefresh !== "QUEUED" && identificationRefresh !== "PROCESSING")
+    ) return;
+    const timer = window.setTimeout(reloadTask, 2200);
+    return () => window.clearTimeout(timer);
+  }, [identificationRefresh, taskState.loading, taskState.error, reloadTask]);
   const order = task
     ? storeData.orders.find((row) => row.id === task.orderId)
     : undefined;
@@ -1633,7 +1652,7 @@ function ServerPrintTask() {
     setStartReason("");
   }, [task?.id]);
   if (!id) return <Empty title="缺少打印任务" />;
-  if (taskState.loading)
+  if (taskState.loading && (task?.id !== id || !identificationRefresh))
     return (
       <Panel>
         <p className="muted">正在读取服务端打印任务…</p>
@@ -1656,6 +1675,28 @@ function ServerPrintTask() {
       />
     );
   const fileName = task.fileName?.trim() || "文件名未记录";
+  const backLink = (
+    <Link
+      className="back-link print-task-back-link"
+      to={`${ADMIN}/print?order=${encodeURIComponent(task.orderId)}`}
+    >
+      <ArrowLeft size={16} />
+      返回打印中心
+    </Link>
+  );
+  if (identificationRefresh) {
+    return (
+      <>
+        {backLink}
+        <PageHeading title={`打印任务 · ${task.pickupCode}`} description={fileName} />
+        {identificationRefresh === "FAILED" ? (
+          <Notice type="error" role="alert">识别页更新失败，请返回打印中心重新生成。</Notice>
+        ) : (
+          <Notice role="status">正在更新识别页，生成后会自动刷新预览。</Notice>
+        )}
+      </>
+    );
+  }
   const orderFile = order?.files.find((item) => item.id === task.fileId);
   const reprintArtifactId = task.reprints?.find(
     (reprint) => reprint.attemptId === task.openAttemptId,
@@ -1671,7 +1712,9 @@ function ServerPrintTask() {
     productionStatuses.includes(task.orderStatus);
   const reportIssue = (cause: unknown) => {
     setIssue(errorText(cause));
-    if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT")
+    if (cause instanceof ApiError && [
+      "VERSION_CONFLICT", "IDENTIFICATION_REFRESH_PENDING", "STALE_PRINT_ARTIFACT",
+    ].includes(cause.code))
       taskState.reload();
   };
   const run = async (work: () => Promise<unknown>, success: string) => {
@@ -1808,13 +1851,7 @@ function ServerPrintTask() {
   };
   return (
     <>
-      <Link
-        className="back-link"
-        to={`${ADMIN}/print?order=${encodeURIComponent(task.orderId)}`}
-      >
-        <ArrowLeft size={16} />
-        返回打印中心
-      </Link>
+      {backLink}
       <div className="production-file-name">
         <PageHeading
           title={`打印任务 · ${task.pickupCode}`}

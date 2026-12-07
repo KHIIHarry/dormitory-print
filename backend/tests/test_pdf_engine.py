@@ -1008,6 +1008,34 @@ def test_identification_pdf_preserves_long_delivery_campus_inside_footer(tmp_pat
         assert '配送地点：' + campus_name in footer.replace('\n', '')
 
 
+@pytest.mark.parametrize('uploaded', [False, True])
+def test_identification_qr_frame_centers_on_footer_copy_with_short_corners(tmp_path, uploaded):
+    import qrcode
+    from app.order_identification import IdentificationFile, IdentificationPart, render_identification, SCALE
+
+    url = 'https://print.example.test/u/'
+    image_path = None
+    if uploaded:
+        image_path = tmp_path / 'qr.png'
+        qrcode.make(url).save(image_path)
+    target = tmp_path / 'identification.pdf'
+    files = [IdentificationFile('资料.pdf', (IdentificationPart('', '1', 'BW', 'SINGLE'),), 'NONE')]
+    render_identification(target, 'ABCDE', files, 1, 0, url, qr_image=image_path, campus_name='崇明校区')
+    with pymupdf.open(target) as pdf:
+        page = pdf[0]
+        heading = page.search_for('下次打印')[0]
+        site = page.search_for('配送地点：崇明校区')[0]
+        corners = [path['rect'] for path in page.get_drawings() if (
+            len(path['items']) == 2 and all(item[0] == 'l' for item in path['items'])
+            and path['rect'].x0 > 600 * SCALE and path['rect'].y0 > 945 * SCALE
+        )]
+        assert len(corners) == 4
+        assert (min(rect.y0 for rect in corners) + max(rect.y1 for rect in corners)) / 2 == pytest.approx(
+            (heading.y0 + site.y1) / 2, abs=SCALE)
+        assert all(4 * SCALE <= rect.width <= 8 * SCALE for rect in corners)
+        assert all(4 * SCALE <= rect.height <= 8 * SCALE for rect in corners)
+
+
 def test_identification_pdf_keeps_long_segment_lists_inside_page_boundaries(tmp_path):
     from app.order_identification import (
         CONTINUATION_TABLE_BOTTOM, FIRST_TABLE_BOTTOM, SCALE,

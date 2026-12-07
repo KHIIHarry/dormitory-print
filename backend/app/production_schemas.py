@@ -16,6 +16,7 @@ from pydantic import AliasChoices, Field, field_validator, model_validator
 from app.core import AdminOrderPickup, DTO
 
 TASK_STATUSES = ('PENDING', 'ATTEMPTED', 'COMPLETED', 'EXCEPTION', 'VOIDED')
+PRODUCTION_STATUSES = ('PENDING_PRINT', 'READY_FOR_DELIVERY', 'READY_FOR_PICKUP')
 OPEN_TASK_STATUSES = ('PENDING', 'ATTEMPTED', 'EXCEPTION')
 BINDING_STATUSES = ('NOT_REQUIRED', 'WAITING_PRINT', 'READY', 'COMPLETED')
 PACKING_STATUSES = ('BLOCKED', 'READY', 'PACKED')
@@ -471,6 +472,7 @@ class PrintTaskDTO(DTO):
     last_attempt: PrintAttemptDTO | None = None
     attempts: list[PrintAttemptDTO] = Field(default_factory=list)
     generated_at: str | None = None
+    identification_refresh_status: str | None = None
     reprints: list[ReprintRecordDTO] = Field(default_factory=list)
     order_status: str = ''
     order_version: int = 0

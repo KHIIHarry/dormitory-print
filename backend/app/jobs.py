@@ -207,7 +207,9 @@ def maintenance():
     _database()
     from .maintenance import _close_expired_orders, maintenance_sweep
     from .account_lifecycle import run_due_deletions
+    from .config import get_config, section_data
     from .delivery import archive_expired_empty_batches
+    from .order_identification import queue_identification_refreshes
 
     # Commit order deadlines before attempting file cleanup. Backups can hold
     # the storage lock and cleanup errors must not roll back closed orders.
@@ -215,6 +217,10 @@ def maintenance():
         now = utcnow()
         closed = _close_expired_orders(session, now)
         archived_batches = archive_expired_empty_batches(session, now)
+
+    with SessionLocal.begin() as session:
+        workflow = get_config(session, 'workflow', read_lock=True)
+        queue_identification_refreshes(session, section_data('workflow', workflow))
 
     try:
         with SessionLocal.begin() as session:

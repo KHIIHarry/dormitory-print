@@ -9260,6 +9260,8 @@ export interface components {
             generatedAt?: string | null;
             /** Id */
             id: string;
+            /** Identificationrefreshstatus */
+            identificationRefreshStatus?: string | null;
             /**
              * Kind
              * @default DOCUMENT

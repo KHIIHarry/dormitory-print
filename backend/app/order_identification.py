@@ -9,21 +9,23 @@ import unicodedata
 import pymupdf
 import qrcode
 from PIL import Image, ImageOps
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from . import pdf_engine
 from .config import get_config, identification_website_url, section_data
-from .core import DomainError, enqueue_job
+from .core import DomainError, enqueue_job, touch
 from .media import (
     IDENTIFICATION_PURPOSE, IDENTIFICATION_QR_PURPOSE, _artifact_key, _expiry_for,
     _range_label, _root, _storage_path,
 )
-from .models import Artifact, Asset, Job, Order, OrderFile, PrintTask
-from .production_schemas import source_page_number
+from .models import Artifact, Asset, Job, Order, OrderFile, PrintAttempt, PrintTask, new_id
+from .production_schemas import PRODUCTION_STATUSES, source_page_number
 
 
 JOB_KIND = 'ORDER_IDENTIFICATION'
 FILE_NAME = '订单识别页.pdf'
+LAYOUT_VERSION = 2
+UNFINISHED_JOB_STATUSES = ('QUEUED', 'PROCESSING', 'FAILED')
 HEADER = Path(__file__).with_name('resources') / 'identification-header.pdf'
 SCALE = pdf_engine.A4_WIDTH_PT / 794
 INK = (0.09, 0.09, 0.09)
@@ -44,7 +46,8 @@ SPEC_COLUMNS = (('份数', 400), ('颜色', 486), ('单双面', 574))
 COLOR_LABELS = {'BW': '黑白', 'COLOR': '彩色'}
 SIDES_LABELS = {'SINGLE': '单面', 'DUPLEX': '双面'}
 SEGMENT_LABEL_INK = (0.34, 0.34, 0.34)
-QR_X, QR_Y, QR_SIZE = 629, 964, 108
+QR_RIGHT = 738
+QR_CORNER_LENGTH = 7
 
 
 @dataclass(frozen=True)
@@ -223,32 +226,36 @@ def _paperclip(page, x, y, scale=1):
     shape.commit()
 
 
-def _website_qr(page, url):
+def _website_qr(page, url, center_y):
+    dimension, gap = 108, 0.6
+    left, top = QR_RIGHT - dimension - gap, center_y - dimension / 2
     qr = qrcode.QRCode(border=4)
     qr.add_data(url)
     matrix = qr.get_matrix()
-    size = QR_SIZE / len(matrix)
+    size = dimension / len(matrix)
     shape = page.new_shape()
     for y, row in enumerate(matrix):
         for x, dark in enumerate(row):
             if dark:
-                shape.draw_rect(_rect(QR_X + x * size, QR_Y + y * size, size, size))
+                shape.draw_rect(_rect(left + x * size, top + y * size, size, size))
     shape.finish(color=None, fill=INK)
     shape.commit()
     # The matrix already includes the four-module quiet zone. Leave just
     # enough room for the corner strokes to sit outside it.
-    _website_qr_frame(page, QR_X, QR_Y, QR_SIZE, 0.6)
+    _website_qr_frame(page, left, top, dimension, gap)
 
 
-def _uploaded_website_qr(page, path):
+def _uploaded_website_qr(page, path, center_y):
+    dimension, gap = 106, 5
+    left, top = QR_RIGHT - dimension - gap, center_y - dimension / 2
     with Image.open(path) as image:
         foreground = ImageOps.exif_transpose(image).convert('RGBA')
         background = Image.new('RGBA', foreground.size, 'white')
         background.alpha_composite(foreground)
         png = BytesIO()
         background.convert('L').save(png, format='PNG')
-    page.insert_image(_rect(627, 960, 106, 106), stream=png.getvalue())
-    _website_qr_frame(page, 627, 960, 106, 5)
+    page.insert_image(_rect(left, top, dimension, dimension), stream=png.getvalue())
+    _website_qr_frame(page, left, top, dimension, gap)
 
 
 def _website_qr_frame(page, left, top, size, gap):
@@ -256,11 +263,11 @@ def _website_qr_frame(page, left, top, size, gap):
         for y, dy in ((top - gap, 1), (top + size + gap, -1)):
             shape = page.new_shape()
             shape.draw_polyline([
-                ((x + 11 * dx) * SCALE, y * SCALE),
+                ((x + QR_CORNER_LENGTH * dx) * SCALE, y * SCALE),
                 (x * SCALE, y * SCALE),
-                (x * SCALE, (y + 11 * dy) * SCALE),
+                (x * SCALE, (y + QR_CORNER_LENGTH * dy) * SCALE),
             ])
-            shape.finish(color=MUTED, width=1.05 * SCALE, closePath=False)
+            shape.finish(color=MUTED, width=0.85 * SCALE, closePath=False)
             shape.commit()
 
 
@@ -305,14 +312,19 @@ def render_identification(path, pickup_code, files, a4_sheets, photos, website, 
                 campus_lines = _wrap(campus_text, regular, 15, 549)
                 # Extra-long campus names move the whole text block upward.
                 footer_shift = max(0, len(campus_lines) - 2) * 20
-                put('下次打印，扫码下单', 56, 1012 - footer_shift, 25)
-                put('在线上传文件，预约宿舍配送。', 56, 1041 - footer_shift, 15)
+                heading_y, heading_size = 1012 - footer_shift, 25
+                campus_y, body_size, line_height = 1068 - footer_shift, 15, 20
+                put('下次打印，扫码下单', 56, heading_y, heading_size)
+                put('在线上传文件，预约宿舍配送。', 56, 1041 - footer_shift, body_size)
                 for offset, line in enumerate(campus_lines):
-                    put(line, 56, 1068 - footer_shift + offset * 20, 15)
+                    put(line, 56, campus_y + offset * line_height, body_size)
+                text_top = heading_y - regular.ascender * heading_size
+                text_bottom = campus_y + (len(campus_lines) - 1) * line_height - regular.descender * body_size
+                center_y = (text_top + text_bottom) / 2
                 if qr_image is None:
-                    _website_qr(page, website)
+                    _website_qr(page, website, center_y)
                 else:
-                    _uploaded_website_qr(page, qr_image)
+                    _uploaded_website_qr(page, qr_image, center_y)
             else:
                 put('订单提取码', 56, 72, 15)
                 put(pickup_code, 54, 127, 53, bold)
@@ -369,22 +381,71 @@ def render_identification(path, pickup_code, files, a4_sheets, photos, website, 
     return len(pages)
 
 
+def _qr_source(config):
+    asset_id = config['orderIdentificationQrAssetId']
+    return {'qrAssetId': asset_id} if asset_id else {'website': identification_website_url(config)}
+
+
 def queue_identification(db, order):
     # Hold the selected configuration until the job reference is committed.
     config = section_data('workflow', get_config(db, 'workflow', read_lock=True))
     if config['orderIdentificationEnabled']:
-        qr_asset_id = config['orderIdentificationQrAssetId']
-        source = {'qrAssetId': qr_asset_id} if qr_asset_id else {'website': identification_website_url(config)}
         enqueue_job(db, JOB_KIND, order.id, f'order-identification:{order.id}', {
             'contentRevision': order.content_revision,
-            **source,
+            **_qr_source(config),
         })
+
+
+def _has_print_attempt(task_id):
+    return select(PrintAttempt.id).where(PrintAttempt.task_id == task_id).exists()
+
+
+def queue_identification_refreshes(db, config):
+    if not config['orderIdentificationEnabled']:
+        return
+    source = _qr_source(config)
+    jobs = select(Job).join(Order, Order.id == Job.target_id).outerjoin(
+        PrintTask, (PrintTask.order_id == Order.id) & PrintTask.file_id.is_(None),
+    ).outerjoin(Artifact, Artifact.id == PrintTask.artifact_id).where(
+        Job.kind == JOB_KIND, Job.status.in_((*UNFINISHED_JOB_STATUSES, 'READY')),
+        Job.data['contentRevision'].as_integer() == Order.content_revision,
+        Order.deleted_at.is_(None), Order.settlement_kind.is_not(None), Order.status.in_(PRODUCTION_STATUSES),
+        or_(PrintTask.id.is_(None), (
+            PrintTask.active.is_(True) & (PrintTask.status == 'PENDING') & ~_has_print_attempt(PrintTask.id)
+        )),
+        or_(
+            Job.data['qrAssetId'].as_string().is_distinct_from(source.get('qrAssetId')),
+            Job.data['website'].as_string().is_distinct_from(source.get('website')),
+            (Job.status == 'READY') & (Artifact.settings['identificationLayoutVersion'].as_integer()
+                                      .is_distinct_from(LAYOUT_VERSION)),
+        ),
+    ).order_by(Job.id).with_for_update(of=Job)
+    # The renderer and print actions take the order lock first. The config
+    # transaction only locks jobs, and the renderer rechecks the print state.
+    for job in db.scalars(jobs):
+        job.data = {'contentRevision': job.data['contentRevision'], **source, 'refresh': True}
+        if job.status != 'PROCESSING':
+            job.status = 'QUEUED'
+            job.attempts = 0
+        touch(job)
+
+
+def identification_refresh_status(db, task, *, lock=False):
+    if task.file_id is not None or not task.active or task.status != 'PENDING':
+        return None
+    query = select(Job).where(Job.business_key == f'order-identification:{task.order_id}')
+    job = db.scalar(query.with_for_update().execution_options(populate_existing=True) if lock else query)
+    if job and job.status in UNFINISHED_JOB_STATUSES and job.data.get('refresh'):
+        return job.status
+    return None
 
 
 def identification_progress(db, order):
     task = db.scalar(select(PrintTask).where(
         PrintTask.order_id == order.id, PrintTask.file_id.is_(None), PrintTask.active.is_(True)))
     if task:
+        if refresh_status := identification_refresh_status(db, task):
+            return {'enabled': True, 'completed': 0, 'total': 0, 'status': refresh_status}
         artifact = db.get(Artifact, task.artifact_id)
         total = artifact.pages if artifact else 0
         return {'enabled': True, 'completed': total if task.status == 'COMPLETED' else 0,
@@ -459,15 +520,16 @@ def process_identification(db, job):
     if not job or job.lease_token != lease_token or job.status != 'PROCESSING':
         return False
     if (not order or order.deleted_at or not order.settlement_kind
-            or order.status not in ('PENDING_PRINT', 'READY_FOR_DELIVERY', 'READY_FOR_PICKUP')
+            or order.status not in PRODUCTION_STATUSES
             or order.content_revision != job.data['contentRevision']):
         return False
-    if db.scalar(select(PrintTask.id).where(
+    task = db.scalar(select(PrintTask).where(
         PrintTask.order_id == order.id, PrintTask.file_id.is_(None),
-    )):
+    ))
+    if task and (not job.data.get('refresh') or not task.active or task.status != 'PENDING'
+                 or db.scalar(select(_has_print_attempt(task.id)))):
         return True
 
-    # Jobs created with an uploaded QR still carry its original asset.
     qr_image = None
     if qr_asset_id := job.data.get('qrAssetId'):
         qr_asset = db.get(Asset, qr_asset_id)
@@ -490,16 +552,18 @@ def process_identification(db, job):
         pages = render_identification(path, order.pickup_code, files, sheets, photos,
                                       website, qr_image=qr_image, campus_name=campus_name)
         sha = pdf_engine.sha256_file(path)
-        key = _artifact_key(job.id, sha)
+        asset_id = new_id() if task else job.id
+        key = _artifact_key(asset_id, sha)
         size = path.stat().st_size
         asset = Asset(
-            id=job.id, purpose=IDENTIFICATION_PURPOSE, name=FILE_NAME, mime='application/pdf',
+            id=asset_id, purpose=IDENTIFICATION_PURPOSE, name=FILE_NAME, mime='application/pdf',
             size=size, sha256=sha, storage_key=key, status='READY', pages=pages,
             expires_at=_expiry_for(IDENTIFICATION_PURPOSE, db),
         )
         db.add(asset)
         db.flush()
-        settings = {'contentRevision': order.content_revision, 'nonBillable': True,
+        settings = {'contentRevision': order.content_revision, 'identificationLayoutVersion': LAYOUT_VERSION,
+                    'nonBillable': True,
                     'copies': 1, 'sides': 'SINGLE', 'flip': 'NONE', 'colorMode': 'BW'}
         artifact = Artifact(
             preparation_id=order.preparation_id, asset_id=asset.id, client_file_id=job.id,
@@ -507,7 +571,12 @@ def process_identification(db, job):
         )
         db.add(artifact)
         db.flush()
-        db.add(PrintTask(order_id=order.id, artifact_id=artifact.id, settings=settings))
+        if task:
+            task.artifact_id = artifact.id
+            task.settings = {**(task.settings or {}), **settings}
+            touch(task)
+        else:
+            db.add(PrintTask(order_id=order.id, artifact_id=artifact.id, settings=settings))
         db.flush()
         pdf_engine.publish_file(path, _storage_path(key), sha)
     return True

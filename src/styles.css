@@ -9098,7 +9098,8 @@ button.session-action svg { stroke-width: 1.7; }
 }
 
 .print-order-tasks .task-card-actions .btn,
-.print-order-detail {
+.print-order-detail,
+.print-task-back-link {
   min-height: 44px;
 }
 

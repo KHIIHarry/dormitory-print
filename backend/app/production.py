@@ -53,6 +53,7 @@ from app.production_schemas import (
     PackResultDTO,
     PackingQueueDTO,
     PackingTaskDTO,
+    PRODUCTION_STATUSES,
     PrintAttemptDTO,
     PrintAttemptInput,
     PrintQueueDTO,
@@ -78,7 +79,6 @@ router = APIRouter()
 
 DELIVERY_STARTED_STATUSES = ('DELIVERING', 'DELIVERED')
 POST_DELIVERY_STATUSES = ('DELIVERING', 'DELIVERED', 'DELIVERY_EXCEPTION', 'PICKED_UP')
-PRODUCTION_STATUSES = ('PENDING_PRINT', 'READY_FOR_DELIVERY', 'READY_FOR_PICKUP')
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +214,15 @@ def _task_is_current(db, order: Order, task: PrintTask) -> bool:
         return bool(task.active and task.order_id == order.id
                     and (task.settings or {}).get('contentRevision') == order.content_revision)
     return task.active and _file_is_current(db.get(OrderFile, task.file_id), order)
+
+
+def _require_identification_refresh_complete(db, task: PrintTask) -> None:
+    from .order_identification import identification_refresh_status
+
+    status = identification_refresh_status(db, task, lock=True)
+    if status:
+        message = '识别页更新失败，请在打印中心重新生成' if status == 'FAILED' else '识别页正在更新，请生成后再打印'
+        raise DomainError('IDENTIFICATION_REFRESH_PENDING', message, 409)
 
 
 def _open_attempts_for(db, task: PrintTask) -> list[PrintAttempt]:
@@ -961,6 +970,10 @@ def _task_dto(
     if task.file_id is None:
         from .order_identification import FILE_NAME
         file_name = FILE_NAME
+    refresh_status = None
+    if with_attempts and task.file_id is None:
+        from .order_identification import identification_refresh_status
+        refresh_status = identification_refresh_status(db, task)
     return PrintTaskDTO(
         id=task.id,
         order_id=task.order_id,
@@ -986,6 +999,7 @@ def _task_dto(
         last_attempt=last_attempt,
         attempts=[_attempt_dto(attempt) for attempt in attempts] if task.file_id is None else [],
         generated_at=_iso(artifact.created_at) if artifact and task.file_id is None else None,
+        identification_refresh_status=refresh_status,
         reprints=reprints,
         order_status=order.status if order else '',
         order_version=order.version if order else 0,
@@ -1288,6 +1302,8 @@ def create_print_attempt(
         raise DomainError('STALE_PRINT_TASK', '打印任务已作废，不能继续执行', 409)
     if task.status == 'COMPLETED':
         raise DomainError('TASK_COMPLETED', '任务已完成，如需重打请登记补打原因', 409)
+    if identification:
+        _require_identification_refresh_complete(db, task)
     existing = _open_attempt(db, task)
     if existing is not None:
         raise DomainError(
@@ -1463,6 +1479,8 @@ def create_reprint(
         raise DomainError('INVALID_ORDER_STATE', '当前订单状态不能补打', 409, {'status': order.status})
     if not _task_is_current(db, order, task):
         raise DomainError('STALE_PRINT_TASK', '打印任务属于旧内容版本或已失效', 409)
+    if identification:
+        _require_identification_refresh_complete(db, task)
     existing = _open_attempt(db, task)
     if existing is not None:
         raise DomainError(

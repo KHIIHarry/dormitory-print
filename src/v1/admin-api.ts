@@ -485,6 +485,7 @@ export type PrintTaskView = {
   lastAttempt: PrintAttemptView | null;
   attempts?: PrintAttemptView[];
   generatedAt?: string | null;
+  identificationRefreshStatus?: string | null;
   reprints: ReprintRecordView[];
   orderStatus: string;
   orderVersion: number;

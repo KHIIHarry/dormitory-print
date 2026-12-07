@@ -1151,7 +1151,7 @@ function SettingsForm() {
                 <span>
                   <b>自动生成订单识别页</b>
                   <span className="identification-config-hint">
-                    开启后为新结算订单生成 A4 PDF，可按需打印。
+                    开启后为新结算订单生成 A4 PDF。修改二维码后，尚未开始打印的识别页会自动更新。
                   </span>
                 </span>
                 <input

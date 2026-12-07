@@ -15117,6 +15117,17 @@
             "title": "Id",
             "type": "string"
           },
+          "identificationRefreshStatus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identificationrefreshstatus"
+          },
           "kind": {
             "default": "DOCUMENT",
             "title": "Kind",

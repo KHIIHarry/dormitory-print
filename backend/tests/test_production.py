@@ -2768,6 +2768,7 @@ def _enable_order_identification(api, admin_client, db):
         'expectedVersion': workflow.version, 'orderIdentificationEnabled': True,
     }, method='PATCH')
     assert enabled.status_code == 200, enabled.text
+    return enabled.json()['data']
 
 
 def test_settlement_creates_private_identification_task_without_changing_order_files(
@@ -2942,10 +2943,92 @@ def test_identification_generation_failure_can_be_requeued_without_an_extra_job(
     assert ready['tasks'][0]['kind'] == 'IDENTIFICATION'
 
 
-def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, admin_client, db):
+def test_identification_settings_refresh_an_unprinted_pdf(api, admin_client, db):
+    from app.jobs import run_one
+    from app.models import Job
+
+    order, _ = _seed_checkout(db)
+    section = _enable_order_identification(api, admin_client, db)
+    _settle_real(api, admin_client, order)
+    assert run_one(('ORDER_IDENTIFICATION',)) is True
+    queue_path = f'/admin/print-tasks?orderId={order.id}'
+    queue = api(admin_client, queue_path, method='GET').json()['data']
+    old_sheet, document = queue['tasks']
+
+    url = 'https://example.test/updated-identification-qr'
+    saved = api(admin_client, '/admin/config/workflow', {
+        'expectedVersion': section['version'], 'orderIdentificationWebsiteUrl': url,
+    }, method='PATCH')
+    assert saved.status_code == 200, saved.text
+    pending = api(admin_client, queue_path, method='GET').json()['data']
+    assert pending['identificationJobs'] == {order.id: 'QUEUED'}
+    task_path = f"/admin/print-tasks/{old_sheet['id']}"
+    detail = api(admin_client, task_path, method='GET').json()['data']
+    assert detail['identificationRefreshStatus'] == 'QUEUED'
+    attempt_path = f'{task_path}/attempts'
+    attempt = {'expectedVersion': old_sheet['orderVersion'], 'artifactId': old_sheet['artifactId']}
+    blocked = api(admin_client, attempt_path, attempt)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()['error']['code'] == 'IDENTIFICATION_REFRESH_PENDING'
+
+    assert run_one(('ORDER_IDENTIFICATION',)) is True
+    ready = api(admin_client, queue_path, method='GET').json()['data']
+    new_sheet, unchanged_document = ready['tasks']
+    assert not ready['identificationJobs']
+    assert new_sheet['id'] == old_sheet['id']
+    assert new_sheet['artifactId'] != old_sheet['artifactId']
+    assert new_sheet['artifactSha256'] != old_sheet['artifactSha256']
+    assert unchanged_document == document
+    assert new_sheet['status'] == 'PENDING'
+    stale = api(admin_client, attempt_path, attempt)
+    assert stale.status_code == 409, stale.text
+    assert stale.json()['error']['code'] == 'STALE_PRINT_ARTIFACT'
+    pdf = api(admin_client, f"/assets/{new_sheet['artifactId']}/content", method='GET')
+    assert pdf.status_code == 200, pdf.text
+    job = db.scalar(select(Job).where(Job.kind == 'ORDER_IDENTIFICATION', Job.target_id == order.id))
+    assert job.data['website'] == url
+    attempt['artifactId'] = new_sheet['artifactId']
+    started = api(admin_client, attempt_path, attempt)
+    assert started.status_code == 200, started.text
+
+    changed_again = api(admin_client, '/admin/config/workflow', {
+        'expectedVersion': saved.json()['data']['version'],
+        'orderIdentificationWebsiteUrl': 'https://example.test/later',
+    }, method='PATCH')
+    assert changed_again.status_code == 200, changed_again.text
+    assert run_one(('ORDER_IDENTIFICATION',)) is None
+    active = api(admin_client, queue_path, method='GET').json()['data']['tasks'][0]
+    assert active['artifactId'] == new_sheet['artifactId']
+    assert active['openAttemptId'] == started.json()['data']['attemptId']
+
+
+def test_identification_maintenance_refreshes_a_preexisting_layout(api, admin_client, db):
+    from app.jobs import maintenance, run_one
+    from app.order_identification import LAYOUT_VERSION
+
+    order, _ = _seed_checkout(db)
+    _enable_order_identification(api, admin_client, db)
+    _settle_real(api, admin_client, order)
+    assert run_one(('ORDER_IDENTIFICATION',)) is True
+    task = db.scalar(select(PrintTask).where(PrintTask.order_id == order.id, PrintTask.file_id.is_(None)))
+    legacy = db.get(Artifact, task.artifact_id)
+    legacy.settings = {key: value for key, value in legacy.settings.items()
+                       if key != 'identificationLayoutVersion'}
+    db.commit()
+
+    maintenance()
+    assert run_one(('ORDER_IDENTIFICATION',)) is True
+    db.refresh(task)
+    assert task.artifact_id != legacy.id
+    assert db.get(Artifact, task.artifact_id).settings['identificationLayoutVersion'] == LAYOUT_VERSION
+    maintenance()
+    assert run_one(('ORDER_IDENTIFICATION',)) is None
+
+
+def test_identification_pdf_uses_latest_website_link_if_settings_change_before_render(api, admin_client, db):
     import pymupdf
     import qrcode
-    from app.jobs import run_one
+    from app.jobs import claim_next_job, process_claim
     from app.config import get_config, customer_website_url
     from app.models import Job
 
@@ -2989,14 +3072,16 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
     _settle_real(api, admin_client, order)
     job = db.query(Job).filter_by(kind='ORDER_IDENTIFICATION', target_id=order.id).one()
     assert job.data['website'] == url
+    claim = claim_next_job(('ORDER_IDENTIFICATION',))
+    assert claim and claim[0] == job.id
 
-    cleared = api(admin_client, '/admin/config/workflow', {
+    updated = api(admin_client, '/admin/config/workflow', {
         'expectedVersion': restored.json()['data']['version'],
-        'orderIdentificationWebsiteUrl': '',
+        'orderIdentificationWebsiteUrl': http_url,
     }, method='PATCH')
-    assert cleared.status_code == 200, cleared.text
+    assert updated.status_code == 200, updated.text
     assert api(admin_client, '/public/config', method='GET').json()['data']['orderWebsiteUrl'] == customer_website_url()
-    assert run_one(('ORDER_IDENTIFICATION',)) is True
+    assert process_claim(*claim) is True
     queue = api(admin_client, f'/admin/print-tasks?orderId={order.id}', method='GET').json()['data']
     sheet = queue['tasks'][0]
     pdf = admin_client.get(f"/api/v1/assets/{sheet['artifactId']}/content")
@@ -3004,7 +3089,7 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
     with pymupdf.open(stream=pdf.content, filetype='pdf') as document:
         page = document[0]
         qr = qrcode.QRCode(border=4)
-        qr.add_data(url)
+        qr.add_data(http_url)
         matrix = qr.get_matrix()
         modules = max(page.get_drawings(), key=lambda path: len(path['items']))
         assert len(modules['items']) == sum(sum(row) for row in matrix)
@@ -3024,6 +3109,10 @@ def test_identification_pdf_uses_website_link_snapshotted_at_settlement(api, adm
         )
         for gap in frame_gaps:
             assert 4 <= gap / module_width <= 4.5
+    cleared = api(admin_client, '/admin/config/workflow', {
+        'expectedVersion': updated.json()['data']['version'], 'orderIdentificationWebsiteUrl': '',
+    }, method='PATCH')
+    assert cleared.status_code == 200, cleared.text
     next_order, _ = _seed_checkout(db)
     _settle_real(api, admin_client, next_order, key='website-link-default-settlement')
     fallback_job = db.query(Job).filter_by(kind='ORDER_IDENTIFICATION', target_id=next_order.id).one()
@@ -3052,7 +3141,7 @@ def test_production_queues_prioritize_open_work_and_sink_finished_priority_order
             assert result.json()['data']['nextTaskId'] == urgent.tasks[0].id
 
 
-def test_identification_uses_uploaded_square_qr_snapshotted_at_settlement(api, admin_client, client, db):
+def test_identification_uses_uploaded_square_qr_and_refreshes_after_switching_to_link(api, admin_client, client, db):
     from io import BytesIO
     from urllib.parse import unquote
 
@@ -3151,21 +3240,10 @@ def test_identification_uses_uploaded_square_qr_snapshotted_at_settlement(api, a
     job = db.query(Job).filter_by(kind='ORDER_IDENTIFICATION', target_id=order.id).one()
     assert job.data['qrAssetId'] == asset_id
     assert 'website' not in job.data
-    link = api(admin_client, config_path, {
-        'expectedVersion': reloaded['version'], 'orderIdentificationWebsiteUrl': 'https://example.test/later',
-    }, method='PATCH')
-    assert link.status_code == 200, link.text
-    assert link.json()['data']['orderIdentificationQrAssetId'] is None
-    public = api(admin_client, '/public/config', method='GET').json()['data']
-    assert public['officialWebsiteUrl'] == ''
-    assert public['orderWebsiteUrl'] == customer_website_url()
-    assert link.json()['data']['officialWebsiteUrl'] == 'http://print.example.test'
-    blocked = trash_qr()
-    assert blocked.status_code == 409, blocked.text
-    assert 'ASSET_IN_USE' in blocked.json()['error']['details']['blockers']
     assert run_one(('ORDER_IDENTIFICATION',)) is True
-    queue = api(admin_client, f'/admin/print-tasks?orderId={order.id}', method='GET').json()['data']
-    pdf = admin_client.get(f"/api/v1/assets/{queue['tasks'][0]['artifactId']}/content")
+    queue_path = f'/admin/print-tasks?orderId={order.id}'
+    sheet = api(admin_client, queue_path, method='GET').json()['data']['tasks'][0]
+    pdf = admin_client.get(f"/api/v1/assets/{sheet['artifactId']}/content")
     assert pdf.status_code == 200, pdf.text
     with pymupdf.open(stream=pdf.content, filetype='pdf') as document:
         page = document[0]
@@ -3173,5 +3251,31 @@ def test_identification_uses_uploaded_square_qr_snapshotted_at_settlement(api, a
         assert len(images) == 1
         assert images[0]['width'] == images[0]['height'] == qr.size[0]
         assert all(len(path['items']) < 100 for path in page.get_drawings() if path['rect'].y0 > 700)
+    official_only = api(admin_client, config_path, {
+        'expectedVersion': reloaded['version'], 'orderIdentificationQrAssetId': asset_id,
+        'officialWebsiteUrl': 'https://example.test/official',
+    }, method='PATCH')
+    assert official_only.status_code == 200, official_only.text
+    assert run_one(('ORDER_IDENTIFICATION',)) is None
+    link = api(admin_client, config_path, {
+        'expectedVersion': official_only.json()['data']['version'],
+        'orderIdentificationWebsiteUrl': 'https://example.test/later',
+    }, method='PATCH')
+    assert link.status_code == 200, link.text
+    assert link.json()['data']['orderIdentificationQrAssetId'] is None
+    public = api(admin_client, '/public/config', method='GET').json()['data']
+    assert public['officialWebsiteUrl'] == ''
+    assert public['orderWebsiteUrl'] == customer_website_url()
+    assert link.json()['data']['officialWebsiteUrl'] == 'https://example.test/official'
     obsolete = trash_qr()
     assert obsolete.status_code == 200, obsolete.text
+    assert run_one(('ORDER_IDENTIFICATION',)) is True
+    refreshed = api(admin_client, queue_path, method='GET').json()['data']['tasks'][0]
+    assert refreshed['artifactId'] != sheet['artifactId']
+    pdf = admin_client.get(f"/api/v1/assets/{refreshed['artifactId']}/content")
+    assert pdf.status_code == 200, pdf.text
+    with pymupdf.open(stream=pdf.content, filetype='pdf') as document:
+        page = document[0]
+        images = [image for image in page.get_image_info() if image['bbox'][1] > 700]
+        assert not images
+        assert any(len(path['items']) > 100 for path in page.get_drawings() if path['rect'].y0 > 700)
