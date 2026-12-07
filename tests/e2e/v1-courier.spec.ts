@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test, expect, type Page, type Route } from "@playwright/test";
+import { openFilePicker, requireDirectFilePicker } from "./native-file-picker";
 
 /**
  * V1 courier delivery browser contracts.
@@ -710,7 +711,7 @@ test("submits five shared photos in one atomic batch request with per-order assi
   await first.locator('input[type="checkbox"]').first().check();
   await second.locator('input[type="checkbox"]').first().check();
 
-  await expect(page.getByRole("button", { name: "拍照或选择照片" })).toBeEnabled();
+  await expect(page.getByLabel("拍照或选择照片", { exact: true })).toBeEnabled();
   await page
     .locator('input[type="file"].batch-proof-file')
     .setInputFiles(Array.from({ length: 6 }, (_, index) => ({
@@ -719,7 +720,7 @@ test("submits five shared photos in one atomic batch request with per-order assi
     })));
   await expect(page.getByText("每次交付最多 5 张照片")).toBeVisible();
   await expect(page.getByText("照片已就绪", { exact: true })).toHaveCount(5);
-  await expect(page.getByRole("button", { name: "添加照片" })).toBeDisabled();
+  await expect(page.getByLabel("添加照片", { exact: true })).toBeDisabled();
 
   await page.getByRole("button", { name: "获取当前位置" }).click();
   await expect(page.getByText("已选 2 单")).toBeVisible();
@@ -779,7 +780,7 @@ test("batch proof discards a draft after withdrawal and restart between refreshe
   const state = initialState();
   await boot(page, state);
   await page.getByRole("button", { name: "批量送达本楼栋" }).click();
-  await expect(page.getByRole("button", { name: "拍照或选择照片" })).toBeEnabled();
+  await expect(page.getByLabel("拍照或选择照片", { exact: true })).toBeEnabled();
   await page
     .locator('input[type="file"].batch-proof-file')
     .setInputFiles("public/assets/icon-512.png");
@@ -822,7 +823,7 @@ test("a refused batch keeps every field and never falls back to single proofs", 
     .filter({ hasText: "A1002" });
   await first.locator('input[type="checkbox"]').first().check();
   await second.locator('input[type="checkbox"]').first().check();
-  await expect(page.getByRole("button", { name: "拍照或选择照片" })).toBeEnabled();
+  await expect(page.getByLabel("拍照或选择照片", { exact: true })).toBeEnabled();
   await page
     .locator('input[type="file"].batch-proof-file')
     .setInputFiles("public/assets/icon-512.png");
@@ -879,7 +880,7 @@ test("batch approval comes from the server, never from a self-asserted checkbox"
     page.getByText("本次全部订单按各自当前配送执行的服务端批准提交"),
   ).toBeVisible();
 
-  await expect(page.getByRole("button", { name: "拍照或选择照片" })).toBeEnabled();
+  await expect(page.getByLabel("拍照或选择照片", { exact: true })).toBeEnabled();
   await page
     .locator('input[type="file"].batch-proof-file')
     .setInputFiles("public/assets/icon-512.png");
@@ -1100,11 +1101,12 @@ test("courier identity icons are shared, inert and update after account associat
 });
 
 test("offline capture is retained across reload and retries the saved photo", async ({ page }, info) => {
+  await requireDirectFilePicker(page);
   const state = initialState("DELIVERING");
   await boot(page, state);
   await page.goto(appUrl("/courier/orders/ORD-1/proof"));
 
-  const capture = page.getByRole("button", { name: "拍照或选择照片" });
+  const capture = page.getByLabel("拍照或选择照片", { exact: true });
   const panel = page.locator("section.panel").filter({
     has: page.getByRole("heading", { name: "记录交付照片" }),
   });
@@ -1112,7 +1114,9 @@ test("offline capture is retained across reload and retries the saved photo", as
   const retry = page.getByRole("button", { name: "重新上传第 1 张照片" });
   await expect(capture).toBeEnabled();
   await page.context().setOffline(true);
-  await input.setInputFiles("public/assets/icon-512.png");
+  const chooser = await openFilePicker(page, input);
+  expect(chooser.isMultiple()).toBe(true);
+  await chooser.setFiles("public/assets/icon-512.png");
   await expect(panel.getByRole("alert")).toContainText("网络已断开");
   await expect(panel.getByAltText("交付照片预览")).toBeVisible();
   await expect(retry).toBeVisible();

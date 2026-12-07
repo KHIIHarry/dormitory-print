@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openFilePicker, requireDirectFilePicker } from "./native-file-picker";
 
 async function mount(
   page: Page,
@@ -339,6 +340,7 @@ test("workflow restores the saved pickup code length and saves it with other fie
 });
 
 test("workflow crops a rectangular QR image and saves just the selected source", async ({ page }, info) => {
+  await requireDirectFilePicker(page);
   await mount(page, "settings");
   const original = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
@@ -384,7 +386,8 @@ test("workflow crops a rectangular QR image and saves just the selected source",
   await expect(page.getByRole("img", { name: "网站二维码预览" })).toHaveCount(0);
   const save = page.getByRole("button", { name: "预览并保存", exact: true });
   await expect(save).toBeDisabled();
-  await page.getByLabel("选择二维码图片").setInputFiles({ name: "qr.png", mimeType: "image/png", buffer: image });
+  const chooser = await openFilePicker(page, page.locator(".identification-qr input[type=file]"));
+  await chooser.setFiles({ name: "qr.png", mimeType: "image/png", buffer: image });
   const dialog = page.getByRole("dialog", { name: "裁剪二维码" });
   await expect(dialog).toBeVisible();
   const crop = dialog.getByLabel("二维码裁剪框");

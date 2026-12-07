@@ -51,6 +51,7 @@ import {
   Panel,
 } from "../components/ui";
 import { CampusMap } from "../components/campus-map";
+import { NativeFilePicker } from "../components/native-file-picker";
 import { Progress, useDelayedBusy } from "../components/feedback";
 import { getIdentityGeneration } from "../growth/client";
 import { useIdentity } from "../growth/identity";
@@ -85,7 +86,6 @@ function LegacyMapEditor() {
   const [publish, setPublish] = useState(false);
   const [mapBusy, setMapBusy] = useState(false);
   const [mapIssue, setMapIssue] = useState("");
-  const input = useRef<HTMLInputElement>(null);
   const mapUpload = useRef(new AssetUpload(getIdentityGeneration));
   const [mapUploadState, setMapUploadState] = useState<AssetUploadState>({
     busy: false,
@@ -185,14 +185,16 @@ function LegacyMapEditor() {
         description="在底图上标记可配送楼栋，让同学更容易找到目的地。"
         action={
           <div className="button-row">
-            <Button
-              variant="secondary"
+            <NativeFilePicker
+              className="btn secondary"
+              label="更换底图"
+              accept="image/*,.svg"
               disabled={mapUploadState.busy}
-              onClick={() => input.current?.click()}
+              onFiles={(files) => void uploadMap(files[0])}
             >
-              <Upload size={16} />
+              <Upload size={16} aria-hidden="true" />
               {mapUploadHint ? "正在上传底图…" : "更换底图"}
-            </Button>
+            </NativeFilePicker>
             <Button
               onClick={() => {
                 setMapIssue("");
@@ -211,18 +213,6 @@ function LegacyMapEditor() {
         </Notice>
       )}
       {mapLoading && <Notice>正在读取管理端地图热点…</Notice>}
-      <input
-        hidden
-        ref={input}
-        type="file"
-        accept="image/*,.svg"
-        disabled={mapUploadState.busy}
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = "";
-          if (f) void uploadMap(f);
-        }}
-      />
       <div className="map-editor-grid">
         <Panel className="map-editor-main">
           <div className="panel-heading">
@@ -421,7 +411,6 @@ export function Settings() {
 }
 function SettingsForm() {
   const { data, act, toast, refresh } = useStore();
-  const qrInput = useRef<HTMLInputElement>(null);
   const qrUploadLock = useRef(false);
   const [qrDragging, setQrDragging] = useState(false);
   const imageUpload = useRef(new AssetUpload(getIdentityGeneration));
@@ -439,7 +428,6 @@ function SettingsForm() {
     },
   );
   const [useUploadedQr, setUseUploadedQr] = useState(() => !!config.orderIdentificationQrAssetId);
-  const identificationQrInput = useRef<HTMLInputElement>(null);
   const [qrCropFile, setQrCropFile] = useState<File>();
   const [identificationQrError, setIdentificationQrError] = useState("");
   const [versions, setVersions] = useState(() =>
@@ -1029,14 +1017,12 @@ function SettingsForm() {
                     void uploadQrFiles(Array.from(e.dataTransfer.files));
                   }}
                 >
-                  <button
-                    type="button"
+                  <NativeFilePicker
                     className={`qr-upload ${qrDragging ? "dragging" : ""}`}
-                    aria-label="上传或更换管理员微信二维码"
+                    label="选择管理员微信二维码图片"
+                    accept="image/*,.svg"
                     disabled={imageState.busy}
-                    onClick={() => {
-                      if (!qrUploadLock.current) qrInput.current?.click();
-                    }}
+                    onFiles={(files) => void uploadQrFiles(Array.from(files))}
                   >
                     {imageHint && (
                       <span style={{ flexShrink: 0, width: 35, height: 35 }}>
@@ -1070,20 +1056,7 @@ function SettingsForm() {
                       </strong>
                       <small>点击选择，或将一张图片拖到这里</small>
                     </span>
-                  </button>
-                  <input
-                    hidden
-                    ref={qrInput}
-                    type="file"
-                    disabled={imageState.busy}
-                    accept="image/*,.svg"
-                    aria-label="选择管理员微信二维码图片"
-                    onChange={(e) => {
-                      const files = Array.from(e.target.files || []);
-                      e.target.value = "";
-                      if (files.length) void uploadQrFiles(files);
-                    }}
-                  />
+                  </NativeFilePicker>
                 </div>
               </Field>
               <Notice>
@@ -1190,22 +1163,15 @@ function SettingsForm() {
                 <div className="identification-qr-content">
                   {useUploadedQr ? (
                     <>
-                      <input
-                        hidden
-                        ref={identificationQrInput}
-                        type="file"
-                        accept=".png,.jpg,.jpeg,.webp"
-                        aria-label="选择二维码图片"
-                        onChange={(event) => {
-                          const file = event.currentTarget.files?.[0];
-                          event.currentTarget.value = "";
-                          if (file) pickIdentificationQr(file);
-                        }}
-                      />
-                      <Button variant="secondary" onClick={() => identificationQrInput.current?.click()}>
-                        <Upload size={17} />
+                      <NativeFilePicker
+                        className="btn secondary"
+                        label={uploadedQrPreview ? "更换二维码图片" : "选择二维码图片"}
+                        accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                        onFiles={(files) => pickIdentificationQr(files[0])}
+                      >
+                        <Upload size={17} aria-hidden="true" />
                         {uploadedQrPreview ? "更换二维码图片" : "选择二维码图片"}
-                      </Button>
+                      </NativeFilePicker>
                       <p className="muted">支持 PNG、JPG、WebP，选择后可裁剪。</p>
                       {!qrCropFile && identificationQrError && (
                         <Notice type="error">{identificationQrError}</Notice>

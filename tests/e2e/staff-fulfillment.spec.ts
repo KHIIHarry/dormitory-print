@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { createDemo } from "../../src/lib/demo";
+import { openFilePicker, requireDirectFilePicker } from "./native-file-picker";
 
 let server: ChildProcess;
 let base: string;
@@ -56,7 +58,7 @@ async function checkLayouts(page: Page, scope: string, info: TestInfo) {
         page.locator(scope).evaluate((element) => {
           const controls = Array.from(
             element.querySelectorAll(
-              "input:not([type=file]), select, textarea, button[role=switch]",
+              "input, select, textarea, button[role=switch]",
             ),
           );
           return (
@@ -92,6 +94,7 @@ async function checkLayouts(page: Page, scope: string, info: TestInfo) {
 test("领取方式保存保留文字地址，关闭两种方式前确认停单", async ({
   page,
 }, info) => {
+  await requireDirectFilePicker(page);
   const writes: unknown[] = [];
   const uploads: string[] = [];
   const photoUrl = "/api/v1/assets/photo-a/content";
@@ -114,10 +117,24 @@ test("领取方式保存保留文字地址，关闭两种方式前确认停单",
         name: "测试管理员",
         emailVerified: true,
       };
-    if (path === "/public/map") response = { items: [], campuses: [] };
+    if (path === "/public/map")
+      response = {
+        items: [
+          { id: "map-pickup", name: "协商地点", enabled: true, x: 45, y: 72 },
+        ],
+        campuses: [],
+        mapUrl: "/api/v1/assets/pickup-map/content",
+      };
     if (path === "/assets" && route.request().method() === "POST") {
       uploads.push(route.request().postDataBuffer()?.toString() ?? "");
       response = { assetId: "photo-a" };
+    }
+    if (path === "/assets/pickup-map/content") {
+      await route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><rect width="640" height="400" fill="#eceee7"/><path d="M0 134h640M310 0v400M0 300h640" stroke="#fff" stroke-width="22"/><path d="M28 31h110v69H28zm140 0h100v69H168zm198 132h120v90H366zm144 0h90v90h-90zM75 320h110v60H75z" fill="#dad5ca"/></svg>',
+      });
+      return;
     }
     if (path === "/assets/photo-a/content") {
       await route.fulfill({
@@ -150,32 +167,80 @@ test("领取方式保存保留文字地址，关闭两种方式前确认停单",
   await page.getByRole("switch", { name: "配送", exact: true }).click();
   await page.getByLabel("详细地址").fill(location.address);
   await page.getByLabel("领取时间（选填）").fill(location.hours);
-  await page
-    .getByRole("button", { name: "添加现场照片" })
-    .evaluate((button, bytes) => {
-      const dataTransfer = new DataTransfer();
-      const file = new File(
-        [Uint8Array.from(atob(bytes), (character) => character.charCodeAt(0))],
-        "pickup.png",
-        { type: "image/png" },
-      );
-      dataTransfer.items.add(file);
-      button.dispatchEvent(
-        new DragEvent("drop", {
-          dataTransfer,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-    }, png);
+  const dropzone = page.locator(".fulfillment-photo-field .file-dropzone");
+  const chooser = await openFilePicker(page, dropzone);
+  expect(chooser.isMultiple()).toBe(false);
+  await chooser.setFiles({
+    name: "现场照片.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
   await expect(page.getByRole("img", { name: "自取现场照片" })).toHaveAttribute(
     "src",
     photoUrl,
   );
-  expect(uploads).toHaveLength(1);
-  expect(uploads[0]).toContain("PUBLIC_PICKUP_PHOTO");
-  expect(uploads[0]).toContain('filename="pickup.png"');
+  await dropzone.evaluate((zone, bytes) => {
+    const dataTransfer = new DataTransfer();
+    const file = new File(
+      [Uint8Array.from(atob(bytes), (character) => character.charCodeAt(0))],
+      "pickup.png",
+      { type: "image/png" },
+    );
+    dataTransfer.items.add(file);
+    zone.dispatchEvent(
+      new DragEvent("drop", {
+        dataTransfer,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, png);
+  await expect(page.getByRole("img", { name: "自取现场照片" })).toHaveAttribute(
+    "src",
+    photoUrl,
+  );
+  await expect.poll(() => uploads.length).toBe(2);
+  expect(uploads.every((body) => body.includes("PUBLIC_PICKUP_PHOTO"))).toBe(
+    true,
+  );
+  expect(uploads[1]).toContain('filename="pickup.png"');
   await checkLayouts(page, ".fulfillment-settings", info);
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    const map = page.locator(".fulfillment-pickup-fields .campus-map");
+    const spacing = await map.evaluate((element) => {
+      const hint = element.nextElementSibling!;
+      const labels = [
+        hint,
+        ...element.querySelectorAll(".map-hotspot > span, .map-label"),
+      ];
+      return {
+        gap:
+          hint.getBoundingClientRect().top -
+          element.getBoundingClientRect().bottom,
+        text: labels.map((label) => {
+          const style = getComputedStyle(label);
+          return {
+            fontSize: parseFloat(style.fontSize),
+            letterSpacing:
+              style.letterSpacing === "normal"
+                ? 0
+                : parseFloat(style.letterSpacing),
+          };
+        }),
+      };
+    });
+    expect(spacing.gap).toBeGreaterThanOrEqual(8);
+    expect(
+      spacing.text.every(
+        ({ fontSize, letterSpacing }) => fontSize >= 10 && letterSpacing >= 0,
+      ),
+    ).toBe(true);
+    if (width === 390 || width === 1440)
+      await map
+        .locator("..")
+        .screenshot({ path: info.outputPath(`pickup-map-${width}.png`) });
+  }
   await page.getByRole("button", { name: "保存设置", exact: true }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toEqual({
@@ -198,6 +263,108 @@ test("领取方式保存保留文字地址，关闭两种方式前确认停单",
   expect(writes).toHaveLength(1);
   await page.getByRole("button", { name: "保存并暂停接单" }).click();
   await expect.poll(() => writes.length).toBe(2);
+});
+
+test("管理员可直接选择微信二维码与校园地图底图", async ({ page }, info) => {
+  await requireDirectFilePicker(page);
+  const uploads: string[] = [];
+  const fallbackConfig = createDemo().config;
+  await page.route("**/api/v1/**", async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/v1", "");
+    if (path.endsWith("/content")) {
+      await route.fulfill({
+        contentType: "image/png",
+        body: Buffer.from(png, "base64"),
+      });
+      return;
+    }
+    let response: unknown = {};
+    if (path === "/auth/me")
+      response = {
+        id: "admin",
+        role: "ADMIN",
+        capabilities: ["*"],
+        name: "测试管理员",
+        emailVerified: true,
+      };
+    if (path === "/public/config") response = fallbackConfig;
+    if (path === "/admin/config")
+      response = {
+        ...fallbackConfig,
+        versions: { contact: 1 },
+        sections: { contact: { version: 1 } },
+      };
+    if (path === "/admin/campuses")
+      response = {
+        items: [
+          {
+            id: "east",
+            name: "东校区",
+            themeColor: "#c67c4e",
+            selectionEnabled: true,
+            sortOrder: 0,
+            version: 1,
+            mapVersion: 1,
+            hotspots: [],
+          },
+        ],
+      };
+    if (path === "/assets" && route.request().method() === "POST") {
+      uploads.push(route.request().postDataBuffer()?.toString() ?? "");
+      response = { assetId: `upload-${uploads.length}` };
+    }
+    await route.fulfill({ json: { data: response } });
+  });
+
+  const image = {
+    name: "photo.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  };
+  await page.goto(`${base}/manage/settings`);
+  await page.getByRole("button", { name: "微信与联系" }).click();
+  const contact = page.getByLabel("选择管理员微信二维码图片");
+  const qrChooser = await openFilePicker(page, contact);
+  await qrChooser.setFiles(image);
+  await expect(page.getByAltText("已上传的管理员二维码")).toHaveAttribute(
+    "src",
+    "/api/v1/assets/upload-1/content",
+  );
+  expect(uploads[0]).toContain("PUBLIC_WECHAT_QR");
+
+  await page.goto(`${base}/manage/map`);
+  const mapPicker = page.getByLabel("更换底图");
+  const mapChooser = await openFilePicker(page, mapPicker);
+  await mapChooser.setFiles(image);
+  await expect(page.getByAltText("校园地图底图")).toHaveAttribute(
+    "src",
+    "/api/v1/assets/upload-2/content",
+  );
+  expect(uploads[1]).toContain("PUBLIC_MAP");
+
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await mapPicker.evaluate((input) => {
+      const rect = input.getBoundingClientRect();
+      const label = input.closest("label")!.getBoundingClientRect();
+      const fontSize = parseFloat(getComputedStyle(input).fontSize);
+      return {
+        height: rect.height,
+        targetWidth: rect.width,
+        fontSize,
+        contained: rect.left >= label.left && rect.right <= label.right,
+        overflow: document.documentElement.scrollWidth - innerWidth,
+      };
+    });
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(bounds.targetWidth).toBeGreaterThanOrEqual(44);
+    expect(bounds.fontSize).toBeGreaterThanOrEqual(16);
+    expect(bounds.contained && bounds.overflow <= 1).toBe(true);
+    if (width === 390 || width === 1440)
+      await page
+        .locator(".map-editor-main")
+        .screenshot({ path: info.outputPath(`admin-map-${width}.png`) });
+  }
 });
 
 test("配送员按提取码找到自取单并登记已领取", async ({ page }, info) => {

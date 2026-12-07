@@ -1,24 +1,20 @@
 import { expect, test } from "@playwright/test";
+import { openFilePicker, requireDirectFilePicker } from "./native-file-picker";
 
 test("the installed upload page opens the native picker from a direct click", async ({
   page,
 }, testInfo) => {
+  await requireDirectFilePicker(page);
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "userAgent", { value: "Android Chrome" });
     const matchMedia = window.matchMedia.bind(window);
     window.matchMedia = (query) =>
       matchMedia(query === "(display-mode: standalone)" ? "all" : query);
-    const click = HTMLInputElement.prototype.click;
-    HTMLInputElement.prototype.click = function () {
-      if (this.type !== "file") click.call(this);
-    };
   });
   await page.goto("/u/new");
   const picker = page.locator('input[type="file"]');
   await expect(picker).toBeVisible();
-  const chooserPromise = page.waitForEvent("filechooser");
-  await picker.click();
-  const chooser = await chooserPromise;
+  const chooser = await openFilePicker(page, picker);
   expect(chooser.isMultiple()).toBe(true);
   await chooser.setFiles("public/assets/icon-512.png");
   const dialog = page.getByRole("dialog", { name: "选择图片打印纸张" });

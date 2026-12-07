@@ -530,7 +530,7 @@ svg.lucide {
   font-size: 12px;
   line-height: 1.7;
 }
-.field input:not([type="checkbox"]):not([type="range"]),
+.field input:not([type="checkbox"]):not([type="range"]):where(:not([type="file"])),
 .field select,
 .field textarea,
 select.campus-filter,
@@ -1570,34 +1570,48 @@ input[type="date"],
   border-radius: 12px;
 }
 .upload-picker {
-  position: relative;
   border: 0;
 }
-.upload-picker input {
+:is(.upload-picker, .native-file-picker) {
+  position: relative;
+}
+:is(.upload-picker, .native-file-picker) > input[type="file"] {
   position: absolute;
   inset: 0;
+  z-index: 1;
+  box-sizing: border-box;
   width: 100%;
   height: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
   opacity: 0;
   cursor: pointer;
   font-size: 16px;
 }
-.upload-picker input::file-selector-button {
+:is(.upload-picker, .native-file-picker) > input::file-selector-button {
   width: 100%;
   height: 100%;
   margin: 0;
   cursor: inherit;
 }
-.upload-picker:has(input:focus-visible) {
+:is(.upload-picker, .native-file-picker):has(input:focus-visible) {
   outline: 3px solid #c67c4e80;
   outline-offset: 3px;
 }
-.upload-picker:has(input:disabled) {
-  opacity: 0.42;
+:is(.upload-picker, .native-file-picker):has(input:disabled) {
+  opacity: 0.5;
 }
-.upload-picker input:disabled,
-.upload-picker input[aria-disabled="true"] {
+:is(.upload-picker, .native-file-picker) > input:is(:disabled, [aria-disabled="true"]) {
   cursor: not-allowed;
+}
+label.native-file-picker.btn {
+  min-height: 46px;
+}
+.native-file-picker.btn:has(input:disabled) {
+  box-shadow: none;
+  transform: none;
 }
 .upload-browser-help {
   display: flex;
@@ -2576,6 +2590,13 @@ input[type="date"],
   max-width: 120px;
   z-index: 3;
 }
+button.map-hotspot {
+  min-width: 44px;
+  min-height: 44px;
+}
+.map-hotspot.selected {
+  z-index: 4;
+}
 .map-hotspot > svg {
   stroke: white;
   stroke-width: 1.3;
@@ -2585,13 +2606,17 @@ input[type="date"],
   transition: transform 0.2s;
 }
 .map-hotspot > span {
-  font-size: 9px;
-  white-space: nowrap;
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
   background: #fffffff0;
   border: 1px solid #e9e1d6;
   border-radius: 4px;
-  padding: 4px 6px;
-  color: #8d725a;
+  padding: 4px 7px;
+  color: #765a43;
 }
 .map-hotspot.selected > svg {
   transform: scale(1.3);
@@ -2609,16 +2634,21 @@ input[type="date"],
   position: absolute;
   top: 10px;
   left: 12px;
-  font-size: 9px;
-  background: #ffffffc9;
-  padding: 5px 8px;
+  z-index: 5;
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: normal;
+  background: #ffffffed;
+  padding: 5px 9px;
   border-radius: 5px;
-  color: #a3998e;
+  color: #75675c;
+  pointer-events: none;
 }
 .map-controls {
   position: absolute;
   right: 12px;
   bottom: 12px;
+  z-index: 5;
   display: flex;
   flex-direction: column;
   background: #fff;
@@ -2626,8 +2656,8 @@ input[type="date"],
   box-shadow: 0 3px 10px #44332218;
 }
 .map-controls button {
-  width: 30px;
-  height: 30px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
   color: #a18a76;
@@ -2639,11 +2669,24 @@ input[type="date"],
   position: absolute;
   bottom: 10px;
   left: 12px;
-  background: #fff9;
-  padding: 5px;
-  font-size: 9px;
-  color: #9e8976;
+  right: 70px;
+  width: fit-content;
+  max-width: calc(100% - 82px);
+  z-index: 5;
+  background: #ffffffed;
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: normal;
+  color: #75675c;
   pointer-events: none;
+}
+.campus-map + .form-hint {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  letter-spacing: normal;
 }
 .building-choices {
   display: flex;
@@ -5015,12 +5058,17 @@ select.campus-filter:focus {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 15px;
-  margin-top: 18px;
+  flex-wrap: wrap;
+  gap: 10px 15px;
+  margin-top: 14px;
 }
 .map-editor-caption > span {
-  font-size: 9px;
-  color: #b09a83;
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  letter-spacing: normal;
+  color: #75675c;
 }
 .map-editor-caption > .btn {
   font-size: 10px;
@@ -5172,7 +5220,7 @@ select.campus-filter:focus {
   text-align: left;
   transition: border-color 150ms, background-color 150ms;
 }
-.qr-upload:hover:not(:disabled) {
+.qr-upload:hover:not(:has(input:disabled)) {
   border-color: var(--primary);
   background: var(--cream);
 }
@@ -6643,7 +6691,7 @@ select.campus-filter:focus {
   .field > span {
     font-size: 11px;
   }
-  .field input:not([type="checkbox"]):not([type="range"]),
+  .field input:not([type="checkbox"]):not([type="range"]):where(:not([type="file"])),
   .field select,
   .field textarea {
     font-size: 12px;
@@ -6809,20 +6857,12 @@ select.campus-filter:focus {
     height: 230px;
   }
   .map-hotspot > span {
-    font-size: 7px;
-    padding: 3px 4px;
+    font-size: 10px;
+    padding: 4px 6px;
   }
   .map-hotspot > svg {
     width: 23px;
     height: 23px;
-  }
-  .map-label {
-    font-size: 7px;
-    padding: 4px 5px;
-  }
-  .map-controls button {
-    width: 28px;
-    height: 28px;
   }
   .building-choices {
     gap: 7px;
@@ -7708,11 +7748,6 @@ select.campus-filter:focus {
   .map-editor-main .campus-map {
     height: 290px;
   }
-  .map-editor-caption > span {
-    font-size: 8px;
-    max-width: 170px;
-    line-height: 1.8;
-  }
   .map-editor-caption > .btn {
     font-size: 9px;
     gap: 5px;
@@ -8085,7 +8120,7 @@ select.campus-filter:focus {
   }
 }
 /* Readability pass: retain the reference palette with stronger functional text. */
-.field > label {
+.field > label:where(:not(.native-file-picker)) {
   font-size: 12px;
   font-weight: 500;
   color: #6f6155;

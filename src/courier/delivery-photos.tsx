@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, Image as ImageIcon, RotateCcw, X } from "lucide-react";
-import { Button, Notice } from "../components/ui";
+import { NativeFilePicker } from "../components/native-file-picker";
+import { Notice } from "../components/ui";
 import { DEMO, request } from "../lib/api";
 import { isV1ImageUpload } from "../v1/upload-client";
 import { loadPhotoDraft, savePhotoDraft, type DraftPhoto } from "./delivery-photo-cache";
@@ -235,8 +236,8 @@ export function DeliveryPhotoPicker({
   disabled?: boolean;
   skip?: boolean;
 }) {
-  const input = useRef<HTMLInputElement>(null);
   const locked = disabled || !draft.loaded || !draft.assignmentId || skip;
+  const pickerLabel = draft.photos.length ? "添加照片" : "拍照或选择照片";
   const failures = draft.photos.map((photo) =>
     draft.transfers[photo.id] ? undefined :
       photo.assignmentId !== draft.assignmentId ? "配送执行已变更，请重新上传这张照片" :
@@ -244,21 +245,19 @@ export function DeliveryPhotoPicker({
   );
   return (
     <div className="delivery-photo-picker">
-      <input ref={input} className={batch ? "batch-proof-file" : "delivery-proof-file"}
-        type="file" hidden accept="image/*" capture="environment" multiple
-        disabled={locked || draft.photos.length >= maxPhotos}
-        onChange={(event) => {
-          const files = Array.from(event.currentTarget.files || []);
-          event.currentTarget.value = "";
-          void draft.add(files);
-        }} />
       <div className="delivery-photo-picker-heading">
-        <Button type="button" variant="secondary"
+        <NativeFilePicker
+          className="btn secondary"
+          inputClassName={batch ? "batch-proof-file" : "delivery-proof-file"}
+          label={pickerLabel}
+          accept="image/*"
+          multiple
           disabled={locked || draft.photos.length >= maxPhotos}
-          onClick={() => input.current?.click()}>
+          onFiles={(files) => void draft.add(Array.from(files))}
+        >
           <Camera size={18} aria-hidden="true" />
-          {draft.photos.length ? "添加照片" : "拍照或选择照片"}
-        </Button>
+          {pickerLabel}
+        </NativeFilePicker>
         <span aria-label={`已选择 ${draft.photos.length} 张，最多 ${maxPhotos} 张`}>
           {draft.photos.length} / {maxPhotos} 张
         </span>

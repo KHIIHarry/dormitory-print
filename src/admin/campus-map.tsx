@@ -23,6 +23,7 @@ import {
   Panel,
 } from "../components/ui";
 import { CampusMap } from "../components/campus-map";
+import { NativeFilePicker } from "../components/native-file-picker";
 import { useDelayedBusy } from "../components/feedback";
 import { NumberInput } from "../components/number-input";
 import {
@@ -105,7 +106,6 @@ export function CampusMapAdmin() {
   const [publishing, setPublishing] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  const input = useRef<HTMLInputElement>(null);
   const mapUpload = useRef(new AssetUpload(getIdentityGeneration));
   const [mapUploadState, setMapUploadState] = useState<AssetUploadState>({
     busy: false,
@@ -544,18 +544,6 @@ export function CampusMapAdmin() {
 
       {selectedCampus && (
         <>
-          <input
-            hidden
-            ref={input}
-            type="file"
-            accept="image/*,.svg"
-            disabled={mapUploadState.busy}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (file) void uploadMap(file);
-            }}
-          />
           <div className="map-editor-grid">
             <Panel className="map-editor-main">
               <div className="panel-heading">
@@ -582,14 +570,16 @@ export function CampusMapAdmin() {
               <div className="map-editor-caption">
                 <span>点击空白处添加点位，拖动点位调整位置；坐标为底图内比例。</span>
                 <div className="button-row">
-                  <Button
-                    variant="secondary"
+                  <NativeFilePicker
+                    className="btn secondary"
+                    label="更换底图"
+                    accept="image/*,.svg"
                     disabled={mapUploadState.busy}
-                    onClick={() => input.current?.click()}
+                    onFiles={(files) => void uploadMap(files[0])}
                   >
-                    <Upload size={15} />
+                    <Upload size={15} aria-hidden="true" />
                     {uploadHint ? "正在上传…" : "更换底图"}
-                  </Button>
+                  </NativeFilePicker>
                   <Button
                     onClick={() => {
                       setMapIssue("");

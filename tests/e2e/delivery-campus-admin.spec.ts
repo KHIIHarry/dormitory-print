@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openFilePicker, requireDirectFilePicker } from "./native-file-picker";
 
 async function fixture(
   page: import("@playwright/test").Page,
@@ -272,6 +273,7 @@ test("campus filter has a usable control and clear spacing above compact slot ro
 });
 
 test("Excel 导入校验、预览并确认新增配送时段", async ({ page, browserName }, info) => {
+  await requireDirectFilePicker(page);
   await fixture(page, "slots");
   await page.locator("#root").evaluate((root) => root.classList.add("admin-content"));
   const mediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -377,14 +379,15 @@ test("Excel 导入校验、预览并确认新增配送时段", async ({ page, br
   await expect(analyze).toBeDisabled();
   expect(previews).toBe(0);
 
-  await input.setInputFiles({ name: filename, mimeType: mediaType, buffer: Buffer.from("first workbook") });
+  const chooser = await openFilePicker(page, dialog.locator(".file-dropzone"));
+  await chooser.setFiles({ name: filename, mimeType: mediaType, buffer: Buffer.from("first workbook") });
   await analyze.click();
   await expect(dialog.getByRole("alert")).toContainText("第 2 行");
   await expect(dialog.getByRole("alert")).toContainText("校区不存在");
   await expect(confirm).toHaveCount(0);
   expect(commitKeys).toHaveLength(0);
 
-  await dialog.getByRole("button", { name: /点击或拖放以更换/ }).evaluate((target, { filename, mediaType }) => {
+  await dialog.locator(".file-dropzone").evaluate((target, { filename, mediaType }) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File(["updated workbook"], filename, { type: mediaType }));
     target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));

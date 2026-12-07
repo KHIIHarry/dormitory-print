@@ -14,14 +14,10 @@
   letter-spacing: normal;
 }
 
-.file-dropzone:hover:not(:disabled),
+.file-dropzone:hover:not(:has(input:disabled)),
 .file-dropzone.dragging {
   border-color: var(--primary);
   background: var(--cream);
-}
-
-.file-dropzone:disabled {
-  opacity: 0.65;
 }
 
 .file-dropzone-icon {
