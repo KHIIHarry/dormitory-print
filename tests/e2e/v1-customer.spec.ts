@@ -2368,6 +2368,9 @@ test("one physical sheet allows paperclips but disables staples", async ({ page 
   await expect(none).toBeEnabled();
   await expect(corner).toBeDisabled();
   await expect(side).toBeDisabled();
+  await expect(none).toContainText("保持散页");
+  await expect(corner).toContainText("¥1.00 / 册");
+  await expect(side).toContainText("¥1.50 / 册");
   await expect(paperclip).toBeEnabled();
   await expect(section.getByText("每份只有 1 张纸，无法使用订书钉。")).toBeVisible();
   await paperclip.click();

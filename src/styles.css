@@ -4632,7 +4632,7 @@ select.campus-filter:focus {
 }
 .binding-task-body > .binding-card {
   width: 117px;
-  flex-shrink: 0;
+  flex: 0 0 auto;
 }
 .binding-task-body > div {
   flex: 1;

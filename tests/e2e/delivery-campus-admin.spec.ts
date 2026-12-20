@@ -1469,6 +1469,10 @@ test("binding cards show original filenames and file counts without duplicate or
   await expect(list.locator(".badge")).toHaveText([
     "待装订", "待生产完成", "待生产完成", "已完成",
   ]);
+  await expect(list.locator(".binding-card")).toHaveText([
+    "左上角单钉", "左侧双钉", "左上角单钉", "左上角单钉",
+  ]);
+  await expect(list.getByRole("button", { name: /左上角单钉|左侧双钉/ })).toHaveCount(0);
   await expect(
     list.getByText("实验报告（终稿）.docx", { exact: true }),
   ).toBeVisible();
@@ -1495,13 +1499,16 @@ test("binding cards show original filenames and file counts without duplicate or
       const textBox = text.getBoundingClientRect();
       const facts = Array.from(card.querySelectorAll(".production-file-counts > div"), (fact) => fact.getBoundingClientRect());
       const pickup = card.querySelector(".order-pickup-line strong")!.getBoundingClientRect();
+      const binding = card.querySelector(".binding-card")!.getBoundingClientRect();
+      const label = card.querySelector(".binding-card > strong")!.getBoundingClientRect();
       return {
         pageWidth: document.documentElement.scrollWidth,
         offset: scrollX,
         contentLeft: content.left + parseFloat(style.paddingLeft),
         contentRight: content.right - parseFloat(style.paddingRight),
-        textLeft: Math.min(textBox.left, ...facts.map((fact) => fact.left)),
-        textRight: Math.max(textBox.right, ...facts.map((fact) => fact.right)),
+        textLeft: Math.min(textBox.left, binding.left, ...facts.map((fact) => fact.left)),
+        textRight: Math.max(textBox.right, binding.right, ...facts.map((fact) => fact.right)),
+        bindingLabelFits: label.left >= binding.left && label.right <= binding.right,
         overlapsPickup: textBox.top < pickup.bottom && textBox.bottom > pickup.top && textBox.left < pickup.right + 4,
         buttonHeight: card.querySelector(".binding-task-body > .btn")!.getBoundingClientRect().height,
       };
@@ -1510,6 +1517,7 @@ test("binding cards show original filenames and file counts without duplicate or
     expect(bounds.offset).toBe(0);
     expect(bounds.textLeft).toBeGreaterThanOrEqual(bounds.contentLeft - 1);
     expect(bounds.textRight).toBeLessThanOrEqual(bounds.contentRight + 1);
+    expect(bounds.bindingLabelFits).toBe(true);
     expect(bounds.overlapsPickup).toBe(false);
     expect(bounds.buttonHeight).toBeGreaterThanOrEqual(44);
     if (width === 390 || width === 1440)

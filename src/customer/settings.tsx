@@ -55,16 +55,15 @@ export function BindingCard({
   type: string;
   label: string;
   selected: boolean;
-  onClick: () => void;
+  onClick?: () => void;
   disabled?: boolean;
   price?: number | null;
 }) {
+  const Card = onClick ? "button" : "div";
   return (
-    <button
+    <Card
       className={`binding-card ${selected ? "selected" : ""}`}
-      disabled={disabled}
-      aria-pressed={selected}
-      onClick={onClick}
+      {...(onClick ? { disabled, "aria-pressed": selected, onClick } : {})}
     >
       <div className={`binding-paper ${type.toLowerCase()}`}>
         <i />
@@ -80,19 +79,21 @@ export function BindingCard({
         ) : null}
       </div>
       <strong>{label}</strong>
-      <small>
-        {type === "NONE"
-          ? "保持散页"
-          : price !== null && price !== undefined
-            ? `${money(price)} / 册`
-            : "服务尚未配置"}
-      </small>
+      {onClick && (
+        <small>
+          {type === "NONE"
+            ? "保持散页"
+            : price !== null && price !== undefined
+              ? `${money(price)} / 册`
+              : "服务尚未配置"}
+        </small>
+      )}
       {selected && (
         <span className="selection-tick">
           <Check size={12} />
         </span>
       )}
-    </button>
+    </Card>
   );
 }
 function SegmentEditor({

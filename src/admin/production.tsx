@@ -780,7 +780,6 @@ function DemoBindingCenter() {
                   type={f.bindingType}
                   label={f.bindingType === "CORNER" ? "左上角单钉" : "左侧双钉"}
                   selected
-                  onClick={() => {}}
                 />
               )}
               <div>
@@ -2285,7 +2284,6 @@ function ServerBindingCenter() {
                       task.bindingType === "CORNER" ? "左上角单钉" : "左侧双钉"
                     }
                     selected
-                    onClick={() => {}}
                   />
                 )}
                 <div>
