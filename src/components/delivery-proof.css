@@ -55,7 +55,7 @@
 .delivery-proof-photo-action {
   position: absolute;
   right: 12px;
-  bottom: 12px;
+  top: 12px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -161,17 +161,16 @@
 .delivery-proof-note {
   white-space: pre-wrap;
 }
-.delivery-proof-enlarged {
-  min-width: 0;
-  background: var(--cream);
-  border-radius: 12px;
+.modal.wide.delivery-proof-dialog {
+  width: fit-content;
+  min-width: min(100%, 380px);
+  max-width: min(100%, 880px);
 }
 .delivery-proof-enlarged img {
   display: block;
-  width: 100%;
-  max-height: 70dvh;
-  object-fit: contain;
-  border-radius: inherit;
+  max-height: max(100px, 90dvh - 200px);
+  margin-inline: auto;
+  border-radius: 12px;
 }
 .modal:has(> .delivery-proof-enlarged) > header .icon-btn {
   width: 44px;
@@ -193,4 +192,44 @@
 }
 .delivery-proof-gallery:has(> :nth-child(2)) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+}
+
+.delivery-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 16px;
+}
+.delivery-receipt strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 500;
+}
+.delivery-receipt small {
+  display: block;
+  margin-top: 4px;
+  color: #78695e;
+  font: 12px/1.5 ui-monospace, monospace;
+}
+.modal.delivery-proof-dialog .delivery-receipt a {
+  min-height: 44px;
+  padding: 10px 12px;
+  gap: 6px;
+  font-size: 13px;
+}
+@media (max-width: 480px) {
+  .modal.delivery-proof-dialog {
+    padding: 12px;
+  }
+  .delivery-proof-enlarged img {
+    max-height: max(100px, 88dvh - 152px);
+  }
+  .modal.delivery-proof-dialog > header {
+    margin: 0 0 10px 4px;
+  }
 }

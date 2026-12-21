@@ -654,8 +654,10 @@ def test_slot_window_edit_is_locked_after_an_order_exists(db, api, client, act_a
 def test_admin_slot_edit_constraints_follow_automatic_batch_and_legacy_rules(
         db, api, client, act_as, staff_factory):
     from app.core import Actor
+    from app.delivery_schemas import SHANGHAI
 
-    world = make_world(db)
+    # Start tomorrow around noon so this two-hour fixture never spans midnight.
+    world = make_world(db, offset_hours=24 + 12 - utcnow().astimezone(SHANGHAI).hour)
     slot = world.slot
     staff = act_as(staff_factory(role='ADMIN', capabilities=['delivery.manage', 'payment.manage']))
     db.commit()

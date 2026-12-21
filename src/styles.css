@@ -3578,26 +3578,9 @@ button.map-hotspot {
   line-height: 1.8;
   margin: 8px 0 0;
 }
-.proof-image {
-  border-radius: 10px;
-  max-height: 300px;
-  object-fit: cover;
-  width: 100%;
+.order-delivery-proof .delivery-proof-gallery {
+  max-width: 520px;
   margin-bottom: 15px;
-}
-.order-proof-gallery {
-  display: grid;
-  min-width: 0;
-  gap: 10px;
-}
-.order-proof-gallery:has(> :nth-child(2)) {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
-}
-.order-delivery-proof .proof-image {
-  display: block;
-  width: auto;
-  max-width: 100%;
-  object-fit: contain;
 }
 .order-proof-placement {
   display: flex;

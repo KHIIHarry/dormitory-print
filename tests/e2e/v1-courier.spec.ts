@@ -430,17 +430,17 @@ async function boot(page: Page, state: CourierState) {
           if (options.audio !== false || !facing || typeof facing !== "object" || !("ideal" in facing) || facing.ideal !== "environment")
             throw new Error("Expected rear camera without audio");
           const canvas = document.createElement("canvas");
-          canvas.width = 480;
-          canvas.height = 640;
+          canvas.width = 540;
+          canvas.height = 960;
           const ctx = canvas.getContext("2d")!;
           const stream = canvas.captureStream(12);
           const track = stream.getVideoTracks()[0];
           tracks.push(track);
           const draw = () => {
             ctx.fillStyle = "#464039";
-            ctx.fillRect(0, 0, 480, 640);
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
             ctx.fillStyle = "#ebe2d8";
-            ctx.fillRect(76, 100, 328, 440);
+            ctx.fillRect(76, 100, canvas.width - 152, canvas.height - 200);
           };
           draw();
           const timer = setInterval(() => {
@@ -755,28 +755,36 @@ test("camera-only proof supports retaking and cancelling without uploading", asy
   const shutter = dialog.getByRole("button", { name: "拍摄", exact: true });
   await expect(shutter).toBeEnabled();
   await expect.poll(() => dialog.locator("video").evaluate((v) => v.currentTime)).toBeGreaterThan(0);
-  for (const width of [320, 375, 390, 430, 768, 1440]) {
-    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
-    const fits = await dialog.evaluate((box) => {
-      const bounds = box.getBoundingClientRect();
-      const style = getComputedStyle(box);
-      const left = bounds.left + parseFloat(style.paddingLeft);
-      const right = bounds.right - parseFloat(style.paddingRight);
-      return document.documentElement.scrollWidth <= innerWidth + 1 && scrollX === 0 &&
-        [...box.querySelectorAll("button, video")].every((el) => {
-          const rect = el.getBoundingClientRect();
-          return rect.left >= left - 1 && rect.right <= right + 1 &&
-            rect.top >= 0 && rect.bottom <= innerHeight && Math.min(rect.width, rect.height) >= 44;
-        });
-    });
-    expect(fits, String(width)).toBe(true);
-    await page.screenshot({ path: info.outputPath(`camera-${width}.png`), scale: "css" });
+  for (const phase of ["live", "review"]) {
+    if (phase === "review") {
+      await shutter.click();
+      await expect(dialog.getByRole("button", { name: "使用照片" })).toBeEnabled();
+      expect(await activeCameras(page)).toBe(0);
+    }
+    for (const width of [320, 375, 390, 430, 768, 1440]) {
+      await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+      const geometry = await dialog.evaluate((box) => {
+        const bounds = box.getBoundingClientRect();
+        const style = getComputedStyle(box);
+        const left = bounds.left + parseFloat(style.paddingLeft);
+        const right = bounds.right - parseFloat(style.paddingRight);
+        const media = box.querySelector("video, canvas:not([hidden])")!;
+        const frame = media.getBoundingClientRect();
+        const fits = document.documentElement.scrollWidth <= innerWidth + 1 && scrollX === 0 &&
+          box.scrollHeight <= box.clientHeight + 1 &&
+          [media, ...box.querySelectorAll("button")].every((el) => {
+            const rect = el.getBoundingClientRect();
+            return rect.left >= left - 1 && rect.right <= right + 1 &&
+              rect.top >= 0 && rect.bottom <= innerHeight && Math.min(rect.width, rect.height) >= 44;
+          });
+        return { fits, width: frame.width, height: frame.height };
+      });
+      expect(geometry.fits, `${phase} at ${width}`).toBe(true);
+      expect(Math.abs(geometry.width - geometry.height * 9 / 16)).toBeLessThan(1);
+      expect(geometry.width).toBeGreaterThanOrEqual(Math.min(width - 52, width === 320 ? 220 : 360));
+      await dialog.screenshot({ path: info.outputPath(`camera-${phase}-${width}.png`), scale: "css" });
+    }
   }
-  await page.setViewportSize({ width: 320, height: 568 });
-  await shutter.click();
-  await expect(dialog.getByRole("button", { name: "使用照片" })).toBeEnabled();
-  expect(await activeCameras(page)).toBe(0);
-  await page.screenshot({ path: info.outputPath("review.png"), scale: "css" });
   await dialog.getByRole("button", { name: "重拍" }).click();
   await expect(shutter).toBeEnabled();
   await dialog.getByRole("button", { name: "关闭" }).click();
@@ -1224,7 +1232,7 @@ test("courier identity icons are shared, inert and update after account associat
   );
 });
 
-test("offline capture is retained across reload and retries the saved photo", async ({ page }, info) => {
+test("offline capture automatically resumes with the original shutter time", async ({ page }, info) => {
   const state = initialState("DELIVERING");
   await boot(page, state);
   await page.goto(appUrl("/courier/orders/ORD-1/proof"));
@@ -1235,16 +1243,19 @@ test("offline capture is retained across reload and retries the saved photo", as
   const retry = page.getByRole("button", { name: "重新上传第 1 张照片" });
   await expect(panel.getByRole("button", { name: "现场拍照" })).toBeEnabled();
   await page.context().setOffline(true);
-  await takePhoto(page);
-  await expect(panel.getByRole("alert")).toContainText("网络已断开");
+  await panel.getByRole("button", { name: "现场拍照" }).click();
+  const camera = page.getByRole("dialog", { name: "现场拍照" });
+  const shotAt = new Date();
+  await page.clock.setFixedTime(shotAt);
+  await camera.getByRole("button", { name: "拍摄", exact: true }).click();
+  await page.clock.setFixedTime(new Date(shotAt.getTime() + 300000));
+  await camera.getByRole("button", { name: "使用照片" }).click();
+  await expect(panel.getByRole("alert")).toContainText("联网后自动补传");
   await expect(panel.getByAltText("交付照片预览")).toBeVisible();
   await expect(retry).toBeVisible();
   await expect(retry).toHaveText("");
   await expect(page.getByRole("button", { name: "确认资料已送达" })).toBeDisabled();
 
-  await page.context().setOffline(false);
-  await page.reload();
-  await expect(panel.getByRole("alert")).toContainText("网络已断开");
   await expect(retry).toBeEnabled();
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
@@ -1270,7 +1281,14 @@ test("offline capture is retained across reload and retries the saved photo", as
     }
   }
 
-  await retry.click();
+  await page.context().setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(panel.getByText("照片已就绪", { exact: true })).toHaveCount(1);
+  const uploaded = state.calls.filter((call) => call.path === "/assets");
+  expect(uploaded).toHaveLength(1);
+  expect(uploaded[0].body).toContain(shotAt.toISOString());
+  expect(state.calls.some((call) => call.method === "POST" && call.path.endsWith("/proof"))).toBe(false);
+  await page.reload();
   await expect(panel.getByText("照片已就绪", { exact: true })).toHaveCount(1);
   await takePhoto(page);
   await expect(panel.getByText("照片已就绪", { exact: true })).toHaveCount(2);
@@ -1281,6 +1299,55 @@ test("offline capture is retained across reload and retries the saved photo", as
   expect(state.calls.find((call) => call.path === "/courier/orders/ORD-1/proof" && call.method === "POST")?.body).toMatchObject({
     photoAssetId: "asset-1", photoAssetIds: ["asset-1", "asset-2"],
   });
+});
+
+test("offline batch resumes across reload without resending successful photos", async ({ page }) => {
+  const state = initialState("DELIVERING");
+  await boot(page, state);
+  await page.getByRole("button", { name: "批量送达本楼栋" }).click();
+  await takePhoto(page);
+  const ready = page.getByText("照片已就绪", { exact: true });
+  await expect(ready).toHaveCount(1);
+  await page.context().setOffline(true);
+  await takePhoto(page);
+  await takePhoto(page);
+  await expect(page.getByRole("button", { name: "重新上传第 3 张照片" })).toBeVisible();
+  const url = page.url();
+  await page.goto("about:blank");
+  await page.context().setOffline(false);
+  await page.goto(url);
+  await page.getByRole("button", { name: "批量送达本楼栋" }).click();
+  await expect(ready).toHaveCount(3);
+  const uploads = state.calls.filter((call) => call.path === "/assets");
+  expect(uploads).toHaveLength(3);
+  expect(new Set(uploads.map((item) => item.headers["idempotency-key"])).size).toBe(3);
+  expect(state.calls.some((call) => call.path.includes("/delivery-proofs/"))).toBe(false);
+});
+
+test("offline retry stops on a rejected upload and keeps manual retry", async ({ page }) => {
+  const state = initialState("DELIVERING");
+  await boot(page, state);
+  await page.goto(appUrl("/courier/orders/ORD-1/proof"));
+  const attempts: string[] = [];
+  await page.route("**/api/v1/assets", async (route) => {
+    attempts.push(route.request().headers()["idempotency-key"]);
+    if (attempts.length === 1) {
+      await route.fulfill({ status: 403, json: { error: { code: "PHOTO_NOT_IN_SCOPE", message: "配送任务已变更" } } });
+    } else await route.fallback();
+  });
+  await expect(page.getByRole("button", { name: "现场拍照" })).toBeEnabled();
+  await page.context().setOffline(true);
+  await takePhoto(page);
+  await expect(page.getByText(/联网后自动补传/)).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(page.getByText(/配送任务已变更/)).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.reload();
+  await expect(page.getByText(/配送任务已变更/)).toBeVisible();
+  await page.getByRole("button", { name: "重新上传第 1 张照片" }).click();
+  await expect(page.getByText("照片已就绪", { exact: true })).toBeVisible();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toBe(attempts[1]);
 });
 
 test("courier queues keep unfinished priority batches and orders above completed work", async ({

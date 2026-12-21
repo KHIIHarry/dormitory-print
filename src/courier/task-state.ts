@@ -508,13 +508,9 @@ export function formatServerTime(value: string) {
   });
 }
 
-export function normalizeProof(
-  view: DeliveryProofView,
-  photoUrl?: string,
-): Proof {
+export function normalizeProof(view: DeliveryProofView): Proof {
   const position = view.position;
   return {
-    photoUrl,
     photoAssetId: view.photoAssetId || undefined,
     ...(view.photoAssetIds?.length ? { photoAssetIds: view.photoAssetIds } : {}),
     skipPhotoReason: view.skipPhotoReason || undefined,
@@ -547,7 +543,6 @@ export function applyConfirmedOrder<
 >(
   order: T,
   response: SingleProofResponse,
-  photoUrl?: string,
 ): T & {
   status: OrderStatus;
   version: number;
@@ -556,7 +551,7 @@ export function applyConfirmedOrder<
   blockers: { code: string; message: string }[];
   history: { title: string; time: string; description: string }[];
 } {
-  const proof = normalizeProof(response.proof, photoUrl);
+  const proof = normalizeProof(response.proof);
   return {
     ...order,
     status: response.order.status as OrderStatus,

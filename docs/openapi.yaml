@@ -3134,6 +3134,19 @@
             ],
             "title": "Deliveryassignmentid"
           },
+          "deviceCapturedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "交付照片的设备拍摄时间，需包含时区，仅作参考",
+            "title": "Devicecapturedat"
+          },
           "excelOptions": {
             "anyOf": [
               {

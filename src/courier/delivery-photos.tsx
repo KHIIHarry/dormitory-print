@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Image as ImageIcon, RotateCcw, X } from "lucide-react";
 import { DeliveryCamera } from "./delivery-camera";
 import { Notice } from "../components/ui";
-import { DEMO, request } from "../lib/api";
+import { ApiError, DEMO, isUncertainSubmission, request } from "../lib/api";
 import { loadPhotoDraft, savePhotoDraft, type DraftPhoto } from "./delivery-photo-cache";
 import { photoTransfer, submissionErrorText } from "./task-state";
 import "./delivery-photos.css";
@@ -10,12 +10,13 @@ import "./delivery-photos.css";
 const maxPhotos = 5;
 type PhotoDraft = { scope: string | null; photos: DraftPhoto[]; loaded: boolean };
 
-export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
+export function useDeliveryPhotos(scope: string | null, assignmentId: string, enabled: boolean) {
   const [draft, setDraft] = useState<PhotoDraft>({ scope: null, photos: [], loaded: false });
   const latest = useRef(draft);
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const running = useRef(new Map<string, AbortController>());
+  const reconnect = useRef(0);
   const [transfers, setTransfers] = useState<Record<string, string>>({});
   const [cacheWarning, setCacheWarning] = useState(false);
 
@@ -61,6 +62,7 @@ export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
   const upload = async (photo: DraftPhoto) => {
     if (!scope || !assignmentId || currentScope.current !== scope || running.current.has(photo.id)) return;
     const controller = new AbortController();
+    const startedAt = reconnect.current;
     running.current.set(photo.id, controller);
     const active = () => !controller.signal.aborted && currentScope.current === scope;
     const entry = {
@@ -70,6 +72,7 @@ export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
       assetId: undefined,
       url: undefined,
       error: undefined,
+      autoRetry: undefined,
     };
     const progress = (label: string) => {
       if (active()) setTransfers((current) => ({ ...current, [photo.id]: label }));
@@ -86,6 +89,7 @@ export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
       form.append("file", entry.file);
       form.append("purpose", "DELIVERY_PROOF");
       form.append("deliveryAssignmentId", assignmentId);
+      if (entry.deviceCapturedAt) form.append("deviceCapturedAt", entry.deviceCapturedAt);
       const asset = await request<{ assetId: string; url?: string }>("/assets", {
         method: "POST",
         body: form,
@@ -97,11 +101,18 @@ export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
       if (!asset.assetId) throw new Error("未收到照片上传结果");
       if (active()) await replace({ ...entry, assetId: asset.assetId, url: asset.url });
     } catch (cause) {
-      if (active()) await replace({ ...entry, error: submissionErrorText(cause) });
+      if (active()) {
+        const offline = cause instanceof ApiError && cause.code === "OFFLINE";
+        const autoRetry = offline || isUncertainSubmission(cause);
+        const error = offline ? "网络已断开，联网后自动补传。" : submissionErrorText(cause);
+        await replace({ ...entry, error, autoRetry });
+      }
     } finally {
       if (running.current.get(photo.id) === controller) {
         running.current.delete(photo.id);
         if (active()) setTransfers(({ [photo.id]: _, ...current }) => current);
+        // A reconnect can arrive while XHR or the IndexedDB write is still settling.
+        if (active() && startedAt !== reconnect.current) resume();
       }
     }
   };
@@ -114,6 +125,7 @@ export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
       uploadKey: crypto.randomUUID(),
       assignmentId,
       file,
+      deviceCapturedAt: new Date(file.lastModified).toISOString(),
     };
     setTransfers((current) => ({ ...current, [photo.id]: "等待上传…" }));
     await save([...latest.current.photos, photo], [photo]);
@@ -141,6 +153,34 @@ export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
 
   const photos = draft.scope === scope ? draft.photos : [];
   const loaded = draft.scope === scope && draft.loaded;
+  const resume = useEffectEvent(() => {
+    if (!enabled || !loaded || !scope || !assignmentId || !navigator.onLine ||
+        latest.current.scope !== scope || currentScope.current !== scope) return;
+    for (const photo of latest.current.photos) {
+      if (!photo.assetId && photo.assignmentId === assignmentId && photo.autoRetry !== false) {
+        void upload(photo);
+      }
+    }
+  });
+  useEffect(() => {
+    if (!enabled || !loaded || !scope || !assignmentId) return;
+    const online = () => {
+      reconnect.current++;
+      resume();
+    };
+    const visible = () => {
+      if (!document.hidden) resume();
+    };
+    resume();
+    window.addEventListener("online", online);
+    window.addEventListener("pageshow", visible);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      window.removeEventListener("online", online);
+      window.removeEventListener("pageshow", visible);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [enabled, loaded, scope, assignmentId]);
   const ready = photos.flatMap((photo) =>
     photo.assetId && photo.assignmentId === assignmentId
       ? [{ ...photo, assetId: photo.assetId }] : [],

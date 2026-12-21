@@ -16,7 +16,6 @@ from app.delivery import _lock_order_delivery, batch_start, courier_proof, refre
 from app.delivery_schemas import BatchVersionInput, DeliveryProofInput, PositionInput
 from app.models import (
     Account,
-    Asset,
     AuthSession,
     BusinessException,
     ConfigSection,
@@ -32,6 +31,7 @@ from app.models import (
     utcnow,
 )
 from tests.test_delivery import (
+    _proof_asset,
     default_delivery_start,
     add_orders,
     create_batch,
@@ -70,25 +70,6 @@ def _customer_client(client_factory, db, account):
     client.cookies.set('dormprint_account_session', token)
     client.account = account
     return client
-
-
-def _proof_asset(db, courier, assignment, *, purpose='DELIVERY_PROOF', owner=None,
-                 anchor=True, key=None):
-    from app.media import _root
-
-    key = key or f'proof/{uuid4().hex}.jpg'
-    path = _root() / key
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b'\xff\xd8\xff\xe0' + b'0' * 64)
-    asset = Asset(purpose=purpose, assignment_id=assignment.id if anchor else None,
-                  staff_id=owner or courier.id, name=f'proof-{uuid4().hex}.jpg',
-                  mime='image/jpeg', size=path.stat().st_size, sha256='9' * 64,
-                  storage_key=key, status='READY',
-                  data={'kind': 'JPEG', 'intakeValidated': True,
-                        'uploadedAt': utcnow().isoformat()})
-    db.add(asset)
-    db.commit()
-    return asset
 
 
 def _batch(db, api, admin_client, courier, orders, *, building_name='一号楼'):
@@ -400,6 +381,7 @@ def test_shared_proof_asset_stays_in_trash_guard_until_all_proof_refs_close(
     body['photoAssetIds'] = [photo.id, extra.id]
     assert _post(api, client, batch, body).status_code == 200
 
+    db.refresh(extra)
     denied = api(admin_client, '/admin/trash', {
         'targetType': 'ASSET', 'targetId': extra.id,
         'expectedVersion': extra.version, 'reason': '清理测试照片',

@@ -772,6 +772,48 @@ for (const scenario of [
   });
 }
 
+test("客户查看带编号的交付照片并保存服务器返回的原文件", async ({ page }, info) => {
+  const photoUrl = "/api/v1/assets/signed-photo/content";
+  await installApi(page, { order: orderFixture({
+    status: "DELIVERED",
+    proof: { photoUrl, deliveredAt: "2026-10-30T11:10:00Z", placementNote: "门厅" },
+  }) });
+  const jpeg = await page.screenshot({ type: "jpeg", clip: { x: 0, y: 0, width: 300, height: 420 } });
+  await page.route("**" + photoUrl, (route) => route.fulfill({
+    body: jpeg, contentType: "image/jpeg", headers: { "X-Delivery-Receipt": "DP-0123456789ABCDEF" },
+  }));
+  await page.goto(appUrl("/u/orders/ORD-1"));
+  await page.getByRole("button", { name: "查看交付照片大图" }).click();
+  const dialog = page.getByRole("dialog", { name: "交付照片" });
+  await expect(dialog.getByText("服务端校验通过")).toBeVisible();
+  await expect(dialog.getByText("DP-0123456789ABCDEF")).toBeVisible();
+  const save = dialog.getByRole("link", { name: "保存凭证" });
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+    await expect(save).toBeInViewport();
+    expect(await dialog.evaluate((box) => {
+      const style = getComputedStyle(box);
+      const b = box.getBoundingClientRect();
+      const left = b.left + parseFloat(style.paddingLeft);
+      const right = b.right - parseFloat(style.paddingRight);
+      return document.documentElement.scrollWidth <= innerWidth + 1 && scrollX === 0 &&
+        [...box.querySelectorAll("img,button,a,strong,small")].every((el) => {
+          const r = el.getBoundingClientRect();
+          return r.left >= left-1 && r.right <= right+1 &&
+            (!el.matches("a,button") || Math.min(r.width, r.height) >= 44);
+        });
+    })).toBe(true);
+    await dialog.screenshot({ path: info.outputPath(`receipt-${width}.png`), scale: "css" });
+  }
+  const downloaded = page.waitForEvent("download");
+  await save.click();
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe("DP-0123456789ABCDEF.jpg");
+  const chunks: Buffer[] = [];
+  for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+  expect(Buffer.concat(chunks).equals(jpeg)).toBe(true);
+});
+
 test("guest order access notice keeps its position when payment is prioritized", async ({
   page,
 }, info) => {

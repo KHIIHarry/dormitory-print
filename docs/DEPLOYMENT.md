@@ -276,6 +276,25 @@ docker compose -f deploy/compose.yaml --env-file deploy/.env down
 
 `ce72aa117014`（游客订单与账号归属）的 downgrade 有额外破坏性：若存在 `orders.owner_account_id IS NOT NULL` 且与 `principals.account_id` 不一致的订单归属，迁移会直接 `RuntimeError`，要求使用部署前备份恢复，不会删除这类归属列；即使没有这种不一致，成功 downgrade 也会先撤销全部 `order_access_grants`（`revoked_at` 置位、`encrypted_token` 清空）和全部 `kind='ORDER_ACCESS'` 的 `auth_sessions`，再删除归属列/索引。因此上线后已有新账号归属或需要保留游客链接时，应前向修复，不要降级；只有确认没有新归属且接受所有游客链接/会话失效时，才可回退代码。
 
+### 交付照片验真
+
+新交付的照片由服务端核对上传签名后，绑定订单、配送任务、地点快照和确认送达时间。授权查看时，服务端复核原件与交付记录，生成带水印和文件签名的 JPEG。同批共用的照片共享凭证编号。
+
+水印使用订单校区、楼栋和北京时间。「设备拍摄」取自按下快门时的手机时钟，随原图一并签名，供核对离线补传前后的时间差。「服务器确认」是服务器确认送达的时间，订单履约以此为准。签名不能证明拍摄现场或设备时钟的准确性。旧版本没有上传拍摄时间时，仅显示确认送达时间。
+
+断网时请保留浏览器数据。在原设备和浏览器中打开同一配送员的交付页，或重新展开对应楼栋的批量送达面板，恢复联网后会自动补传该任务未成功的照片。若看到草稿保存失败的提示，请留在当前页。关闭页面后不会在后台传输。照片就绪后仍须手动确认送达，定位超时需重新获取。
+
+在大图中点「保存凭证」，在与签发站点使用相同 `DORMPRINT_SECRET_KEY` 的受信任后端环境运行以下命令。请勿向客户或配送员提供密钥。
+
+```bash
+cd backend
+.venv/bin/python -m app.cli verify-delivery-photo --file /path/to/receipt.jpg
+```
+
+校验通过后，还需将输出的 `DP-` 编号与在线订单大图核对，避免误用其他订单的真实照片。退出码 0 表示文件完整，1 表示校验失败，2 表示无法读取文件或命令参数有误。截图、压缩转发或去除元数据的副本无法验真。
+
+升级时保留原主密钥，所有后端实例使用同一密钥。已完成的历史交付照片按原权限查看，不补签。升级前已上传但尚未确认送达的照片需移除并重新拍摄。
+
 ## PDF 预览脚本与 MIME 类型
 
 PDF.js 的工作线程及浏览器回退加载都要求脚本以 JavaScript 类型响应。若 `.mjs` 被静态服务器当成 `application/octet-stream`，会出现 `Setting up fake worker failed` 或 `Failed to fetch dynamically imported module`，即使脚本请求返回 200 也不能预览。

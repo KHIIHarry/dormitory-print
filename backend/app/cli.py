@@ -59,6 +59,8 @@ def main():
     init.add_argument('--username',required=True)
     init.add_argument('--email',required=True,help='超级管理员基础客户账号邮箱，须由部署负责人核验')
     init.add_argument('--password-stdin',action='store_true')
+    verify=sub.add_parser('verify-delivery-photo', help='核验下载的交付凭证原图是否完整')
+    verify.add_argument('--file', required=True, type=Path)
     sub.add_parser('doctor')
     sub.add_parser('maintenance')
     sub.add_parser('work-once')
@@ -68,6 +70,19 @@ def main():
     campus_apply.add_argument('--manifest',required=True,type=Path)
     campus_apply.add_argument('--admin-id',required=True,help='记录本次核对的有效调度管理员 ID')
     args=parser.parse_args()
+    if args.command == 'verify-delivery-photo':
+        from .delivery_watermark import verify_export
+        try:
+            with args.file.open('rb') as photo:
+                receipt = verify_export(photo.read(16 * 1024 * 1024))
+                if photo.read(1):
+                    receipt = None
+        except OSError:
+            parser.exit(2, '无法读取照片文件。\n')
+        if not receipt:
+            parser.exit(1, '校验未通过。请使用本站签发的原始 JPEG 文件，截图或压缩副本无法核验。\n')
+        print(f'文件校验通过，请与订单中的凭证编号 DP-{receipt} 核对。')
+        return
     db.configure()
     if args.command=='migrate':migrate()
     elif args.command=='init-admin':

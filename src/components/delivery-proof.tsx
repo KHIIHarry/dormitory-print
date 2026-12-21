@@ -1,20 +1,80 @@
-import { useState } from "react";
-import { ImageOff, Maximize2, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  Download,
+  ImageOff,
+  Maximize2,
+  RefreshCw,
+  ShieldCheck,
+} from "lucide-react";
 import { formatDisplayTime } from "../lib/display-format";
 import type { Proof } from "../lib/types";
 import { Button, Modal, Panel } from "./ui";
 import "./delivery-proof.css";
 
 function ProofPhoto({ src, line }: { src: string; line?: number }) {
-  const previewLabel = line ? `查看第 ${line} 张交付照片大图` : "查看交付照片大图";
+  const previewLabel = line
+    ? `查看第 ${line} 张交付照片大图`
+    : "查看交付照片大图";
   const [status, setStatus] = useState<"loading" | "ready" | "failed">(
     "loading",
   );
   const [attempt, setAttempt] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  const source = attempt
-    ? `${src}${src.includes("?") ? "&" : "?"}proofRetry=${attempt}`
-    : src;
+  const [photo, setPhoto] = useState<{ url: string; receipt?: string }>();
+  const [invalid, setInvalid] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let url: string | undefined;
+    const clear = () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+    const invalidate = () => {
+      clear();
+      setExpanded(false);
+      setPhoto(undefined);
+      setStatus("failed");
+    };
+    window.addEventListener("dormprint:identity", invalidate);
+    async function load() {
+      const response = await fetch(src, {
+        signal,
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+      });
+      if (!response.ok) {
+        if (response.status === 409) {
+          const body = await response.json();
+          if (!signal.aborted)
+            setInvalid(body.error?.code === "PROOF_INTEGRITY_FAILED");
+        }
+        throw new Error("交付照片读取失败");
+      }
+      const blob = await response.blob();
+      if (!blob.type.startsWith("image/"))
+        throw new Error("交付照片格式不正确");
+      if (signal.aborted) return;
+      // Display and download the same bytes. Historical photos have no receipt.
+      const code = response.headers.get("X-Delivery-Receipt") || "";
+      const receipt =
+        blob.type === "image/jpeg" &&
+        /^DP-[A-F0-9]{16}$/.test(code) &&
+        new URL(response.url).origin === location.origin
+          ? code
+          : undefined;
+      url = URL.createObjectURL(blob);
+      setPhoto({ url, receipt });
+    }
+    void load().catch(() => {
+      if (!signal.aborted) setStatus("failed");
+    });
+    return () => {
+      clear();
+      window.removeEventListener("dormprint:identity", invalidate);
+    };
+  }, [src, attempt]);
   return (
     <div className="delivery-proof-photo">
       <div
@@ -35,16 +95,18 @@ function ProofPhoto({ src, line }: { src: string; line?: number }) {
             setExpanded(true);
           }}
         >
-          <img
-            src={source}
-            alt="资料实际交付照片"
-            referrerPolicy="no-referrer"
-            onLoad={() => setStatus("ready")}
-            onError={() => {
-              setStatus("failed");
-              setExpanded(false);
-            }}
-          />
+          {photo && (
+            <img
+              src={photo.url}
+              alt="资料实际交付照片"
+              referrerPolicy="no-referrer"
+              onLoad={() => setStatus("ready")}
+              onError={() => {
+                setStatus("failed");
+                setExpanded(false);
+              }}
+            />
+          )}
           {status === "ready" && (
             <span className="delivery-proof-photo-action">
               <Maximize2 size={16} aria-hidden="true" />
@@ -60,13 +122,19 @@ function ProofPhoto({ src, line }: { src: string; line?: number }) {
         {status === "failed" && (
           <div className="delivery-proof-photo-status" role="status">
             <ImageOff size={28} aria-hidden="true" />
-            <strong>交付照片暂时无法查看</strong>
+            <strong>
+              {invalid ? "交付照片校验失败" : "交付照片暂时无法查看"}
+            </strong>
             <p>
-              照片可能已过期或当前账号无权查看，请重新加载或刷新订单后再试。
+              {invalid
+                ? "照片与交付记录不一致，已停止展示。请联系管理员核对。"
+                : "照片可能已过期或当前账号无权查看，请重新加载或刷新订单后再试。"}
             </p>
             <Button
               variant="secondary"
               onClick={() => {
+                setPhoto(undefined);
+                setInvalid(false);
                 setStatus("loading");
                 setAttempt((value) => value + 1);
               }}
@@ -77,11 +145,16 @@ function ProofPhoto({ src, line }: { src: string; line?: number }) {
           </div>
         )}
       </div>
-      {expanded && (
-        <Modal title="交付照片" wide onClose={() => setExpanded(false)}>
+      {expanded && photo && (
+        <Modal
+          title="交付照片"
+          className="delivery-proof-dialog"
+          wide
+          onClose={() => setExpanded(false)}
+        >
           <div className="delivery-proof-enlarged">
             <img
-              src={source}
+              src={photo.url}
               alt="资料实际交付照片大图"
               referrerPolicy="no-referrer"
               onError={() => {
@@ -90,8 +163,41 @@ function ProofPhoto({ src, line }: { src: string; line?: number }) {
               }}
             />
           </div>
+          {photo.receipt && (
+            <div className="delivery-receipt">
+              <div>
+                <strong>
+                  <ShieldCheck size={17} aria-hidden="true" />
+                  服务端校验通过
+                </strong>
+                <small>{photo.receipt}</small>
+              </div>
+              <a
+                className="btn secondary"
+                href={photo.url}
+                download={`${photo.receipt}.jpg`}
+              >
+                <Download size={16} aria-hidden="true" />
+                保存凭证
+              </a>
+            </div>
+          )}
         </Modal>
       )}
+    </div>
+  );
+}
+
+export function DeliveryProofGallery({ photos }: { photos: string[] }) {
+  return (
+    <div className="delivery-proof-gallery">
+      {photos.map((src, index) => (
+        <ProofPhoto
+          key={src}
+          src={src}
+          line={photos.length > 1 ? index + 1 : undefined}
+        />
+      ))}
     </div>
   );
 }
@@ -101,7 +207,8 @@ const proofAssetUrl = (assetId: string) =>
 
 export function proofPhotoSources(proof?: Proof): string[] {
   if (proof?.photoUrls?.length) return proof.photoUrls;
-  if (proof?.photoAssetIds?.length) return proof.photoAssetIds.map(proofAssetUrl);
+  if (proof?.photoAssetIds?.length)
+    return proof.photoAssetIds.map(proofAssetUrl);
   if (proof?.photoUrl) return [proof.photoUrl];
   return proof?.photoAssetId ? [proofAssetUrl(proof.photoAssetId)] : [];
 }
@@ -131,11 +238,7 @@ export function DeliveryProofPanel({
       ) : (
         <div className="delivery-proof-layout">
           {photos.length ? (
-            <div className="delivery-proof-gallery">
-              {photos.map((src, index) => (
-                <ProofPhoto key={src} src={src} line={photos.length > 1 ? index + 1 : undefined} />
-              ))}
-            </div>
+            <DeliveryProofGallery photos={photos} />
           ) : (
             <div className="delivery-proof-photo-exception">
               <ImageOff size={24} aria-hidden="true" />

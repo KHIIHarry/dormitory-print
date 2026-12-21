@@ -28,6 +28,7 @@ from typing import Iterable
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import AwareDatetime
 from sqlalchemy import and_, func, or_, select
 
 from . import pdf_engine
@@ -53,6 +54,7 @@ from .core import (
 )
 from .db import get_db
 from .proof_photos import proof_uses_photo
+from .delivery_watermark import receipt_content, source_mac
 from .models import (
     AccessGrant,
     Account,
@@ -981,6 +983,8 @@ async def create_asset(
     purpose: str = Form(...),
     assignmentId: str | None = Form(default=None),
     deliveryAssignmentId: str | None = Form(default=None),
+    deviceCapturedAt: AwareDatetime | None = Form(
+        default=None, description="交付照片的设备拍摄时间，需包含时区，仅作参考"),
     excelOptions: str | None = Form(default=None),
     db=Depends(get_db),
     actor: Actor = Depends(actor_dep),
@@ -991,6 +995,11 @@ async def create_asset(
     principal_id, staff_id, resolved_assignment = _purpose_target(
         db, actor, purpose, assignmentId or deliveryAssignmentId
     )
+    capture = {}
+    if deviceCapturedAt is not None:
+        if purpose != 'DELIVERY_PROOF' or not 1 < deviceCapturedAt.year < 9999:
+            raise DomainError('INVALID_CAPTURE_TIME', '请检查交付照片的设备拍摄时间', 422)
+        capture['deviceCapturedAt'] = deviceCapturedAt.astimezone(timezone.utc).isoformat()
     services = _services(db)
     if purpose == 'PRINT_SOURCE':
         services = _require_file_processing_open(db)
@@ -1073,10 +1082,13 @@ async def create_asset(
                     'retryable': True,
                     'intakeValidated': True,
                     'uploadedAt': utcnow().isoformat(),
+                    **capture,
                     **({'processedAt': utcnow().isoformat()} if immediately_ready else {}),
                 },
                 expires_at=_expiry_for(purpose, db),
             )
+            if purpose == 'DELIVERY_PROOF':
+                asset.data['proofSourceMac'] = source_mac(asset)
             db.add(asset)
             db.flush()
             enqueue_job(db, 'ASSET', asset.id, f'asset:{asset.id}', {'sha256': sha})
@@ -1101,6 +1113,7 @@ async def create_asset(
             'sha256': sha,
             'mime': file.content_type or '',
             'assignmentId': resolved_assignment,
+            **capture,
             'excelOptions': excel,
         }
         result = idempotent_call(db, actor, request, key, payload, create)
@@ -1507,7 +1520,7 @@ def get_asset(asset_id: str, db=Depends(get_db), actor: Actor = Depends(actor_de
     return ok(_asset_view(asset))
 
 
-def _content_response(asset: Asset, range_header: str | None) -> Response:
+def _content_response(db, asset: Asset, range_header: str | None) -> Response:
     data = asset.data or {}
     proof_photo_pending = (
         asset.purpose == 'DELIVERY_PROOF'
@@ -1522,7 +1535,8 @@ def _content_response(asset: Asset, range_header: str | None) -> Response:
     path = _storage_path(asset.storage_key)
     if not path.is_file():
         raise DomainError('ASSET_BLOB_MISSING', '文件内容不可用，请重新上传', 410)
-    size = path.stat().st_size
+    receipt = receipt_content(db, asset, path) if asset.purpose == 'DELIVERY_PROOF' else None
+    size = len(receipt[0]) if receipt else path.stat().st_size
     start, end, partial = 0, size - 1, False
     if range_header:
         match = re.fullmatch(r'bytes=(\d*)-(\d*)', range_header.strip())
@@ -1568,6 +1582,11 @@ def _content_response(asset: Asset, range_header: str | None) -> Response:
     if partial:
         headers['Content-Range'] = f'bytes {start}-{end}/{size}'
     status = 206 if partial else 200
+    if receipt:
+        jpeg, code = receipt
+        headers.update({'Cache-Control': 'private, no-store', 'X-Delivery-Receipt': 'DP-' + code,
+                        'ETag': f'"{hashlib.sha256(jpeg).hexdigest()}"'})
+        return Response(content=jpeg[start:end + 1], status_code=status, media_type='image/jpeg', headers=headers)
     return StreamingResponse(stream(), status_code=status, media_type=asset.mime, headers=headers)
 
 
@@ -1576,7 +1595,7 @@ def get_asset_content(
     asset_id: str, request: Request, db=Depends(get_db), actor: Actor = Depends(actor_dep)
 ):
     asset = _asset_for_read(db, actor, _resolve_asset_identifier(db, asset_id))
-    return _content_response(asset, request.headers.get('range'))
+    return _content_response(db, asset, request.headers.get('range'))
 
 
 @router.head('/assets/{asset_id}/content')
@@ -1584,7 +1603,7 @@ def head_asset_content(
     asset_id: str, request: Request, db=Depends(get_db), actor: Actor = Depends(actor_dep)
 ):
     asset = _asset_for_read(db, actor, _resolve_asset_identifier(db, asset_id))
-    response = _content_response(asset, request.headers.get('range'))
+    response = _content_response(db, asset, request.headers.get('range'))
     headers = {key: value for key, value in response.headers.items() if key.lower() != 'content-length'}
     headers['Content-Length'] = response.headers.get('content-length', '0')
     return Response(status_code=response.status_code, headers=headers, media_type=asset.mime)

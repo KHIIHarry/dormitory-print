@@ -522,14 +522,8 @@ def test_courier_dto_hides_money_and_files_and_proof_needs_assignment_id(
         assert leaked not in data
     assert data['assignment']['id'] == assignment.id
 
-    photo = Asset(purpose='DELIVERY_PROOF', assignment_id=assignment.id,
-                  staff_id=courier.id, name='proof.jpg', mime='image/jpeg', size=10,
-                  sha256='d' * 64, storage_key=f'proof/{uuid4()}', status='READY')
-    alternate = Asset(purpose='DELIVERY_PROOF', assignment_id=assignment.id,
-                      staff_id=courier.id, name='placement.jpg', mime='image/jpeg', size=10,
-                      sha256='e' * 64, storage_key=f'proof/{uuid4()}', status='READY')
-    db.add_all([photo, alternate])
-    db.commit()
+    photo = _proof_asset(db, courier, assignment)
+    alternate = _proof_asset(db, courier, assignment)
     position = {'latitude': 31.2304, 'longitude': 121.4737, 'accuracyMeters': 12,
                 'capturedAt': (utcnow() - timedelta(seconds=20)).isoformat(),
                 'coordinateSystem': 'WGS84'}
@@ -612,12 +606,7 @@ def test_reassignment_revokes_old_courier_access_and_location_exception_binds_ve
     assert exception['data']['assignmentVersion'] == assignment.version
 
     # A courier can never self-skip location.
-    photo = Asset(purpose='DELIVERY_PROOF', assignment_id=assignment.id,
-                  staff_id=replacement.id, name='proof.jpg', mime='image/jpeg',
-                  size=10, sha256='e' * 64, storage_key=f'proof/{uuid4()}',
-                  status='READY')
-    db.add(photo)
-    db.commit()
+    photo = _proof_asset(db, replacement, assignment)
     denied = api(client, f'/courier/orders/{order.id}/proof', {
         'expectedVersion': current['version'], 'deliveryAssignmentId': assignment.id,
         'photoAssetId': photo.id, 'skipPhotoReason': None, 'position': None,
@@ -1481,12 +1470,26 @@ def test_delivery_pause_blocks_new_batch_start(db, api, client, act_as, staff_fa
     assert db.get(DeliveryBatch, batch['id']).status == 'PUBLISHED'
 
 
-def _proof_asset(db, courier, assignment):
-    asset = Asset(purpose='DELIVERY_PROOF', assignment_id=assignment.id,
-                  staff_id=courier.id, name=f'proof-{uuid4().hex}.jpg',
-                  mime='image/jpeg', size=10, sha256='9' * 64,
-                  storage_key=f'proof/{uuid4()}', status='READY')
+def _proof_asset(db, courier, assignment, *, purpose='DELIVERY_PROOF', owner=None,
+                 anchor=True, key=None):
+    from hashlib import sha256
+    from PIL import Image
+    from app.delivery_watermark import source_mac
+    from app.media import _root
+
+    key = key or f'proof/{uuid4().hex}.jpg'
+    path = _root() / key
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new('RGB', (640, 480), '#e9ded5').save(path, format='JPEG')
+    asset = Asset(purpose=purpose, assignment_id=assignment.id if anchor else None,
+                  staff_id=owner or courier.id, name=f'proof-{uuid4().hex}.jpg',
+                  mime='image/jpeg', size=path.stat().st_size, sha256=sha256(path.read_bytes()).hexdigest(),
+                  storage_key=key, status='READY',
+                  data={'kind': 'JPEG', 'intakeValidated': True,
+                        'uploadedAt': utcnow().isoformat()})
     db.add(asset)
+    db.flush()
+    asset.data = {**asset.data, 'proofSourceMac': source_mac(asset)}
     db.commit()
     return asset
 

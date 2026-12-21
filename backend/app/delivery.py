@@ -141,6 +141,7 @@ from .delivery_schemas import (
     to_shanghai_window,
 )
 from .proof_photos import proof_photo_ids
+from .delivery_watermark import bind_photos, prepare_photos
 from .delivery_slot_import import (
     MAX_UPLOAD_BYTES,
     XLSX_TYPE,
@@ -3133,6 +3134,14 @@ def _record_delivery_wage(db, order: Order, assignment: DeliveryAssignment,
     payroll.on_delivery(db, order, assignment, proof)
 
 
+def _proof_place(db, order: Order, assignment: DeliveryAssignment) -> str:
+    snapshot = (assignment.data or {}).get('locationSnapshot') or {}
+    current = {} if snapshot.get('name') and snapshot.get('campusName') else _location_snapshot(db, order)
+    campus = snapshot.get('campusName') or current.get('campusName')
+    building = snapshot.get('name') or current.get('name')
+    return ' · '.join(' '.join(name.split()) for name in (campus, building) if name) or '配送地点未记录'
+
+
 def _record_delivery_proof(
     db,
     *,
@@ -3141,6 +3150,8 @@ def _record_delivery_proof(
     batch: DeliveryBatch,
     actor: Actor,
     photo_ids: list[str],
+    signatures: dict[str, str],
+    now: datetime,
     photo_reason: str,
     placement_note: str,
     position,
@@ -3154,7 +3165,6 @@ def _record_delivery_proof(
     locks.  No HTTP or partial-fact work happens here, so batch commits can reuse it
     without nested requests.
     """
-    now = utcnow()
     position_data = (position.model_dump(by_alias=True, mode='json')
                      if position is not None else None)
     photo_asset_id = photo_ids[0] if photo_ids else None
@@ -3178,6 +3188,7 @@ def _record_delivery_proof(
         })
     db.add(proof)
     db.flush()
+    bind_photos(proof, signatures)
     db.add_all(
         DeliveryProofPhoto(proof_id=proof.id, position=position, asset_id=asset_id)
         for position, asset_id in enumerate(photo_ids[1:], start=2)
@@ -3258,6 +3269,7 @@ def courier_proof(order_id: str, payload: DeliveryProofInput, db=Depends(get_db)
     if shape_errors:
         raise DomainError('PROOF_INVALID', '交付凭证不符合要求', 422,
                           {'blockers': shape_errors})
+    photos = []
     for asset_id in sorted(photo_ids):
         asset = db.scalar(select(Asset).where(Asset.id == asset_id).with_for_update())
         if (asset is None or asset.deleted_at is not None or asset.status != 'READY'
@@ -3272,6 +3284,7 @@ def courier_proof(order_id: str, payload: DeliveryProofInput, db=Depends(get_db)
             raise DomainError('PHOTO_NOT_IN_SCOPE', '交付照片不属于本次配送执行', 403)
         if asset.expires_at is not None and asset.expires_at <= utcnow():
             raise DomainError('PHOTO_INVALID', '交付照片已过期', 422)
+        photos.append(asset)
     if payload.position is not None:
         max_age, max_accuracy = _workflow_limits(db)
         errors = position_errors(payload.position, now=utcnow(), max_age_seconds=max_age,
@@ -3279,8 +3292,10 @@ def courier_proof(order_id: str, payload: DeliveryProofInput, db=Depends(get_db)
         if errors:
             raise DomainError('LOCATION_INVALID', '设备定位不符合新鲜度或精度要求', 422,
                               {'blockers': errors})
+    now = utcnow()
+    signatures = prepare_photos(photos, _proof_place(db, order, assignment), now) if photos else {}
     proof, now = _record_delivery_proof(
-        db, order=order, assignment=assignment, batch=batch, actor=actor,
+        db, now=now, signatures=signatures, order=order, assignment=assignment, batch=batch, actor=actor,
         photo_ids=photo_ids, photo_reason=photo_reason,
         placement_note=(payload.placement_note or '').strip(),
         position=payload.position, location_reason=location_reason,
@@ -3467,14 +3482,21 @@ def courier_batch_proofs(batch_id: str, payload: BatchDeliveryProofInput,
                                   {'orderId': order.id, 'blockers': errors})
 
     selected_assignments = [assignment for _, assignment in selected]
-    for asset_id in sorted(photo_ids):
-        _validate_batch_photo(db, actor, batch, asset_id, selected_assignments)
+    photos = [_validate_batch_photo(db, actor, batch, asset_id, selected_assignments)
+              for asset_id in sorted(photo_ids)]
+    now = utcnow()
+    signatures = {}
+    if photos:
+        places = {_proof_place(db, order, assignment) for order, assignment in selected}
+        if len(places) != 1:
+            raise DomainError('BUILDING_MISMATCH', '共享交付照片的配送地点必须一致', 409)
+        signatures = prepare_photos(photos, places.pop(), now)
 
     proofs: list[DeliveryProof] = []
     delivered_at = now
     for item, (order, assignment) in zip(payload.items, selected):
         proof, delivered_at = _record_delivery_proof(
-            db, order=order, assignment=assignment, batch=batch, actor=actor,
+            db, now=now, signatures=signatures, order=order, assignment=assignment, batch=batch, actor=actor,
             photo_ids=photo_ids, photo_reason=photo_reason,
             placement_note=placement_note, position=item.position,
             location_reason=(item.skip_location_reason or '').strip(),

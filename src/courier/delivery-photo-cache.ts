@@ -3,6 +3,8 @@ export type DraftPhoto = {
   file: File;
   assignmentId: string;
   uploadKey: string;
+  deviceCapturedAt?: string;
+  autoRetry?: boolean;
   assetId?: string;
   url?: string;
   error?: string;

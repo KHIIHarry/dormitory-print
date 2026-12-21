@@ -610,8 +610,20 @@ test("第二张交付照片能从凭证列表打开", async ({ page }, info) => 
       await gallery.screenshot({ path: info.outputPath(`proof-gallery-${width}.png`), scale: "css" });
     }
   }
-  await gallery.getByRole("button", { name: "查看第 2 张交付照片大图" }).click();
-  await expect(page.getByRole("dialog").getByRole("img")).toHaveAttribute(
-    "src", "/api/v1/assets/proof-photo-2/content",
+  const second = gallery.getByRole("button", { name: "查看第 2 张交付照片大图" });
+  const secondUrl = await second.getByRole("img").getAttribute("src");
+  await second.click();
+  await expect(page.getByRole("dialog").getByRole("img")).toHaveAttribute("src", secondUrl!);
+  await expect(page.getByRole("dialog").getByText("服务端校验通过")).toHaveCount(0);
+});
+
+test("校验失败的凭证不能预览或保存", async ({ page }) => {
+  await mount(page, "courier");
+  await page.route("**/api/v1/assets/proof-photo/content*", (route) =>
+    route.fulfill({ status: 409, json: { error: { code: "PROOF_INTEGRITY_FAILED" } } }),
   );
+  await page.reload();
+  await expect(page.getByText("交付照片校验失败", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "查看交付照片大图" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "保存凭证" })).toHaveCount(0);
 });

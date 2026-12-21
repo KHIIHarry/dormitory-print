@@ -611,11 +611,14 @@ function DeliveryProofForm() {
     order?.assignment?.id ||
     (DEMO && order ? `demo-assignment-${order.id}` : "");
   const identity = staff?.id || (DEMO ? "demo" : null);
+  const available = !!order && deliveryActionAvailable(order, batch, "SUBMIT_PROOF") &&
+    order.packingStatus === "PACKED";
   const photoDraft = useDeliveryPhotos(
     assignmentId && assignmentId !== batch?.id && identity && order
       ? JSON.stringify([identity, "single", assignmentId, batch?.publicationWithdrawnAt])
       : null,
     assignmentId === batch?.id ? "" : assignmentId,
+    available && !skipPhoto,
   );
   if (!order) return <UnavailableCourierTask />;
   const delivery = order;
@@ -623,8 +626,6 @@ function DeliveryProofForm() {
   const usingApprovedLocation = useApprovedLocation && !!approval;
   const adminCapable = canAdminDeliver(role, staff?.capabilities);
   const limits = locationLimits(data.config);
-  const available =
-    deliveryActionAvailable(order, batch, "SUBMIT_PROOF") && order.packingStatus === "PACKED";
   const locate = () => {
     const token = locationTask.current.start();
     if (token === undefined) return;
@@ -754,7 +755,7 @@ function DeliveryProofForm() {
         ...state,
         orders: state.orders.map((item) =>
           item.id === order.id
-            ? applyConfirmedOrder(item, confirmed, photoDraft.ready[0]?.url)
+            ? applyConfirmedOrder(item, confirmed)
             : item,
         ),
       }));

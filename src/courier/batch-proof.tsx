@@ -128,6 +128,7 @@ export function BatchProof({
       ? JSON.stringify([identity, "batch", batchId, buildingId, detail.batch.publicationWithdrawnAt])
       : null,
     anchorAssignment === batchId ? "" : anchorAssignment,
+    !loading && !skipPhoto && !loadError,
   );
   const approvedSelected = selectedOrders.filter(
     (order) => approvedLocationException(order) !== null,

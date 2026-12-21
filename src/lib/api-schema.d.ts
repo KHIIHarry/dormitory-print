@@ -5018,6 +5018,11 @@ export interface components {
             assignmentId?: string | null;
             /** Deliveryassignmentid */
             deliveryAssignmentId?: string | null;
+            /**
+             * Devicecapturedat
+             * @description 交付照片的设备拍摄时间，需包含时区，仅作参考
+             */
+            deviceCapturedAt?: string | null;
             /** Exceloptions */
             excelOptions?: string | null;
             /** File */

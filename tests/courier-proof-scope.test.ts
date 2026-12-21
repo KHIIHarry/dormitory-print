@@ -422,6 +422,7 @@ it("refuses incomplete server proof receipts and applies only the server DTO", (
     proof: {
       assignmentId: "asg-1",
       deliveredAt: "2026-10-30T12:00:00.000Z",
+      photoAssetId: "sealed-photo",
       placementNote: "一楼收发台",
       skipPhotoReason: null,
     },
@@ -437,11 +438,11 @@ it("refuses incomplete server proof receipts and applies only the server DTO", (
       blockers: [{ code: "PACKING_REQUIRED", message: "资料尚未装袋" }],
     },
     response,
-    "https://example.test/photo.jpg",
   );
   expect(applied.status).toBe("DELIVERED");
   expect(applied.version).toBe(9);
-  expect(applied.proof?.photoUrl).toBe("https://example.test/photo.jpg");
+  expect(applied.proof?.photoUrl).toBeUndefined();
+  expect(applied.proof?.photoAssetId).toBe("sealed-photo");
   expect(applied.proof?.placementNote).toBe("一楼收发台");
   expect(applied.blockers).toEqual([]);
   expect(applied.allowedActions).toEqual([]);

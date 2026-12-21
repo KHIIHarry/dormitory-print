@@ -28,6 +28,7 @@ export function DeliveryCamera({
   const [stream, setStream] = useState<MediaStream | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const shotTime = useRef(0);
   const session = useRef<AbortController | null>(null);
 
   function close() {
@@ -145,6 +146,7 @@ export function DeliveryCamera({
     frame.height = Math.round(source.videoHeight * scale);
     try {
       context.drawImage(source, 0, 0, frame.width, frame.height);
+      shotTime.current = Date.now();
       session.current?.abort();
       setStream(null);
       setStage("review");
@@ -156,6 +158,7 @@ export function DeliveryCamera({
   function confirm() {
     const frame = canvas.current;
     if (!frame || stage !== "review") return;
+    const lastModified = shotTime.current;
     setStage("saving");
     frame.toBlob(
       (blob) => {
@@ -163,7 +166,7 @@ export function DeliveryCamera({
         if (!blob?.size) return fail("未能保存照片，请重新拍摄。");
         close();
         onCapture(
-          new File([blob], `delivery-${Date.now()}.jpg`, { type: blob.type }),
+          new File([blob], `delivery-${lastModified}.jpg`, { type: blob.type, lastModified }),
         );
       },
       "image/jpeg",
