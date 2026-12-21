@@ -436,16 +436,36 @@ async function boot(page: Page, state: CourierState) {
           const stream = canvas.captureStream(12);
           const track = stream.getVideoTracks()[0];
           tracks.push(track);
-          const draw = () => {
-            ctx.fillStyle = "#464039";
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.fillStyle = "#ebe2d8";
-            ctx.fillRect(76, 100, canvas.width - 152, canvas.height - 200);
-          };
-          draw();
+          // A dark desk and a light print packet let us detect a missed or double crop.
+          const desk = ctx.createLinearGradient(0, 0, 540, 960);
+          desk.addColorStop(0, "#b19073");
+          desk.addColorStop(1, "#634634");
+          ctx.fillStyle = desk;
+          ctx.fillRect(0, 0, 540, 960);
+          ctx.save();
+          ctx.translate(270, 480);
+          ctx.rotate(-0.08);
+          ctx.shadowColor = "#24140d88";
+          ctx.shadowBlur = 24;
+          ctx.shadowOffsetY = 12;
+          ctx.fillStyle = "#f6f3ec";
+          ctx.fillRect(-194, -276, 388, 552);
+          ctx.shadowColor = "transparent";
+          ctx.fillStyle = "#35302c";
+          ctx.font = "bold 20px sans-serif";
+          ctx.fillText("DormPrint", -164, -221);
+          ctx.fillRect(-164, -197, 328, 2);
+          ctx.font = "bold 62px sans-serif";
+          ctx.fillText("A1001", -164, -117);
+          ctx.font = "22px sans-serif";
+          ctx.fillText("知行苑 1 栋", -164, -71);
+          ctx.fillRect(-164, 195, 328, 1);
+          ctx.font = "16px sans-serif";
+          ctx.fillText("下次打印，扫码下单", -164, 237);
+          ctx.restore();
           const timer = setInterval(() => {
             if (track.readyState === "ended") return clearInterval(timer);
-            draw();
+            ctx.fillRect(0, 0, 1, 1);
           }, 90);
           return stream;
         },
@@ -777,8 +797,10 @@ test("camera-only proof supports retaking and cancelling without uploading", asy
             return rect.left >= left - 1 && rect.right <= right + 1 &&
               rect.top >= 0 && rect.bottom <= innerHeight && Math.min(rect.width, rect.height) >= 44;
           });
-        return { fits, width: frame.width, height: frame.height };
+        return { fits, width: frame.width, height: frame.height,
+          fullscreen: Math.abs(bounds.width - innerWidth) <= 1 && Math.abs(bounds.height - innerHeight) <= 1 };
       });
+      expect(geometry.fullscreen, `${phase} at ${width}`).toBe(true);
       expect(geometry.fits, `${phase} at ${width}`).toBe(true);
       expect(Math.abs(geometry.width - geometry.height * 9 / 16)).toBeLessThan(1);
       expect(geometry.width).toBeGreaterThanOrEqual(Math.min(width - 52, width === 320 ? 220 : 360));
@@ -790,6 +812,54 @@ test("camera-only proof supports retaking and cancelling without uploading", asy
   await dialog.getByRole("button", { name: "关闭" }).click();
   await expect.poll(() => activeCameras(page)).toBe(0);
   expect(state.calls.some((call) => call.path === "/assets")).toBe(false);
+});
+
+test("camera-only pinch and shortcuts crop the saved frame without opening a picker", async ({ page }, info) => {
+  const state = initialState();
+  await boot(page, state);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(appUrl("/courier/orders/ORD-1/proof"));
+  await page.getByRole("button", { name: "现场拍照" }).click();
+  const camera = page.getByRole("dialog", { name: "现场拍照" });
+  const lens = (factor: number) => camera.getByRole("button", { name: `${factor} 倍`, exact: true });
+  await expect(lens(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(lens(0.5)).toHaveCount(0);
+  await lens(3).click();
+  await expect(lens(3)).toHaveAttribute("aria-pressed", "true");
+  await lens(1).click();
+  const video = camera.locator("video");
+  const pointer = (type: string, pointerId: number, clientX: number) =>
+    video.dispatchEvent(type, { pointerType: "touch", pointerId, clientX, clientY: 250, bubbles: true });
+  await pointer("pointerdown", 1, 100);
+  await pointer("pointerdown", 2, 200);
+  await pointer("pointermove", 2, 250);
+  await expect(camera.getByText("1.5×", { exact: true })).toBeVisible();
+  await camera.screenshot({ path: info.outputPath("camera-pinch.png"), scale: "css" });
+  await pointer("pointermove", 2, 300);
+  await pointer("pointerup", 2, 300);
+  await pointer("pointerup", 1, 100);
+  await expect(lens(2)).toHaveAttribute("aria-pressed", "true");
+  await expect(camera.locator('input[type="file"]')).toHaveCount(0);
+  await camera.getByRole("button", { name: "拍摄", exact: true }).click();
+  await camera.getByRole("button", { name: "使用照片" }).click();
+  const photo = page.getByAltText("交付照片预览");
+  await expect(photo).toBeVisible();
+  // Only the centre of the test camera frame is light. At 2× it fills the JPEG.
+  const pixel = await photo.evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(image, 0, 0, 100, 100);
+    return ctx.getImageData(4, 50, 1, 1).data[0];
+  });
+  expect(pixel).toBeGreaterThan(190);
+  await page.getByRole("button", { name: "继续拍照" }).click();
+  await expect(lens(1)).toHaveAttribute("aria-pressed", "true");
+  await page.setViewportSize({ width: 844, height: 390 });
+  await camera.screenshot({ path: info.outputPath("camera-landscape.png"), scale: "css" });
+  await expect(camera.getByRole("button", { name: "拍摄", exact: true })).toBeInViewport();
+  await camera.getByRole("button", { name: "关闭" }).click();
+  await expect.poll(() => activeCameras(page)).toBe(0);
 });
 
 test("camera permission denial allows retry without a local file fallback", async ({ page }) => {

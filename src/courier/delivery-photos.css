@@ -88,60 +88,253 @@
 }
 
 .modal-backdrop:has(> .delivery-camera) {
-  --camera-top: max(10px, env(safe-area-inset-top, 0px));
-  --camera-bottom: max(10px, env(safe-area-inset-bottom, 0px));
-  --camera-height: calc(100dvh - var(--camera-top) - var(--camera-bottom));
-  padding: var(--camera-top) max(10px, env(safe-area-inset-right, 0px))
-    var(--camera-bottom) max(10px, env(safe-area-inset-left, 0px));
+  padding: 0;
+  background: #080809;
 }
-.modal.delivery-camera {
-  width: fit-content;
-  min-width: min(100%, 300px);
-  max-width: min(100%, 880px);
-  max-height: var(--camera-height);
-  padding: 8px 12px 12px;
+.modal.fullscreen.delivery-camera {
+  --accent: #ffd45a;
+  --panel: #222224;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  display: grid;
+  grid-template-rows: 52px minmax(0, 1fr) clamp(94px, 11.5dvh, 110px);
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  background: #080809;
+  color: #fff;
+  letter-spacing: normal;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.delivery-camera button:focus-visible {
+  outline-color: var(--accent);
+}
+.modal.delivery-camera > header,
+.camera-tools {
+  grid-area: 1 / 1;
+  justify-self: center;
+  width: min(100%, 720px);
+  padding-inline: 12px;
+  display: flex;
+  align-items: center;
+  margin: 0;
 }
 .modal.delivery-camera > header {
-  margin: 0 0 8px 6px;
-}
-.modal.delivery-camera > header .icon-btn {
-  min-width: 44px;
-  min-height: 44px;
-}
-.delivery-viewfinder {
+  justify-content: start;
   position: relative;
-  /* Reserve the header, controls, gaps and padding. Let the media set its own ratio. */
-  --frame-height: max(100px, var(--camera-height) - 136px);
 }
-.delivery-viewfinder video,
-.delivery-viewfinder canvas:not([hidden]) {
-  display: block;
-  margin-inline: auto;
-  max-width: 100%;
-  max-height: var(--frame-height);
-  width: auto;
-  height: auto;
-  border-radius: 12px;
-}
-.delivery-viewfinder > span {
+.modal.delivery-camera > header h2 {
   position: absolute;
-  inset: 0;
+  inset-inline: 0;
+  text-align: center;
+  color: #fff;
+  font: 500 15px/1.4 system-ui, sans-serif;
+  letter-spacing: normal;
+}
+.camera-tools {
+  justify-content: end;
+  pointer-events: none;
+  z-index: 1;
+}
+.modal.delivery-camera > header .icon-btn,
+.camera-tools button,
+.camera-zoom button {
   display: grid;
   place-items: center;
-  background: var(--cream);
-  border-radius: 12px;
-  color: var(--muted);
-  font-size: 14px;
+  position: relative;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: transparent;
+  color: #fff;
+  border-radius: 50%;
+  pointer-events: auto;
+}
+.modal.delivery-camera > header .icon-btn,
+.camera-tools button {
+  background: radial-gradient(circle closest-side, var(--panel) 78%, transparent 82%);
+}
+.camera-tools button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.delivery-viewfinder {
+  grid-area: 2 / 1;
+  display: grid;
+  container-type: size;
+  position: relative;
+  place-items: center;
+  min-height: 0;
+  min-width: 0;
+}
+.camera-frame {
+  position: relative;
+  width: min(100cqw, 100cqh * var(--ratio));
+  aspect-ratio: var(--ratio);
+  overflow: hidden;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+.camera-frame video,
+.camera-frame canvas:not([hidden]) {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.camera-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.camera-grid::before,
+.camera-grid::after {
+  content: "";
+  position: absolute;
+  border: 0 solid rgb(255 255 255 / 52%);
+}
+.camera-grid::before {
+  inset: 0 33.333%;
+  border-inline-width: 1px;
+}
+.camera-grid::after {
+  inset: 33.333% 0;
+  border-block-width: 1px;
+}
+.camera-focus {
+  position: absolute;
+  translate: -50% -50%;
+  border: 1.5px solid var(--accent);
+  width: 64px;
+  height: 64px;
+  pointer-events: none;
+  animation: camera-focus-fade 1.3s forwards;
+}
+@keyframes camera-focus-fade {
+  0%, 70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.delivery-viewfinder > [role="status"] {
+  position: absolute;
+  font-size: 15px;
+}
+.camera-zoom {
+  position: absolute;
+  bottom: clamp(10px, 2.2dvh, 20px);
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgb(20 20 22 / 72%);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  font: 600 14px/1 Sora, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.camera-zoom button {
+  font: inherit;
+}
+.camera-zoom button[aria-pressed="true"] {
+  color: var(--accent);
+  background: #ffffff26;
+}
+.camera-zoom output {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 0;
+  padding: 7px 12px;
+  background: rgb(20 20 22 / 80%);
+  color: var(--accent);
+  border-radius: 999px;
+  pointer-events: none;
 }
 .delivery-camera-actions {
+  grid-area: 3 / 1;
   display: flex;
-  gap: 10px;
-  margin-top: 12px;
+  align-items: center;
+  justify-content: space-between;
+  justify-self: center;
+  width: min(100%, 560px);
+  padding-inline: 16px;
 }
-.modal.delivery-camera .btn {
-  flex: 1 1 auto;
-  min-width: 0;
+.delivery-camera-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 12px;
   min-height: 48px;
-  padding-inline: 10px;
+  font-size: 16px;
+  font-weight: 500;
+  border-radius: 999px;
+}
+.delivery-camera-actions button + button {
+  color: var(--accent);
+}
+.delivery-camera-actions .camera-shutter {
+  margin: auto;
+  height: clamp(74px, 10dvh, 82px);
+  aspect-ratio: 1;
+  padding: 4px;
+  border: 4px solid #fff;
+  background: #fff content-box;
+}
+.delivery-camera-actions .camera-shutter:active {
+  padding: 8px;
+}
+.camera-error {
+  grid-area: 2 / 1;
+  align-self: center;
+  justify-self: center;
+  width: min(100%, 420px);
+  padding: 16px;
+  text-align: center;
+}
+.camera-error .notice {
+  text-align: left;
   font-size: 14px;
+}
+.modal.delivery-camera .camera-error .btn {
+  font-size: 15px;
+  min-height: 48px;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .modal.fullscreen.delivery-camera {
+    grid-template-columns: 84px minmax(0, 1fr) 94px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .modal.delivery-camera > header h2 {
+    display: none;
+  }
+  .modal.delivery-camera > header,
+  .camera-tools {
+    justify-content: center;
+    align-self: start;
+    padding: 10px 0;
+  }
+  .camera-tools {
+    align-self: end;
+    flex-direction: column;
+  }
+  .delivery-viewfinder {
+    grid-area: 1 / 2;
+  }
+  .delivery-camera-actions {
+    grid-area: 1 / 3;
+    flex-direction: column;
+    padding: 12px 0;
+  }
+  .delivery-camera-actions button:not(.camera-shutter) {
+    flex-direction: column;
+    font-size: 14px;
+    padding: 6px;
+  }
+  .camera-error {
+    grid-area: 1 / 2 / 2 / 4;
+  }
 }

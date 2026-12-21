@@ -1,5 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import { Camera, Check, RotateCcw } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from "react";
+import { Camera, Check, Grid3X3, RotateCcw, Zap, ZapOff } from "lucide-react";
+import { cameraLens, initialLens } from "./camera-lens";
 import { Button, Modal, Notice } from "../components/ui";
 
 type Stage = "closed" | "opening" | "live" | "review" | "saving" | "error";
@@ -28,8 +35,59 @@ export function DeliveryCamera({
   const [stream, setStream] = useState<MediaStream | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [lens, setLens] = useState(initialLens);
+  const controls = useRef<ReturnType<typeof cameraLens> | null>(null);
+  const [ratio, setRatio] = useState(9 / 16);
+  const [grid, setGrid] = useState(false);
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ distance: number; zoom: number } | null>(null);
   const shotTime = useRef(0);
   const session = useRef<AbortController | null>(null);
+
+  function distance() {
+    const [a, b] = touches.current.values();
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function startGesture(event: PointerEvent<HTMLDivElement>) {
+    if (stage !== "live" || touches.current.size >= 2) return;
+    const { pointerId, clientX: x, clientY: y } = event;
+    if (event.isTrusted) event.currentTarget.setPointerCapture(pointerId);
+    touches.current.set(pointerId, { x, y });
+    if (touches.current.size === 2)
+      pinch.current = {
+        distance: Math.max(1, distance()),
+        zoom: controls.current?.zoom ?? 1,
+      };
+  }
+
+  function moveGesture(event: PointerEvent<HTMLDivElement>) {
+    const { pointerId, clientX: x, clientY: y } = event;
+    if (!touches.current.has(pointerId) || !pinch.current) return;
+    touches.current.set(pointerId, { x, y });
+    if (touches.current.size === 2)
+      controls.current?.zoomTo(
+        (pinch.current.zoom * distance()) / pinch.current.distance,
+      );
+  }
+
+  function endGesture(event: PointerEvent<HTMLDivElement>) {
+    const touch = touches.current.get(event.pointerId);
+    if (!touch) return;
+    if (
+      !pinch.current &&
+      event.type === "pointerup" &&
+      Math.hypot(event.clientX - touch.x, event.clientY - touch.y) < 8
+    ) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      controls.current?.focusAt({
+        x: (event.clientX - rect.left) / rect.width,
+        y: (event.clientY - rect.top) / rect.height,
+      });
+    }
+    touches.current.delete(event.pointerId);
+    if (!touches.current.size) pinch.current = null;
+  }
 
   function close() {
     session.current?.abort();
@@ -63,6 +121,10 @@ export function DeliveryCamera({
 
   async function open() {
     session.current?.abort();
+    controls.current = null;
+    setLens(initialLens);
+    touches.current.clear();
+    pinch.current = null;
     if (!window.isSecureContext)
       return fail("请使用 HTTPS 安全网址打开配送页，再现场拍照。");
     if (!navigator.mediaDevices?.getUserMedia)
@@ -91,6 +153,11 @@ export function DeliveryCamera({
           fail("相机已断开，请重新打开相机。");
         },
         { signal },
+      );
+      controls.current = cameraLens(
+        source.getVideoTracks()[0],
+        signal,
+        setLens,
       );
       setStream(source);
     } catch (cause) {
@@ -145,7 +212,20 @@ export function DeliveryCamera({
     frame.width = Math.round(source.videoWidth * scale);
     frame.height = Math.round(source.videoHeight * scale);
     try {
-      context.drawImage(source, 0, 0, frame.width, frame.height);
+      const width = source.videoWidth / lens.crop;
+      const height = source.videoHeight / lens.crop;
+      context.drawImage(
+        source,
+        (source.videoWidth - width) / 2,
+        (source.videoHeight - height) / 2,
+        width,
+        height,
+        0,
+        0,
+        frame.width,
+        frame.height,
+      );
+      setRatio(frame.width / frame.height);
       shotTime.current = Date.now();
       session.current?.abort();
       setStream(null);
@@ -166,7 +246,10 @@ export function DeliveryCamera({
         if (!blob?.size) return fail("未能保存照片，请重新拍摄。");
         close();
         onCapture(
-          new File([blob], `delivery-${lastModified}.jpg`, { type: blob.type, lastModified }),
+          new File([blob], `delivery-${lastModified}.jpg`, {
+            type: blob.type,
+            lastModified,
+          }),
         );
       },
       "image/jpeg",
@@ -175,6 +258,8 @@ export function DeliveryCamera({
   }
 
   const review = stage === "review" || stage === "saving";
+  const live = stage === "live";
+  const presets = lens.wide ? [0.5, 1, 2, 3] : [1, 2, 3];
   return (
     <>
       <Button
@@ -187,64 +272,144 @@ export function DeliveryCamera({
         {label}
       </Button>
       {visible && (
-        <Modal title="现场拍照" className="delivery-camera" onClose={close}>
+        <Modal
+          title="现场拍照"
+          className="delivery-camera"
+          onClose={close}
+          fullscreen
+        >
           {stage === "error" ? (
-            <>
+            <div className="camera-error">
               <Notice type="error">{error}</Notice>
-              <Button type="button" className="full" onClick={open}>
+              <Button type="button" onClick={open}>
                 重新打开相机
               </Button>
-            </>
+            </div>
           ) : (
             <>
+              {live && (
+                <div className="camera-tools">
+                  {lens.hasTorch && (
+                    <button
+                      type="button"
+                      aria-label="补光灯"
+                      aria-pressed={lens.torch}
+                      onClick={() => controls.current?.toggleTorch()}
+                    >
+                      {lens.torch ? <Zap size={21} /> : <ZapOff size={21} />}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="构图网格"
+                    aria-pressed={grid}
+                    onClick={() => setGrid(!grid)}
+                  >
+                    <Grid3X3 size={20} />
+                  </button>
+                </div>
+              )}
               <div className="delivery-viewfinder">
-                {!review && (
-                  <video
-                    ref={video}
-                    aria-label="相机实时画面"
-                    muted
-                    playsInline
+                <div
+                  className="camera-frame"
+                  style={{ "--ratio": ratio } as CSSProperties}
+                  onPointerDown={startGesture}
+                  onPointerMove={moveGesture}
+                  onPointerUp={endGesture}
+                  onPointerCancel={endGesture}
+                  onLostPointerCapture={endGesture}
+                >
+                  {!review && (
+                    <video
+                      ref={video}
+                      aria-label="相机实时画面"
+                      muted
+                      playsInline
+                      onResize={({ currentTarget: source }) => {
+                        if (source.videoHeight)
+                          setRatio(source.videoWidth / source.videoHeight);
+                      }}
+                      onLoadedMetadata={({ currentTarget: source }) => {
+                        if (source.videoHeight)
+                          setRatio(source.videoWidth / source.videoHeight);
+                      }}
+                      style={{ transform: `scale(${lens.crop})` }}
+                    />
+                  )}
+                  <canvas
+                    ref={canvas}
+                    hidden={!review}
+                    aria-label="本次拍摄预览"
                   />
-                )}
-                <canvas
-                  ref={canvas}
-                  hidden={!review}
-                  aria-label="本次拍摄预览"
-                />
+                  {live && grid && (
+                    <div className="camera-grid" aria-hidden="true" />
+                  )}
+                  {live && lens.focus && (
+                    <span
+                      key={`${lens.focus.x}-${lens.focus.y}`}
+                      className="camera-focus"
+                      style={{
+                        left: `${(0.5 + (lens.focus.x - 0.5) * lens.crop) * 100}%`,
+                        top: `${(0.5 + (lens.focus.y - 0.5) * lens.crop) * 100}%`,
+                      }}
+                    />
+                  )}
+                </div>
                 {stage === "opening" && (
                   <span role="status">正在打开相机…</span>
+                )}
+                {live && (
+                  <div
+                    className="camera-zoom"
+                    role="group"
+                    aria-label="变焦倍率"
+                  >
+                    {!presets.includes(lens.zoom) && (
+                      <output>{Number(lens.zoom.toFixed(1))}×</output>
+                    )}
+                    {presets.map((factor) => (
+                      <button
+                        type="button"
+                        key={factor}
+                        aria-label={`${factor} 倍`}
+                        aria-pressed={lens.zoom === factor}
+                        onClick={() => controls.current?.zoomTo(factor)}
+                      >
+                        {factor}
+                        {lens.zoom === factor && "×"}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
               <div className="delivery-camera-actions">
                 {review ? (
                   <>
-                    <Button
+                    <button
                       type="button"
-                      variant="secondary"
                       disabled={stage === "saving"}
                       onClick={open}
                     >
-                      <RotateCcw size={18} aria-hidden="true" />
+                      <RotateCcw size={19} />
                       重拍
-                    </Button>
-                    <Button
+                    </button>
+                    <button
                       type="button"
-                      busy={stage === "saving"}
+                      disabled={stage === "saving"}
                       onClick={confirm}
                     >
-                      <Check size={18} aria-hidden="true" />
-                      使用照片
-                    </Button>
+                      <Check size={20} />
+                      {stage === "saving" ? "保存中…" : "使用照片"}
+                    </button>
                   </>
                 ) : (
-                  <Button
+                  <button
                     type="button"
-                    disabled={stage !== "live"}
+                    className="camera-shutter"
+                    aria-label="拍摄"
+                    disabled={!live || lens.busy}
                     onClick={capture}
-                  >
-                    <Camera size={20} aria-hidden="true" />
-                    拍摄
-                  </Button>
+                  />
                 )}
               </div>
             </>
