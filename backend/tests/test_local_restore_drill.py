@@ -115,7 +115,8 @@ def _make_pdf(label: str) -> bytes:
 
 def _seed(engine, storage: Path) -> dict:
     now = utcnow()
-    payloads = {"purge": _make_pdf("purge-me"), "keep": _make_pdf("keep-me")}
+    payloads = {"purge": _make_pdf("purge-me"), "keep": _make_pdf("keep-me"),
+                "expired": _make_pdf("expired-before-backup")}
     records: dict = {}
     with Session(engine) as session:
         principal = Principal()
@@ -172,11 +173,14 @@ def _seed(engine, storage: Path) -> dict:
             key = f"final/{kind}-{secrets.token_hex(6)}.pdf"
             path = storage / key
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(payload)
+            # Q29 leaves both database rows but removes the expired PDF.
+            if kind != "expired":
+                path.write_bytes(payload)
             digest = hashlib.sha256(payload).hexdigest()
             asset = Asset(
                 principal_id=principal.id,
-                purpose="FINAL_PDF",
+                purpose="PRINT_FINAL",
+                deleted_at=now if kind == "expired" else None,
                 name=f"{kind}.pdf",
                 mime="application/pdf",
                 size=len(payload),
@@ -449,7 +453,7 @@ def test_local_restore_drill_real_backup_restore_and_bootstrap():
         records = _seed(engine, seed_storage)
         _copy_seed_to_volume(seed_storage, names["storage"])
         evidence["seed"] = {
-            "assets": 2, "artifacts": 2, "account": 1, "staff": 1,
+            "assets": 3, "artifacts": 3, "expiredPdfs": 1, "account": 1, "staff": 1,
             "authSessions": 1, "cancelledOrders": 1, "anonymousLedger": 1,
             "purgeSha256": records["purge"]["sha256"],
             "keepSha256": records["keep"]["sha256"],
@@ -469,7 +473,7 @@ def test_local_restore_drill_real_backup_restore_and_bootstrap():
         evidence["snapshots"]["hourly"] = hourly_snapshot
         evidence["snapshots"]["hourlyFiles"] = hourly_success["files"]
         evidence["snapshots"]["hourlyObjects"] = hourly_success["referencedObjects"]
-        assert hourly_success["files"] >= 2
+        assert hourly_success["files"] == 2
         assert hourly_success["referencedObjects"] == 4
 
         daily_started = time.monotonic()
@@ -579,6 +583,10 @@ def test_local_restore_drill_real_backup_restore_and_bootstrap():
 
         restore_engine = create_engine(_host_url(restore_db, password))
         with Session(restore_engine) as session:
+            expired = session.get(Asset, records["expired"]["assetId"])
+            assert expired is not None and expired.deleted_at is not None
+            assert session.get(Artifact, records["expired"]["artifactId"]).asset_id == expired.id
+            assert not _volume_exists(names["restored"], expired.storage_key)
             assert session.scalar(select(Artifact.id).where(
                 Artifact.id == records["purge"]["artifactId"])) is None
             assert session.scalar(select(Asset.id).where(

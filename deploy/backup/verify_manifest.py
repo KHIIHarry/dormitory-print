@@ -105,6 +105,7 @@ def check_database(root: Path, database: str) -> list[str]:
     artifact_query = """
         SELECT ar.id, a.storage_key, ar.sha256
           FROM artifacts ar JOIN assets a ON a.id = ar.asset_id
+         WHERE a.deleted_at IS NULL
          ORDER BY ar.id
     """
     for row in psql_rows(database, artifact_query):

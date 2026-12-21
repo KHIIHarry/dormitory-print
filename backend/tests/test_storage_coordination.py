@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ from app.core import DomainError
 from app.db import SessionLocal
 from app.models import (
     Account,
+    Artifact,
     Asset,
     AnonymousLedger,
     AuditLog,
@@ -1199,6 +1201,54 @@ def test_storage_gc_guard_wraps_maintenance_sweep_expiry(db):
         TrashEntry.target_id == asset.id,
         TrashEntry.target_type == 'ASSET',
     )) is None, 'Q29 auto-expiry must not create a fake Trash entry'
+
+
+def test_restore_verifies_final_pdf_until_retention_removes_it(db, tmp_path):
+    _psql_wrapper(tmp_path)
+    env = _subprocess_env(db)
+    env['PATH'] = str(tmp_path) + os.pathsep + env['PATH']
+    storage = Path(get_settings().storage_root)
+    manifest = tmp_path / 'files.manifest'
+    manifest.write_text('', encoding='utf-8')  # Exercise the independent DB checks.
+
+    def verify():
+        return subprocess.run(
+            [sys.executable, str(APPLY.with_name('verify_manifest.py')),
+             '--root', str(storage), '--manifest', str(manifest),
+             '--database-name', _url().database],
+            env=env, text=True, capture_output=True, timeout=30,
+        )
+
+    principal, account = _account(db)
+    order = _order_graph(db, principal, account)
+    asset = _asset(db, 'artifacts/gc/retention.pdf')
+    asset.purpose = 'PRINT_FINAL'
+    asset.sha256 = hashlib.sha256(b'pdf').hexdigest()
+    artifact = Artifact(preparation_id=order.preparation_id, asset_id=asset.id,
+                        client_file_id='final', sha256=asset.sha256, pages=1, sheets=1)
+    db.add(artifact)
+    db.commit()
+    missing = verify()
+    assert missing.returncode == 1 and 'DATABASE_IMMUTABLE_MISSING' in missing.stderr
+
+    target = storage / asset.storage_key
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b'pdf')
+    artifact.sha256 = '0' * 64
+    db.commit()
+    mismatch = verify()
+    assert mismatch.returncode == 1 and 'DATABASE_IMMUTABLE_MISMATCH' in mismatch.stderr
+
+    artifact.sha256 = asset.sha256
+    order.status = 'DELIVERED'
+    order.updated_at = _now() - timedelta(days=31)
+    db.commit()
+    maintenance_sweep(db)
+    db.commit()
+    assert asset.deleted_at is not None and not target.exists()
+    assert db.get(Artifact, artifact.id).asset_id == asset.id
+    expired = verify()
+    assert expired.returncode == 0, expired.stderr
 
 
 def test_maintenance_sweep_rollback_restores_expiry_file_and_flag(db):

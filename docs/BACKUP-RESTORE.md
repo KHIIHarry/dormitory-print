@@ -16,6 +16,10 @@
 6. **删除 tombstone 累积日志**：恢复时防止已永久清理的记录/文件复活；
 7. **快照元数据**：时间、模式、数据库 dump hash、manifest hash、对象数/文件数、主密钥指纹（只存指纹，不存密钥）。
 
+**到期的最终 PDF** 按关联资产的 `assets.deleted_at` 判断。保留任务清理文件后，打印任务和打印尝试仍可引用 `artifacts` 历史记录。备份生成 `expected.tsv`、`immutable.tsv` 和恢复时核对数据库都只要求 `deleted_at IS NULL` 的最终 PDF 存在且哈希匹配。仅超过保留天数、尚未标记删除的文件仍须校验。
+
+遇到 `BACKUP_INTEGRITY: missing file for ARTIFACT` 时，先核对关联资产的删除标记。已标记删除的 PDF 无需为通过校验而从旧快照回填。卷内已回填的文件仍会进入全卷备份，更新脚本不会自动删除它们。旧快照自身的文件清单和不可变 PDF 清单仍逐项校验。
+
 **不进入备份**：`DORMPRINT_SECRET_KEY` 主密钥、restic 加密密码、TLS 私钥、部署 `.env`、真实 SMTP 明文密码（SMTP 密码在数据库中是 `seal` 加密载荷，恢复仍需独立主密钥）。这些必须由独立 secret manager 保管。
 
 ## 2. 架构与调度

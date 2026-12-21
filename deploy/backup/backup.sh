@@ -100,12 +100,15 @@ DUMP_SHA="$(sha256sum "$DUMP" | awk '{print $1}')"
 
 # Expected private objects from the database snapshot.  Export rows are
 # private CSVs with an expiry too, so they belong to the consistency check.
+# Retention keeps artifacts for print history after deleting the PDF.
+# Both lists must use the same asset deletion flag as restore verification.
 EXPECTED_QUERY="
 SELECT 'ASSET', id, storage_key, sha256
   FROM assets WHERE deleted_at IS NULL AND storage_key <> ''
 UNION ALL
 SELECT 'ARTIFACT', ar.id, a.storage_key, ar.sha256
   FROM artifacts ar JOIN assets a ON a.id = ar.asset_id
+ WHERE a.deleted_at IS NULL
 UNION ALL
 SELECT 'EXPORT', id, storage_key, ''
   FROM export_jobs WHERE storage_key IS NOT NULL AND storage_key <> ''
@@ -117,6 +120,7 @@ psql -X --no-password -A -t -F $'\t' -c "$EXPECTED_QUERY" > "$EXPECTED" \
 psql -X --no-password -A -t -F $'\t' -c "
 SELECT ar.id, a.storage_key, ar.sha256
   FROM artifacts ar JOIN assets a ON a.id = ar.asset_id
+ WHERE a.deleted_at IS NULL
  ORDER BY ar.id
 " > "$IMMUTABLE" || die 4 "BACKUP_FAILED: could not list immutable PDF hashes"
 
