@@ -274,7 +274,7 @@ export function BatchProof({
   return (
     <Panel className="batch-proof" title={`${buildingName} · 批量送达`}>
       <p className="batch-proof-hint">
-        同一进行中批次、同一楼栋：勾选订单，共用 1–5 张交付照片，一次提交由服务端逐单校验并整批原子确认。
+        勾选同一批次、同一楼栋的订单，现场拍摄 1–5 张共享交付照片。所有订单核对通过后一起确认送达。
       </p>
       {loading ? (
         <p className="batch-proof-muted">正在获取最新订单状态…</p>

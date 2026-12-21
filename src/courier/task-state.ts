@@ -317,7 +317,7 @@ export function buildBatchProofPayload(input: BatchProofInput): {
   const placementNote = text(input.placementNote);
   if (photoIds.length && photoReason) errors.push("交付照片与免拍照原因不能同时提交");
   else if (!photoIds.length && !photoReason)
-    errors.push("请上传 1–5 张共享交付照片，或填写明确的免拍照原因");
+    errors.push("请现场拍摄 1–5 张共享交付照片，或填写明确的免拍照原因");
   if (photoIds.length > 5 || new Set(photoIds).size !== photoIds.length)
     errors.push("交付照片最多 5 张，且不能重复");
   if (photoReason.length > 1000) errors.push("免拍照原因不能超过 1000 字");
@@ -450,7 +450,7 @@ export function singleProofErrors(
   if (input.photo && photoReason)
     errors.push("交付照片与免拍照原因不能同时提交");
   if (!input.photo && !photoReason)
-    errors.push("请上传交付照片或填写有效的免拍照原因");
+    errors.push("请现场拍摄交付照片，或填写有效的免拍照原因");
   if (input.position) {
     if (locationReason && !adminSkip)
       errors.push("已提供真实定位，不能再填写跳过定位原因");
@@ -595,7 +595,7 @@ const BLOCKER_LABELS: Record<string, string> = {
   ASSIGNMENT_NOT_FOUND: "配送执行不存在，请刷新",
   BATCH_MISMATCH: "配送执行不属于当前批次，请刷新",
   BUILDING_MISMATCH: "一次批量交付只能选择同一楼栋的订单",
-  PHOTO_NOT_IN_SCOPE: "交付照片不属于本次配送执行，请重新上传",
+  PHOTO_NOT_IN_SCOPE: "交付照片不属于本次配送执行，请重新拍摄",
   PROOF_INVALID: "交付凭证不符合要求",
   LOCATION_INVALID: "定位不符合新鲜度或精度要求",
   INVALID_TRANSITION: "订单或配送执行状态已变化",

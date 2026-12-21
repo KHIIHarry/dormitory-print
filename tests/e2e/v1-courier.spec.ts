@@ -1,7 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { test, expect, type Page, type Route } from "@playwright/test";
-import { openFilePicker, requireDirectFilePicker } from "./native-file-picker";
 
 /**
  * V1 courier delivery browser contracts.
@@ -421,6 +419,38 @@ async function installApi(page: Page, state: CourierState) {
 
 async function boot(page: Page, state: CourierState) {
   await page.addInitScript(() => {
+    // Only replace the device. Play, draw, encode, persist and upload real browser frames.
+    const tracks: MediaStreamTrack[] = [];
+    Object.defineProperty(window, "cameraTracks", { value: tracks });
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        async getUserMedia(options: MediaStreamConstraints) {
+          const facing = (options.video as MediaTrackConstraints).facingMode;
+          if (options.audio !== false || !facing || typeof facing !== "object" || !("ideal" in facing) || facing.ideal !== "environment")
+            throw new Error("Expected rear camera without audio");
+          const canvas = document.createElement("canvas");
+          canvas.width = 480;
+          canvas.height = 640;
+          const ctx = canvas.getContext("2d")!;
+          const stream = canvas.captureStream(12);
+          const track = stream.getVideoTracks()[0];
+          tracks.push(track);
+          const draw = () => {
+            ctx.fillStyle = "#464039";
+            ctx.fillRect(0, 0, 480, 640);
+            ctx.fillStyle = "#ebe2d8";
+            ctx.fillRect(76, 100, 328, 440);
+          };
+          draw();
+          const timer = setInterval(() => {
+            if (track.readyState === "ended") return clearInterval(timer);
+            draw();
+          }, 90);
+          return stream;
+        },
+      },
+    });
     const result = {
       coords: {
         latitude: 31.2304,
@@ -697,6 +727,114 @@ test("does not expose execution actions before the batch starts even when order 
   await expect(page.getByRole("button", { name: /申请定位例外/ })).toHaveCount(0);
 });
 
+const activeCameras = (page: Page) => page.evaluate(() =>
+  (window as unknown as { cameraTracks: MediaStreamTrack[] }).cameraTracks.filter(
+    (track) => track.readyState === "live",
+  ).length,
+);
+
+async function takePhoto(page: Page) {
+  await expect(page.locator('.delivery-photo-picker input[type="file"]')).toHaveCount(0);
+  await page.getByRole("button", { name: /^(现场拍照|继续拍照)$/ }).click();
+  const camera = page.getByRole("dialog", { name: "现场拍照" });
+  await camera.getByRole("button", { name: "拍摄", exact: true }).click();
+  await camera.getByRole("button", { name: "使用照片" }).click();
+  await expect(camera).toHaveCount(0);
+  expect(await activeCameras(page)).toBe(0);
+}
+
+test("camera-only proof supports retaking and cancelling without uploading", async ({ page }, info) => {
+  const state = initialState();
+  await boot(page, state);
+  await page.goto(appUrl("/courier/orders/ORD-1/proof"));
+  const open = page.getByRole("button", { name: "现场拍照" });
+  await expect(open).toBeEnabled();
+  await expect(page.locator('input[type="file"]')).toHaveCount(0);
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "现场拍照" });
+  const shutter = dialog.getByRole("button", { name: "拍摄", exact: true });
+  await expect(shutter).toBeEnabled();
+  await expect.poll(() => dialog.locator("video").evaluate((v) => v.currentTime)).toBeGreaterThan(0);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+    const fits = await dialog.evaluate((box) => {
+      const bounds = box.getBoundingClientRect();
+      const style = getComputedStyle(box);
+      const left = bounds.left + parseFloat(style.paddingLeft);
+      const right = bounds.right - parseFloat(style.paddingRight);
+      return document.documentElement.scrollWidth <= innerWidth + 1 && scrollX === 0 &&
+        [...box.querySelectorAll("button, video")].every((el) => {
+          const rect = el.getBoundingClientRect();
+          return rect.left >= left - 1 && rect.right <= right + 1 &&
+            rect.top >= 0 && rect.bottom <= innerHeight && Math.min(rect.width, rect.height) >= 44;
+        });
+    });
+    expect(fits, String(width)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`camera-${width}.png`), scale: "css" });
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  await shutter.click();
+  await expect(dialog.getByRole("button", { name: "使用照片" })).toBeEnabled();
+  expect(await activeCameras(page)).toBe(0);
+  await page.screenshot({ path: info.outputPath("review.png"), scale: "css" });
+  await dialog.getByRole("button", { name: "重拍" }).click();
+  await expect(shutter).toBeEnabled();
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await expect.poll(() => activeCameras(page)).toBe(0);
+  expect(state.calls.some((call) => call.path === "/assets")).toBe(false);
+});
+
+test("camera permission denial allows retry without a local file fallback", async ({ page }) => {
+  const state = initialState();
+  await boot(page, state);
+  await page.goto(appUrl("/courier/orders/ORD-1/proof"));
+  await page.evaluate(() => {
+    const camera = navigator.mediaDevices;
+    const original = camera.getUserMedia;
+    camera.getUserMedia = async () => {
+      camera.getUserMedia = original;
+      throw new DOMException("Denied", "NotAllowedError");
+    };
+  });
+  await page.getByRole("button", { name: "现场拍照" }).click();
+  const dialog = page.getByRole("dialog", { name: "现场拍照" });
+  await expect(dialog.getByText(/相机权限/)).toBeVisible();
+  await expect(page.locator('input[type="file"]')).toHaveCount(0);
+  await dialog.getByRole("button", { name: "重新打开相机" }).click();
+  await expect(dialog.getByRole("button", { name: "拍摄", exact: true })).toBeEnabled();
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect.poll(() => activeCameras(page)).toBe(0);
+  expect(state.calls.some((call) => call.path === "/assets")).toBe(false);
+});
+
+test("closing during authorization releases a late camera stream and unsupported browsers cannot pick files", async ({ page }) => {
+  const state = initialState();
+  await boot(page, state);
+  await page.goto(appUrl("/courier/orders/ORD-1/proof"));
+  await page.evaluate(() => {
+    const camera = navigator.mediaDevices;
+    const original = camera.getUserMedia;
+    camera.getUserMedia = async (options) => {
+      await new Promise<void>((resolve) => window.addEventListener("allow-camera", () => resolve(), { once: true }));
+      return original.call(camera, options);
+    };
+  });
+  const open = page.getByRole("button", { name: "现场拍照" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "现场拍照" });
+  await expect(dialog.getByRole("button", { name: "拍摄", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("allow-camera")));
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { cameraTracks: MediaStreamTrack[] }).cameraTracks[0]?.readyState,
+  )).toBe("ended");
+  await page.evaluate(() => Object.defineProperty(navigator, "mediaDevices", { value: undefined }));
+  await open.click();
+  await expect(dialog.getByText(/当前浏览器无法调用相机/)).toBeVisible();
+  await expect(page.locator('input[type="file"]')).toHaveCount(0);
+  expect(state.calls.some((call) => call.path === "/assets")).toBe(false);
+});
+
 test("submits five shared photos in one atomic batch request with per-order assignment ids", async ({
   page,
 }) => {
@@ -711,16 +849,11 @@ test("submits five shared photos in one atomic batch request with per-order assi
   await first.locator('input[type="checkbox"]').first().check();
   await second.locator('input[type="checkbox"]').first().check();
 
-  await expect(page.getByLabel("拍照或选择照片", { exact: true })).toBeEnabled();
-  await page
-    .locator('input[type="file"].batch-proof-file')
-    .setInputFiles(Array.from({ length: 6 }, (_, index) => ({
-      name: `照片-${index + 1}.png`, mimeType: "image/png",
-      buffer: readFileSync("public/assets/icon-512.png"),
-    })));
-  await expect(page.getByText("每次交付最多 5 张照片")).toBeVisible();
-  await expect(page.getByText("照片已就绪", { exact: true })).toHaveCount(5);
-  await expect(page.getByLabel("添加照片", { exact: true })).toBeDisabled();
+  for (let i = 1; i <= 5; i++) {
+    await takePhoto(page);
+    await expect(page.getByText("照片已就绪", { exact: true })).toHaveCount(i);
+  }
+  await expect(page.getByRole("button", { name: "继续拍照" })).toBeDisabled();
 
   await page.getByRole("button", { name: "获取当前位置" }).click();
   await expect(page.getByText("已选 2 单")).toBeVisible();
@@ -780,10 +913,7 @@ test("batch proof discards a draft after withdrawal and restart between refreshe
   const state = initialState();
   await boot(page, state);
   await page.getByRole("button", { name: "批量送达本楼栋" }).click();
-  await expect(page.getByLabel("拍照或选择照片", { exact: true })).toBeEnabled();
-  await page
-    .locator('input[type="file"].batch-proof-file')
-    .setInputFiles("public/assets/icon-512.png");
+  await takePhoto(page);
   await expect(page.getByAltText("批量交付照片预览")).toBeVisible();
   await page.getByRole("button", { name: "获取当前位置" }).click();
   const note = page.locator(".batch-proof textarea").last();
@@ -823,10 +953,7 @@ test("a refused batch keeps every field and never falls back to single proofs", 
     .filter({ hasText: "A1002" });
   await first.locator('input[type="checkbox"]').first().check();
   await second.locator('input[type="checkbox"]').first().check();
-  await expect(page.getByLabel("拍照或选择照片", { exact: true })).toBeEnabled();
-  await page
-    .locator('input[type="file"].batch-proof-file')
-    .setInputFiles("public/assets/icon-512.png");
+  await takePhoto(page);
   await expect(page.getByAltText("批量交付照片预览")).toBeVisible();
   await page.getByRole("button", { name: "获取当前位置" }).click();
   const note = page.locator(".batch-proof textarea").last();
@@ -880,10 +1007,7 @@ test("batch approval comes from the server, never from a self-asserted checkbox"
     page.getByText("本次全部订单按各自当前配送执行的服务端批准提交"),
   ).toBeVisible();
 
-  await expect(page.getByLabel("拍照或选择照片", { exact: true })).toBeEnabled();
-  await page
-    .locator('input[type="file"].batch-proof-file')
-    .setInputFiles("public/assets/icon-512.png");
+  await takePhoto(page);
   await expect(page.getByAltText("批量交付照片预览")).toBeVisible();
   await page.getByRole("button", { name: "确认批量送达（1 单）" }).click();
   await expect(
@@ -1101,22 +1225,17 @@ test("courier identity icons are shared, inert and update after account associat
 });
 
 test("offline capture is retained across reload and retries the saved photo", async ({ page }, info) => {
-  await requireDirectFilePicker(page);
   const state = initialState("DELIVERING");
   await boot(page, state);
   await page.goto(appUrl("/courier/orders/ORD-1/proof"));
 
-  const capture = page.getByLabel("拍照或选择照片", { exact: true });
   const panel = page.locator("section.panel").filter({
     has: page.getByRole("heading", { name: "记录交付照片" }),
   });
-  const input = panel.locator('input[type="file"]');
   const retry = page.getByRole("button", { name: "重新上传第 1 张照片" });
-  await expect(capture).toBeEnabled();
+  await expect(panel.getByRole("button", { name: "现场拍照" })).toBeEnabled();
   await page.context().setOffline(true);
-  const chooser = await openFilePicker(page, input);
-  expect(chooser.isMultiple()).toBe(true);
-  await chooser.setFiles("public/assets/icon-512.png");
+  await takePhoto(page);
   await expect(panel.getByRole("alert")).toContainText("网络已断开");
   await expect(panel.getByAltText("交付照片预览")).toBeVisible();
   await expect(retry).toBeVisible();
@@ -1153,7 +1272,7 @@ test("offline capture is retained across reload and retries the saved photo", as
 
   await retry.click();
   await expect(panel.getByText("照片已就绪", { exact: true })).toHaveCount(1);
-  await input.setInputFiles("public/assets/icon-512.png");
+  await takePhoto(page);
   await expect(panel.getByText("照片已就绪", { exact: true })).toHaveCount(2);
   expect(state.calls.filter((call) => call.path === "/assets" && call.method === "POST")).toHaveLength(2);
   await page.getByRole("button", { name: "获取当前位置" }).click();

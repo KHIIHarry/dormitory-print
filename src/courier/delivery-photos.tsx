@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Image as ImageIcon, RotateCcw, X } from "lucide-react";
-import { NativeFilePicker } from "../components/native-file-picker";
+import { Image as ImageIcon, RotateCcw, X } from "lucide-react";
+import { DeliveryCamera } from "./delivery-camera";
 import { Notice } from "../components/ui";
 import { DEMO, request } from "../lib/api";
-import { isV1ImageUpload } from "../v1/upload-client";
 import { loadPhotoDraft, savePhotoDraft, type DraftPhoto } from "./delivery-photo-cache";
 import { photoTransfer, submissionErrorText } from "./task-state";
 import "./delivery-photos.css";
@@ -18,7 +17,6 @@ export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
   currentScope.current = scope;
   const running = useRef(new Map<string, AbortController>());
   const [transfers, setTransfers] = useState<Record<string, string>>({});
-  const [error, setError] = useState("");
   const [cacheWarning, setCacheWarning] = useState(false);
 
   useEffect(() => {
@@ -28,7 +26,6 @@ export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
     latest.current = initial;
     setDraft(initial);
     setTransfers({});
-    setError("");
     setCacheWarning(false);
     if (scope) {
       void loadPhotoDraft(scope).catch(() => [] as DraftPhoto[]).then((photos) => {
@@ -109,36 +106,24 @@ export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
     }
   };
 
-  const add = async (files: File[]) => {
-    if (!scope || !assignmentId || !latest.current.loaded || currentScope.current !== scope) return;
-    const images = files.filter(isV1ImageUpload);
-    const remaining = maxPhotos - latest.current.photos.length;
-    const added = images.slice(0, remaining).map((file): DraftPhoto => ({
+  const add = async (file: File) => {
+    if (!scope || !assignmentId || !latest.current.loaded || currentScope.current !== scope ||
+        latest.current.photos.length >= maxPhotos) return;
+    const photo: DraftPhoto = {
       id: crypto.randomUUID(),
       uploadKey: crypto.randomUUID(),
       assignmentId,
       file,
-    }));
-    setError(images.length > remaining
-      ? "每次交付最多 5 张照片"
-      : images.length < files.length ? "请选择图片格式的交付照片" : "");
-    if (!added.length) return;
-    setTransfers((current) => ({
-      ...current,
-      ...Object.fromEntries(added.map(({ id }) => [id, "等待上传…"])),
-    }));
-    await save([...latest.current.photos, ...added], added);
-    for (const photo of added) {
-      if (currentScope.current !== scope) return;
-      if (latest.current.photos.some(({ id }) => id === photo.id)) await upload(photo);
-    }
+    };
+    setTransfers((current) => ({ ...current, [photo.id]: "等待上传…" }));
+    await save([...latest.current.photos, photo], [photo]);
+    if (latest.current.photos.some(({ id }) => id === photo.id)) await upload(photo);
   };
 
   const remove = (id: string) => {
     running.current.get(id)?.abort();
     running.current.delete(id);
     setTransfers(({ [id]: _, ...current }) => current);
-    setError("");
     void save(latest.current.photos.filter((photo) => photo.id !== id));
   };
 
@@ -148,7 +133,6 @@ export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
       for (const controller of running.current.values()) controller.abort();
       running.current.clear();
       setTransfers({});
-      setError("");
       void save([]);
     } else {
       void savePhotoDraft(scope, []).catch(() => {});
@@ -162,7 +146,7 @@ export function useDeliveryPhotos(scope: string | null, assignmentId: string) {
       ? [{ ...photo, assetId: photo.assetId }] : [],
   );
   return {
-    photos, ready, loaded, transfers, error, cacheWarning, add, upload, remove, clear,
+    photos, ready, loaded, transfers, cacheWarning, add, upload, remove, clear,
     assignmentId,
     pending: !loaded || ready.length !== photos.length,
   };
@@ -237,7 +221,7 @@ export function DeliveryPhotoPicker({
   skip?: boolean;
 }) {
   const locked = disabled || !draft.loaded || !draft.assignmentId || skip;
-  const pickerLabel = draft.photos.length ? "添加照片" : "拍照或选择照片";
+  const pickerLabel = draft.photos.length ? "继续拍照" : "现场拍照";
   const failures = draft.photos.map((photo) =>
     draft.transfers[photo.id] ? undefined :
       photo.assignmentId !== draft.assignmentId ? "配送执行已变更，请重新上传这张照片" :
@@ -246,23 +230,16 @@ export function DeliveryPhotoPicker({
   return (
     <div className="delivery-photo-picker">
       <div className="delivery-photo-picker-heading">
-        <NativeFilePicker
-          className="btn secondary"
-          inputClassName={batch ? "batch-proof-file" : "delivery-proof-file"}
+        <DeliveryCamera
+          key={JSON.stringify([draft.assignmentId, locked])}
           label={pickerLabel}
-          accept="image/*"
-          multiple
           disabled={locked || draft.photos.length >= maxPhotos}
-          onFiles={(files) => void draft.add(Array.from(files))}
-        >
-          <Camera size={18} aria-hidden="true" />
-          {pickerLabel}
-        </NativeFilePicker>
-        <span aria-label={`已选择 ${draft.photos.length} 张，最多 ${maxPhotos} 张`}>
+          onCapture={(file) => void draft.add(file)}
+        />
+        <span aria-label={`已拍摄 ${draft.photos.length} 张，最多 ${maxPhotos} 张`}>
           {draft.photos.length} / {maxPhotos} 张
         </span>
       </div>
-      {draft.error && <Notice type="error" reveal>{draft.error}</Notice>}
       {draft.cacheWarning && draft.photos.length > 0 && (
         <Notice type="warning">设备未能保存照片草稿，请留在此页，联网后重试。</Notice>
       )}

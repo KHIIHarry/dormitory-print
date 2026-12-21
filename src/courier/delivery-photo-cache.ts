@@ -13,7 +13,7 @@ type StoredPhoto = Omit<DraftPhoto, "file"> & {
   type: string;
   lastModified: number;
 };
-type StoredDraft = { scope: string; expiresAt: number; photos: StoredPhoto[] };
+type StoredDraft = { source: "camera"; scope: string; expiresAt: number; photos: StoredPhoto[] };
 type StoredFile = { scope: string; id: string; bytes: ArrayBuffer };
 
 const draftStore = "photos";
@@ -73,7 +73,8 @@ export async function loadPhotoDraft(scope: string): Promise<DraftPhoto[]> {
     const binaries = files.index("scope").getAll(IDBKeyRange.only(scope));
     transaction.oncomplete = () => {
       const draft = read.result as StoredDraft | undefined;
-      if (!draft || draft.expiresAt <= now) {
+      // Legacy drafts could include files chosen from the photo library.
+      if (draft?.source !== "camera" || draft.expiresAt <= now) {
         resolve([]);
         return;
       }
@@ -89,7 +90,7 @@ export async function loadPhotoDraft(scope: string): Promise<DraftPhoto[]> {
 
 export function savePhotoDraft(scope: string, photos: DraftPhoto[], added: DraftPhoto[] = []) {
   // Persist raw bytes once. WebKit may refuse to store a camera-backed File
-  // directly in IndexedDB, especially when the picker closes while offline.
+  // directly in IndexedDB, especially while offline.
   const operation = (pendingWrites.get(scope) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const db = await openDrafts();
     const binaries = await Promise.all(added.map(async ({ file, id }) => ({
@@ -102,6 +103,7 @@ export function savePhotoDraft(scope: string, photos: DraftPhoto[], added: Draft
       for (const binary of binaries) files.put(binary);
       if (photos.length) {
         drafts.put({
+          source: "camera",
           scope,
           expiresAt: Date.now() + retentionMs,
           photos: photos.map(({ file, ...entry }) => ({
