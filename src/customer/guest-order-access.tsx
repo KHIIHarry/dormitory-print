@@ -291,20 +291,16 @@ function GuestOrderAccessBoundary({
             <strong>游客订单链接默认有效 14 天</strong>
             <p>{guestAccessRemaining(current.value, elapsed)}</p>
           </div>
-          <p>
-            关联已验证的账号后，可在「我的订单」长期查看订单记录。
-            {!identity.customer.account?.verified && (
-              <>
-                {" "}
-                <Link
-                  className="guest-account-link"
-                  to={`/u/account/login?${new URLSearchParams({ returnTo })}`}
-                >
-                  注册或登录，保存到我的订单
-                </Link>
-              </>
-            )}
-          </p>
+          {!identity.customer.account?.verified && (
+            <p>
+              <Link
+                className="guest-account-link"
+                to={`/u/account/login?${new URLSearchParams({ returnTo })}`}
+              >
+                注册或登录，保存到我的订单
+              </Link>
+            </p>
+          )}
           {claimError && (
             <Notice type="error" reveal>
               {claimError}

@@ -1185,7 +1185,8 @@ test("order after-sales requires allowedActions, posts exact DTOs and separates 
     name: "选择售后处理方式",
     exact: true,
   });
-  await expect(page.getByText("还没有售后记录")).toBeVisible();
+  await expect(page.getByRole("button", { name: "申请售后", exact: true })).toBeVisible();
+  await expect(page.getByText("还没有售后记录")).toHaveCount(0);
   await expect(pendingChoice).toHaveCount(0);
   state.cases = cases;
   state.order = { ...state.order, version: 4 };
@@ -1205,9 +1206,9 @@ test("order after-sales requires allowedActions, posts exact DTOs and separates 
     .locator("section.panel")
     .filter({ hasText: "售后与退款" });
   await expect(afterSales).toBeVisible();
-  await afterSales.getByRole("button", { name: "申请售后 / 取消退款" }).click();
+  await afterSales.getByRole("button", { name: "申请售后" }).click();
   const form = afterSales.locator(".v1-form");
-  await form.getByRole("button", { name: "商家责任 · 补打 / 退款" }).click();
+  await form.getByRole("button", { name: "商家责任" }).click();
   await form
     .getByRole("button", { name: "免费重做 / 补打", exact: true })
     .click();
@@ -1252,11 +1253,7 @@ test("order after-sales requires allowedActions, posts exact DTOs and separates 
   await expect(
     page.getByText("调整依据：管理员自定义调整：补装订损耗"),
   ).toBeVisible();
-  await expect(
-    page.getByText(
-      /订单已确认收款或进入履约，原文件、打印参数和应付快照不会修改/,
-    ),
-  ).toBeVisible();
+  await expect(page.locator(".order-detail-page aside .notice")).toHaveCount(0);
   await expect(
     page.getByText("调整依据：管理员自定义调整：补打纸张损耗"),
   ).toBeVisible();
@@ -1276,6 +1273,70 @@ test("order after-sales requires allowedActions, posts exact DTOs and separates 
   await expect(pendingChoice).toHaveCount(0);
 });
 
+test("订单只显示实际费用和可用的售后操作", async ({ page }, info) => {
+  await installApi(page, {
+    order: orderFixture({
+      actualStartedAt: "2026-10-30T03:30:00Z",
+      files: [{
+        id: "F1", kind: "DOCUMENT", name: "课堂笔记.pdf", size: 48100, pages: 10,
+        bindingType: "NONE", bindingStatus: "NOT_REQUIRED", printStatus: "ATTEMPTED",
+        segments: [{ id: "segment", range: "1–10", copies: 1, colorMode: "BW", sides: "SIMPLEX" }],
+      }],
+    }),
+  });
+  await page.goto(appUrl("/u/orders/ORD-1"));
+  const fee = page.locator("section.panel").filter({ hasText: "订单费用" });
+  const service = page.locator("section.panel").filter({ hasText: "售后与退款" });
+  const toggle = service.getByRole("button", { name: "申请售后", exact: true });
+  await expect(fee.locator(".price-total strong")).toHaveText("¥12.00");
+  await expect(toggle).toBeVisible();
+  await expect(service.locator(".notice, .empty, .loading")).toHaveCount(0);
+  await expect(fee.locator(".notice")).toHaveCount(0);
+  await expect(page.getByText(/保存订单访问方式|如有疑问，请向管理员|暂无补充费用/)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "补充费用" })).toHaveCount(0);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    if (width >= 768) {
+      expect(await page.locator(".site-header nav a").evaluateAll(links => links.every(link => {
+        const range = document.createRange();
+        range.selectNodeContents(link);
+        return range.getBoundingClientRect().height < 25;
+      }))).toBe(true);
+    }
+    await page.screenshot({ path: info.outputPath(`order-compact-${width}.png`), fullPage: true, scale: "css" });
+    await toggle.click();
+    await expect(service.getByRole("button", { name: "自身原因" })).toBeDisabled();
+    await expect(service.getByRole("button", { name: "商家责任" })).toHaveAttribute("aria-pressed", "true");
+    await service.getByRole("checkbox").first().check();
+    for (const panel of [fee, service]) {
+      const errors = await panel.evaluate((card) => {
+        const r = card.getBoundingClientRect();
+        const css = getComputedStyle(card);
+        return [...card.querySelectorAll("button, textarea, input[type=number], .checkbox-label, .price-rows > div, .price-total strong")].filter((el) => {
+          const box = el.getBoundingClientRect();
+          return box.left < r.left + parseFloat(css.paddingLeft) - 1 ||
+            box.right > r.right - parseFloat(css.paddingRight) + 1 ||
+            (el.matches("button, textarea, input, label") && Math.min(box.height, box.width) < 44) ||
+            (el.matches("textarea, input") && parseFloat(getComputedStyle(el).fontSize) < 16);
+        }).map(el => el.outerHTML);
+      });
+      expect(errors).toEqual([]);
+    }
+    expect(await page.evaluate(() => scrollX === 0 && document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await service.evaluate(el => el.scrollIntoView({ block: "center" }));
+    const submit = service.getByRole("button", { name: "提交售后申请" });
+    await expect(submit).toBeInViewport({ ratio: 1 });
+    if (width < 768) {
+      const nav = (await page.locator(".bottom-nav").boundingBox())!;
+      const button = (await submit.boundingBox())!;
+      expect(button.y + button.height).toBeLessThanOrEqual(nav.y);
+    }
+    await service.screenshot({ path: info.outputPath(`order-request-${width}.png`), scale: "css" });
+    await service.getByRole("button", { name: "收起申请" }).click();
+  }
+});
+
 test("read-only or disallowed order never exposes after-sales creation", async ({
   page,
 }) => {
@@ -1286,16 +1347,9 @@ test("read-only or disallowed order never exposes after-sales creation", async (
     cases: [],
   });
   await page.goto(appUrl("/u/orders/ORD-1"));
-  const afterSales = page
-    .locator("section.panel")
-    .filter({ hasText: "售后与退款" });
-  await expect(afterSales).toBeVisible();
-  await expect(
-    afterSales.getByRole("button", { name: "申请售后 / 取消退款" }),
-  ).toHaveCount(0);
-  await expect(
-    afterSales.getByText(/服务端 allowedActions 未开放售后申请/),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "订单费用" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "售后与退款" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "申请售后" })).toHaveCount(0);
 });
 
 test("account settings has two identity actions and mobile-only rewards navigation", async ({
@@ -2571,13 +2625,12 @@ test("requested slot and auto-close deadline are shown before settlement; unpaid
   await page.goto(appUrl("/u/orders/ORD-1"));
   await expect(page.getByText("管理员确认收款后占用名额。")).toBeVisible();
   await expect(
-    page.getByText(/未人工确认收款，订单将按配置期限自动关闭/),
+    page.getByText(/2026\/10\/31 20:00:00 前未确认收款将自动关单/),
   ).toBeVisible();
+  await expect(page.getByRole("button", { name: "撤销订单" })).toBeVisible();
+  await expect(page.getByText(/未结算订单请直接/)).toHaveCount(0);
   await expect(
-    page.getByText(/未结算订单请直接在订单费用中撤销，无需申请售后/),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "申请售后 / 取消退款" }),
+    page.getByRole("button", { name: "申请售后" }),
   ).toHaveCount(0);
 });
 
@@ -2590,7 +2643,7 @@ test("order after-sales remains available and the legacy data route redirects to
     page.getByRole("heading", { level: 1, name: "售后与退款" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "申请售后 / 取消退款" }),
+    page.getByRole("button", { name: "申请售后" }),
   ).toBeVisible();
 
   await page.goto(appUrl("/u/account/data"));
@@ -2727,10 +2780,12 @@ test("pickup-code icon copies the complete contact message without a separate mo
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     const metrics = await page.locator(".detail-code").evaluate((row) => {
+      const bounds = row.getBoundingClientRect();
       const label = row.querySelector(":scope > span")!.getBoundingClientRect();
       const value = row.querySelector("strong > span")!.getBoundingClientRect();
       const button = row.querySelector("button")!.getBoundingClientRect();
       return {
+        fits: label.left >= bounds.left - 1 && button.right <= bounds.right + 1,
         labelY: label.y + label.height / 2,
         valueY: value.y + value.height / 2,
         buttonY: button.y + button.height / 2,
@@ -2748,6 +2803,7 @@ test("pickup-code icon copies the complete contact message without a separate mo
           })),
       };
     });
+    expect(metrics.fits).toBe(true);
     expect(Math.abs(metrics.labelY - metrics.valueY)).toBeLessThanOrEqual(1);
     expect(Math.abs(metrics.buttonY - metrics.valueY)).toBeLessThanOrEqual(1);
     expect(metrics.gap).toBeGreaterThanOrEqual(8);
@@ -2764,6 +2820,15 @@ test("pickup-code icon copies the complete contact message without a separate mo
   }
   await page.goto(appUrl("/u/orders/ORD-1/contact"));
   await expect(page.locator(".contact-text")).toHaveCount(0);
+  await expect(page.locator(".contact-order")).toBeVisible();
+  await expect(page.locator(".contact-page .notice")).toHaveCount(0);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => scrollX === 0 && document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    const contact = page.locator(".contact-page");
+    await expect(page.locator(".site-header")).toHaveCount(1);
+    await contact.screenshot({ path: test.info().outputPath(`contact-${width}.png`), scale: "css" });
+  }
   await page
     .locator(".pickup-code")
     .getByRole("button", { name: "复制联系文案", exact: true })

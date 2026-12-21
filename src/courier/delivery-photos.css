@@ -18,7 +18,7 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.delivery-photo-picker [role="alert"] p {
+.delivery-photo-picker > .notice {
   margin: 0;
 }
 .delivery-photo-picker [role="alert"] p + p {

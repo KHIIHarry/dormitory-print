@@ -1,3 +1,4 @@
+import { TaskStatus } from "../components/feedback";
 import { AmountInput } from "../components/amount-input";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -872,15 +873,13 @@ export function CustomerSupplementaryPanel({
   const items = data?.items || [];
   const summary = data?.summary;
 
+  if (!loading && !loadError && !items.length && !summary?.extras.chargeCount && !notice)
+    return null;
+
   return (
     <Panel title="补充费用">
-      <p className="supp-intro">
-        这些费用是原订单之外的最终固定金额，用于排版、装订或文档整理等额外工作；
-        不使用优惠券、满量或员工折扣，也不会改变原订单报价与交付状态。
-      </p>
-      {DEMO && <Notice type="info">演示模式不显示补充费用。</Notice>}
       {loading ? (
-        <Loading label="正在读取补充费用" />
+        <TaskStatus label="正在读取补充费用" />
       ) : loadError ? (
         <ErrorState message={loadError} retry={() => void load()} />
       ) : (
@@ -911,12 +910,7 @@ export function CustomerSupplementaryPanel({
               <span role="alert">{write.error}</span>
             </Notice>
           )}
-          {!items.length ? (
-            <Empty
-              title="暂无补充费用"
-              text="如管理员登记了额外排版、装订或文档整理费用，会显示在这里。"
-            />
-          ) : (
+          {items.length > 0 && (
             <div className="supp-list">
               {items.map((charge) => (
                 <article className="supp-charge" key={charge.id}>

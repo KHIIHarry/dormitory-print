@@ -386,7 +386,7 @@ export function AfterSalesPanel({
 
   const openForm = () => {
     action.clear();
-    setResponsibility("CUSTOMER");
+    setResponsibility(actualStarted ? "MERCHANT" : "CUSTOMER");
     setSolution("REFUND");
     setReason("");
     setAffected({});
@@ -396,13 +396,11 @@ export function AfterSalesPanel({
   const submit = async () => {
     const trimmed = reason.trim();
     if (trimmed.length < 2) {
-      action.setError("请填写至少 2 个字的原因，便于管理员核实。");
+      action.setError("请填写至少 2 个字的原因。");
       return;
     }
     if (responsibility === "CUSTOMER" && actualStarted) {
-      action.setError(
-        "订单已登记实际开印，自身原因不支持退款。如属商家错印、漏印、丢失或损坏，请选择商家责任。",
-      );
+      action.setError("已开始打印，个人原因无法退款。");
       return;
     }
     const affectedItems = Object.entries(affected)
@@ -420,9 +418,7 @@ export function AfterSalesPanel({
         },
       );
       setFormOpen(false);
-      action.setSuccess(
-        "售后申请已提交。是否批准、退款金额与线下退款登记由管理员核实后处理。",
-      );
+      action.setSuccess("售后申请已提交");
       await load();
     });
   };
@@ -470,16 +466,22 @@ export function AfterSalesPanel({
       (item.source === "ADMIN" || caseAllowedActions(item)) &&
       chooseAction(item),
   );
+  const embedded = priorityTarget !== undefined;
+  const empty = !loading && !loadError && cases.length === 0;
+  if (embedded && (DEMO || (empty && !canRequest))) return null;
   return (
     <Panel
-      title="售后与退款"
+      className="after-sales-panel"
+      title={embedded ? "售后与退款" : "售后记录"}
       action={
-        canRequest ? (
+        canRequest && !DEMO ? (
           <button
             className="text-button"
+            aria-expanded={formOpen}
+            disabled={!!action.pending}
             onClick={() => (formOpen ? setFormOpen(false) : openForm())}
           >
-            {formOpen ? "收起申请" : "申请售后 / 取消退款"}
+            {formOpen ? "收起申请" : "申请售后"}
           </button>
         ) : undefined
       }
@@ -503,65 +505,44 @@ export function AfterSalesPanel({
           priorityTarget,
         )}
       {DEMO ? (
-        <Notice type="warning">
-          当前为演示模式。售后申请、审核与退款登记必须连接真实
-          API；演示环境不会伪造提交成功。
-        </Notice>
+        <Notice type="warning">演示模式暂不支持申请售后。</Notice>
       ) : (
         <>
-          <Notice>
-            已提交、已批准与管理员已登记退款是不同阶段：提交后需管理员核实；批准金额可能按受影响项目调整并必须填写依据；实际线下退款由管理员单独登记。已付款订单的原文件、打印参数和应付快照不会被修改。
-          </Notice>
-          {currentOrder && !canRequest && (
-            <Notice>
-              {currentOrder.status === "CANCELLED"
-                ? "订单已关闭。如有退款或售后疑问，请联系管理员核实。"
-                : !currentOrder.settlement
-                  ? "未结算订单请直接在订单费用中撤销，无需申请售后；如已实际转款但后台未确认，请联系管理员核对收款。"
-                  : access
-                    ? "专属链接仅供查看。请使用拥有该订单的账号操作，或联系管理员核验。"
-                    : "当前订单状态或服务端 allowedActions 未开放售后申请；如已完成履约或已开印，请直接联系管理员核实商家责任。"}
-            </Notice>
-          )}
-          {actualStarted && (
-            <Notice type="warning">
-              服务端已登记实际开印：自身原因不支持退款；商家错印、漏印、丢失或损坏仍可申请核实。
-            </Notice>
-          )}
           {formOpen && canRequest && (
             <div className="v1-form">
-              <Field label="申请类型">
-                <div className="segmented-control">
-                  <button
-                    type="button"
-                    className={responsibility === "CUSTOMER" ? "selected" : ""}
-                    onClick={() => {
-                      setResponsibility("CUSTOMER");
-                      setSolution("REFUND");
-                    }}
-                  >
-                    自身原因 · 取消 / 退款
-                  </button>
-                  <button
-                    type="button"
-                    className={responsibility === "MERCHANT" ? "selected" : ""}
-                    onClick={() => setResponsibility("MERCHANT")}
-                  >
-                    商家责任 · 补打 / 退款
-                  </button>
-                </div>
-              </Field>
               <Field
-                label="期望处理方式"
-                hint={
-                  responsibility === "CUSTOMER"
-                    ? "自身原因仅支持申请取消并退款；是否可退以管理员核实实际开印为准。"
-                    : "商家核实责任后，由你选择免费重做 / 补打，或退受影响部分。"
-                }
+                label="申请类型"
+                hint={actualStarted ? "已开始打印，个人原因无法退款。" : undefined}
               >
                 <div className="segmented-control">
                   <button
                     type="button"
+                    disabled={actualStarted}
+                    aria-pressed={responsibility === "CUSTOMER"}
+                    className={responsibility === "CUSTOMER" ? "selected" : ""}
+                    onClick={() => {
+                      setResponsibility("CUSTOMER");
+                      setSolution("REFUND");
+                      setAffected({});
+                    }}
+                  >
+                    自身原因
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={responsibility === "MERCHANT"}
+                    className={responsibility === "MERCHANT" ? "selected" : ""}
+                    onClick={() => setResponsibility("MERCHANT")}
+                  >
+                    商家责任
+                  </button>
+                </div>
+              </Field>
+              <Field label="期望处理方式">
+                <div className="segmented-control">
+                  <button
+                    type="button"
+                    aria-pressed={solution === "REFUND"}
                     className={solution === "REFUND" ? "selected" : ""}
                     disabled={responsibility === "CUSTOMER" && actualStarted}
                     onClick={() => setSolution("REFUND")}
@@ -570,6 +551,7 @@ export function AfterSalesPanel({
                   </button>
                   <button
                     type="button"
+                    aria-pressed={solution === "REPRINT"}
                     className={solution === "REPRINT" ? "selected" : ""}
                     disabled={responsibility === "CUSTOMER"}
                     onClick={() => setSolution("REPRINT")}
@@ -578,23 +560,17 @@ export function AfterSalesPanel({
                   </button>
                 </div>
               </Field>
-              <Field
-                label="申请原因 *"
-                hint="说明具体问题，如错印、漏印、缺页、损坏或取消原因。"
-              >
+              <Field label="申请原因 *">
                 <textarea
                   rows={3}
                   maxLength={500}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  placeholder="请描述实际问题，方便管理员核实"
+                  placeholder="请描述遇到的问题"
                 />
               </Field>
               {responsibility === "MERCHANT" && lines.length > 0 && (
-                <Field
-                  label="受影响项目（选填）"
-                  hint="按报价行选择受影响数量；不选则由管理员核实全部或部分项目。"
-                >
+                <Field label="受影响项目（选填）">
                   <div className="v1-affected">
                     {lines.map((line) => (
                       <div className="v1-affected-row" key={line.key}>
@@ -617,7 +593,8 @@ export function AfterSalesPanel({
                               : line.service === "PHOTO"
                                 ? "照片"
                                 : line.unit === "PIECE" ? "回形针" : "装订"}{" "}
-                            · {line.quantity}{PRICE_LINE_UNITS[line.unit]} · {money(line.amountCents)}
+                            · {line.quantity}{PRICE_LINE_UNITS[line.unit]} ·{" "}
+                            <span className="money">{money(line.amountCents)}</span>
                           </span>
                         </label>
                         {line.key in affected && (
@@ -667,14 +644,11 @@ export function AfterSalesPanel({
             </div>
           )}
           {loading && cases.length === 0 ? (
-            <Loading label="正在读取售后记录…" />
+            <TaskStatus label="正在读取售后记录…" />
           ) : loadError ? (
             <ErrorState message={loadError} retry={() => void load()} />
           ) : cases.length === 0 ? (
-            <Empty
-              title="还没有售后记录"
-              text="如资料有错印、漏印、丢失或损坏，可在订单允许时提交售后申请。"
-            />
+            !embedded && !formOpen && <p className="form-hint">暂无售后记录</p>
           ) : (
             <div className="v1-cases">
               {cases.map((item) => {
@@ -712,11 +686,11 @@ export function AfterSalesPanel({
                     <dl className="v1-amounts">
                       <div>
                         <dt>系统建议金额</dt>
-                        <dd>{money(item.suggestedCents)}</dd>
+                        <dd className="money">{money(item.suggestedCents)}</dd>
                       </div>
                       <div>
                         <dt>管理员批准金额</dt>
-                        <dd>
+                        <dd className="money">
                           {item.approvedCents === null
                             ? "尚未批准"
                             : money(item.approvedCents)}
@@ -725,13 +699,14 @@ export function AfterSalesPanel({
                       <div>
                         <dt>线下退款登记</dt>
                         <dd>
-                          {refundCents === null
-                            ? "尚未登记"
-                            : `${money(refundCents)}${
-                                refundRecordedAt
-                                  ? ` · ${formatTime(refundRecordedAt)}`
-                                  : ""
-                              }`}
+                          {refundCents === null ? (
+                            "尚未登记"
+                          ) : (
+                            <span className="money">{money(refundCents)}</span>
+                          )}
+                          {refundCents !== null && refundRecordedAt && (
+                            <small> · {formatTime(refundRecordedAt)}</small>
+                          )}
                         </dd>
                       </div>
                     </dl>
@@ -740,16 +715,6 @@ export function AfterSalesPanel({
                         调整依据：{item.adjustmentBasis}
                       </p>
                     )}
-                    {item.approvedCents !== null &&
-                      item.approvedCents !== item.suggestedCents && (
-                        <p className="v1-basis">
-                          批准金额与系统建议相差{" "}
-                          {money(
-                            Math.abs(item.approvedCents - item.suggestedCents),
-                          )}
-                          ，以管理员填写依据为准。
-                        </p>
-                      )}
                     {chooseAction(item) && (
                       <div className="v1-choice">
                         <p>管理员已核实商家责任，请选择处理方式：</p>
@@ -822,10 +787,7 @@ function CustomerAfterSalesContent() {
   const loading = resources.orders?.loading && !resources.orders?.hasData;
   return (
     <main className="content-page">
-      <PageHeading
-        title="售后与退款"
-        description="提交申请，查看核实、批准与管理员线下退款登记的真实状态。"
-      />
+      <PageHeading title="售后与退款" />
       {!id ? (
         <Empty title="缺少订单" text="请从订单详情进入售后申请。" />
       ) : loading && !order ? (
@@ -1121,6 +1083,6 @@ export function autoCloseNotice(
   if (order.status !== "PENDING_CONFIRMATION") return null;
   const deadline = closeDeadlineOf(order, unpaidTimeoutMinutes);
   if (deadline)
-    return `若 ${formatTime(deadline)} 前仍未人工确认收款，订单将按配置期限自动关闭（以服务端关闭结果为准）。`;
-  return "未配置未付款自动关闭期限；如长期未确认收款，请联系管理员。";
+    return `${formatTime(deadline)} 前未确认收款将自动关单。`;
+  return null;
 }

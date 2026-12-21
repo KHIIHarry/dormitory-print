@@ -14,7 +14,6 @@ import {
   ownsAccountOrder,
   type CustomerGuestAccess,
 } from "./guest-order-policy";
-import { CustomerSavedLink } from "../growth/order-links";
 import { GuestOrderBoundary, useGuestOrderLink } from "./guest-order-access";
 import { PickupLocationPanel } from "./pickup-location";
 import { growthRequest } from "../growth/client";
@@ -30,27 +29,22 @@ import {
 import {
   ArrowLeft,
   ArrowRight,
-  CalendarDays,
   Check,
   CheckCircle2,
   ChevronRight,
   Clock,
-  Copy,
   Download,
   FileText,
   MapPin,
   MessageCircle,
   PackageCheck,
-  Phone,
   Plus,
   Printer,
   RefreshCw,
   Search,
-  ShieldCheck,
-  Truck,
 } from "lucide-react";
 import { DEMO, useStore } from "../lib/store";
-import { money, now } from "../lib/api";
+import { money } from "../lib/api";
 import {
   Badge,
   Button,
@@ -65,7 +59,6 @@ import {
   PageHeading,
   Panel,
   PriceRows,
-  SectionLink,
 } from "../components/ui";
 import { DeliveryProofGallery, proofPhotoSources } from "../components/delivery-proof";
 import { RefreshStatus, ResourceSkeleton } from "../components/feedback";
@@ -204,8 +197,8 @@ export function OrderList() {
         title="我的订单"
         description={
           customer.authKind === "REGISTERED"
-            ? "显示当前账号和本机有效访问期内的订单。"
-            : "显示有效访问期内的本机游客订单。关联账号后可长期查看订单记录。"
+            ? undefined
+            : "仅显示本机有效期内的游客订单"
         }
         action={
           <LinkButton to="/u/new">
@@ -322,9 +315,6 @@ export function OrderList() {
           />
         )}
       </div>
-      <Notice>
-        专属链接可单独查看订单。链接丢失后，请联系管理员重新签发。
-      </Notice>
     </main>
   );
 }
@@ -373,10 +363,7 @@ function ContactContent() {
         <span>
           <MessageCircle size={24} />
         </span>
-        <div>
-          <h2>添加管理员微信</h2>
-          <p>请使用微信扫描下方二维码</p>
-        </div>
+        <h2>添加管理员微信</h2>
       </div>
       {data.config.qrUrl ? (
         <>
@@ -388,17 +375,9 @@ function ContactContent() {
             <Download size={16} />
           </a>
         </>
-      ) : (
-        <div className="qr-unconfigured">
-          <MessageCircle size={38} />
-          <strong>管理员二维码尚未配置</strong>
-          <p>
-            {DEMO
-              ? "当前为前端演示。正式接单前，需在系统配置中上传真实二维码。"
-              : "请联系管理员获取微信，暂时无法扫码添加。"}
-          </p>
-        </div>
-      )}
+      ) : !data.config.wechat ? (
+        <p className="form-hint">管理员微信暂未配置</p>
+      ) : null}
       {data.config.wechat && (
         <div className="wechat-id">
           <span>微信号：{data.config.wechat}</span>
@@ -432,7 +411,6 @@ function ContactContent() {
           {!order.settlement && <Notice>{closedUnsettledGuidance}</Notice>}
         </Panel>
         {!order.settlement && data.config.qrUrl && wechatPanel}
-        <CustomerSavedLink orderId={order.id} link={guestLink} />
         <div className="contact-actions">
           <LinkButton to={`/u/orders/${id}`}>
             查看订单详情
@@ -464,18 +442,18 @@ function ContactContent() {
           <i />
         </div>
         <h1>订单提交成功！</h1>
-        <p>
-          {order.settlement?.confirmedAt
-            ? "结算已确认，请在订单详情中查看最新进度。"
-            : order.totalCents === 0
-              ? "请联系管理员确认零元结算，确认后安排打印。"
-              : "请联系管理员核对线下付款，确认后安排打印。"}
-        </p>
+        {!order.settlement?.confirmedAt && (
+          <p>
+            {order.totalCents === 0
+              ? "无需转账，请将提取码发给管理员确认。"
+              : "请发提取码给管理员，确认付款后打印。"}
+          </p>
+        )}
       </div>
       <div className="contact-grid">
         <Panel className="contact-order">
           <Badge status={displayOrderStatus(order)} />
-          <p>你的订单提取码</p>
+          <p>订单提取码</p>
           <div className="pickup-code">
             <span>{order.pickupCode}</span>
             <OrderContactCopy order={order} guestLink={guestLink} />
@@ -483,13 +461,6 @@ function ContactContent() {
           <div className="contact-amount">
             本次应付<strong>{money(order.totalCents)}</strong>
           </div>
-          <Notice>
-            {order.settlement?.confirmedAt
-              ? "本单结算已确认，可通过订单详情查看后续进度。"
-              : order.totalCents === 0
-                ? "本单无需转账。请发送提取码，请管理员明确确认零元结算后安排打印。"
-                : "点击提取码后的复制图标，将订单文案发送给管理员；完成线下付款后，我们会核对收款并安排打印。"}
-          </Notice>
         </Panel>
         {wechatPanel}
       </div>
@@ -500,7 +471,6 @@ function ContactContent() {
           showInstructions={order.status !== "PICKED_UP"}
         />
       )}
-      <CustomerSavedLink orderId={order.id} link={guestLink} />
       <div className="contact-actions">
         <LinkButton to={`/u/orders/${id}`}>
           查看订单详情
@@ -538,12 +508,6 @@ function ContactContent() {
           {order.identificationProgress.total === 0 && " · 正在准备"}
         </p>
       )}
-      <p className="save-link-note">
-        <ShieldCheck size={15} />
-        {order.accessKind === "OWNER" || order.ownerAccountId
-          ? "订单已保存到账号，可在「我的订单」查看订单记录。"
-          : "游客订单链接默认有效 14 天。关联账号后可长期查看订单记录。"}
-      </p>
       {qrPreview}
     </main>
   );
@@ -718,16 +682,10 @@ function OrderDetailContent() {
                 如需协调，请联系管理员并提供提取码。
               </p>
             </>
+          ) : order.status === "PENDING_PRINT" ? (
+            order.packingStatus === "PACKED" && <p>资料已装袋</p>
           ) : (
-            !(awaitingPayment && closeNotice) && (
-              <p>
-                {order.status === "PENDING_PRINT"
-                  ? order.packingStatus === "PACKED"
-                    ? "资料已装袋"
-                    : pickup ? "打印、整理和装袋完成后即可自取" : "打印、整理和装袋完成后安排配送"
-                  : batch?.reason || "最新进度会在这里同步，请留意更新。"}
-              </p>
-            )
+            batch?.reason && !closeNotice && <p>{batch.reason}</p>
           )}
           {order.addressReview && showDeliveryPriority && (
             <p className="order-status-message" role="status">
@@ -817,7 +775,7 @@ function OrderDetailContent() {
       )}
       {status === "DELIVERED" && proof && <OrderDeliveryProof proof={proof} />}
       <div ref={setAfterSalesPriorityTarget} />
-      <div className="detail-grid">
+      <div className={awaitingPayment ? undefined : "detail-grid"}>
         <div>
           <OrderFilesPanel key={order.id} title="打印文件" files={order.files}>
             {order.files.map((f) => (
@@ -935,20 +893,22 @@ function OrderDetailContent() {
           {status !== "DELIVERED" && proof && (
             <OrderDeliveryProof proof={proof} />
           )}
-          <Panel title="订单动态">
-            <div className="history-list">
-              {order.history.map((h, i) => (
-                <div key={i}>
-                  <i />
-                  <div>
-                    <strong>{h.title}</strong>
-                    <span>{formatDisplayTime(h.time)}</span>
-                    {h.description && <p>{h.description}</p>}
+          {order.history.length > 0 && (
+            <Panel title="订单动态">
+              <div className="history-list">
+                {order.history.map((h, i) => (
+                  <div key={i}>
+                    <i />
+                    <div>
+                      <strong>{h.title}</strong>
+                      <span>{formatDisplayTime(h.time)}</span>
+                      {h.description && <p>{h.description}</p>}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          </Panel>
+                ))}
+              </div>
+            </Panel>
+          )}
           <CustomerSupplementaryPanel
             orderId={order.id}
             canDispute={
@@ -963,8 +923,8 @@ function OrderDetailContent() {
             priorityTarget={afterSalesPriorityTarget}
           />
         </div>
-        <aside>
-          {!awaitingPayment && (
+        {!awaitingPayment && (
+          <aside>
             <Panel title="订单费用">
               <PriceRows
                 total={order.totalCents}
@@ -972,18 +932,9 @@ function OrderDetailContent() {
                 fulfillmentMethod={order.fulfillmentMethod}
                 totalLabel={closed ? "原订单金额" : undefined}
               />
-              {closed ? (
-                <Notice>以上为下单时的费用记录，订单已关闭。</Notice>
-              ) : (
-                <Notice>
-                  订单已确认收款或进入履约，原文件、打印参数和应付快照不会修改。如需调整内容，请申请售后核实或重新下单。
-                </Notice>
-              )}
             </Panel>
-          )}
-          <CustomerSavedLink orderId={order.id} link={guestLink} />
-          <Notice>如有疑问，请向管理员提供提取码 {order.pickupCode}。</Notice>
-        </aside>
+          </aside>
+        )}
       </div>
       {edit && (
         <Modal

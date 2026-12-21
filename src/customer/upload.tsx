@@ -1195,13 +1195,9 @@ export function UploadPage() {
                 每单最多 {data.config.maxFiles} 个文件，单个不超过{" "}
                 {data.config.maxMb} MB。
               </li>
-              <li>
-                图片上传后可选择 A4 纸或 5 寸照片纸；A4 按实际纸张收费，5
-                寸照片纸仅支持图片。
-              </li>
-              <li>加密文件请先解除密码后重新上传。</li>
+              <li>图片可选 A4 纸或 5 寸照片纸。</li>
+              <li>加密文件请先解密。</li>
             </ul>
-            <Notice>上传后还可以调整打印参数，并预览最终效果。</Notice>
           </Panel>
           {DEMO && (
             <div className="demo-help">

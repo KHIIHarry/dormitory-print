@@ -291,7 +291,7 @@ test("uploaded images require a paper choice and can use A4 document printing", 
   await expect(
     page.getByRole("button", { name: "查看最终 PDF", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText(/本单 A4 用纸 1 张/)).toBeVisible();
+  await expect(page.locator(".checkout-summary").getByText(/A4打印 · 1张/)).toBeVisible();
 });
 
 test("final PDF checking requires the confirmation preview, while view-only cannot acknowledge", async ({

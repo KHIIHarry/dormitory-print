@@ -9,7 +9,8 @@ test.beforeAll(async () => {
   process.env.VITE_DEMO_MODE = "false";
   server = await createServer({
     cacheDir: `node_modules/.vite-reports-${test.info().project.name}`,
-    server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
+    // Vite falls back to 5173 for port 0, colliding with the mobile UI server.
+    server: { host: "127.0.0.1", port: 5210 + test.info().parallelIndex, hmr: false, watch: null },
   });
   await server.listen();
   const address = server.httpServer?.address();

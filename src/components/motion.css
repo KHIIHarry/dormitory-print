@@ -36,12 +36,14 @@
 }
 .resource-refresh > div {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 8px;
 }
 .resource-refresh button {
+  flex-shrink: 0;
+  align-self: center;
   min-height: 44px;
+  margin-block: -11px;
   color: inherit;
 }
 .resource-skeleton {

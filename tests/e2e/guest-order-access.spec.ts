@@ -114,6 +114,7 @@ test("guest contact copy includes only the current link and switches after accou
   });
   const copy = page.getByRole("button", { name: "复制联系文案", exact: true });
   const copied = () => page.evaluate(() => (window as any).orderCopiedText);
+  await expect(page.getByText(/保存订单访问方式|复制专属链接|订单二维码/)).toHaveCount(0);
   await copy.click();
   const origin = new URL(page.url()).origin;
   const valid = `${origin}/u/order-link?orderId=o1#token=${"s".repeat(64)}`;
@@ -132,6 +133,7 @@ test("guest contact copy includes only the current link and switches after accou
     );
 
   await page.getByRole("link", { name: "查看订单详情", exact: true }).click();
+  await expect(page.getByText(/保存订单访问方式|复制专属链接|订单二维码/)).toHaveCount(0);
   await copy.click();
   await expect.poll(copied).toContain(`\n\n游客订单\n订单访问链接：${valid}`);
 
@@ -146,9 +148,8 @@ test("guest contact copy includes only the current link and switches after accou
   );
 
   await page.getByRole("button", { name: "确认关联到我的订单" }).click();
-  await expect(
-    page.getByRole("heading", { name: "账号订单", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("status", { name: "游客订单访问期限" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "账号订单", exact: true })).toHaveCount(0);
   await copy.click();
   expect((await copied()).split("\n\n")[1]).toBe(
     [

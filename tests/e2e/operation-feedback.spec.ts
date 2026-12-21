@@ -1,8 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { expectNoticeAligned } from "./notice-alignment";
 
-test("shared toasts fit short copy and wrap long copy within the screen gutters", async ({
-  page,
-}, info) => {
+async function mount(page: Page) {
   const main = await (await page.request.get("/src/main.tsx")).text();
   const react = main.match(/from "([^"]*\/react\.js\?[^"]*)"/)![1];
   const dom = main.match(/from "([^"]*\/react-dom_client\.js\?[^"]*)"/)![1];
@@ -21,14 +20,48 @@ test("shared toasts fit short copy and wrap long copy within the screen gutters"
         import React from '${react}';
         import ReactDOM from '${dom}';
         import { OperationFeedback } from '/src/components/operation-feedback.tsx';
+        import { RefreshStatus } from '/src/components/feedback.tsx';
         import '/src/styles.css';
+        import '/src/components/motion.css';
         const root = ReactDOM.createRoot(document.getElementById('root'));
         window.showToast = message => root.render(React.createElement(OperationFeedback, {toast:{message,tone:'success'},dismiss:()=>{}}));
-        window.showToast('校区设置已保存');
+        window.showAlert = () => root.render(React.createElement(OperationFeedback, {
+          issue: {message:'提交失败，请刷新后重试',tone:'error',layer:null}, dismiss:()=>root.render(null),
+        }));
+        window.showRetry = error => root.render(React.createElement(RefreshStatus, {
+          loading:false, error, retry:()=>root.render(null),
+        }));
       </script></html>`,
     }),
   );
   await page.goto("/feedback-fixture");
+}
+
+test("顶部操作和刷新失败提示与首行对齐，支持关闭和重试", async ({ page }, info) => {
+  await mount(page);
+  const alert = page.getByRole("alert");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => (window as any).showAlert());
+    await expectNoticeAligned(page.locator(".operation-feedback .notice"), "strong");
+    await page.getByRole("button", { name: "关闭提示" }).click();
+    await expect(alert).toHaveCount(0);
+    for (const error of ["网络超时", "网络连接中断，请稍后刷新并核对订单状态。"]) {
+      await page.evaluate((message) => (window as any).showRetry(message), error);
+      await expectNoticeAligned(alert, ":scope > div > span");
+      const retry = alert.getByRole("button", { name: "重试" });
+      expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await alert.screenshot({ path: info.outputPath(`retry-${error.length}-${width}.png`), scale: "css" });
+      await retry.click();
+      await expect(alert).toHaveCount(0);
+    }
+  }
+});
+
+test("shared toasts fit short copy and wrap long copy within the screen gutters", async ({
+  page,
+}, info) => {
+  await mount(page);
   const toast = page.getByRole("status");
   const short = "校区设置已保存";
   const long =

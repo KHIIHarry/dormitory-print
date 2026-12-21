@@ -811,19 +811,6 @@ function ReviewContent() {
   const accountAdopted =
     !!quote?.checkoutAccountId &&
     quote.checkoutAccountId === identity.customer.account?.id;
-  const a4Sheets =
-    quote?.lines
-      .filter((line) => line.service === "A4")
-      .reduce((sum, line) => sum + line.quantity, 0) || 0;
-  const publicVolume = data.config.volumeDiscounts;
-  const nextVolumeTier =
-    publicVolume?.enabled &&
-    (!publicVolume.effectiveAt || Date.parse(publicVolume.effectiveAt) <= clock)
-      ? [...publicVolume.tiers]
-          .filter((tier) => tier.minSheets > a4Sheets)
-          .sort((a, b) => a.minSheets - b.minSheets)[0]
-      : undefined;
-
   const hasCampusChoices = data.campuses.length > 0;
   const selectedCampus = data.campuses.find((item) => item.id === campus);
   const activeCampus = selectedCampus?.selectionEnabled
@@ -1215,7 +1202,7 @@ function ReviewContent() {
             <div className="checkout-promotion-stack">
               {original ? (
                 <Notice>
-                  当前修订保持原订单的结算归属与优惠授权。单订单链接授权不会读取或换用原账号其他优惠券；若原优惠不再适用，请由有权订单持有人重新确认报价。
+                  沿用原订单的优惠权限。
                 </Notice>
               ) : (
                 <>
@@ -1224,7 +1211,7 @@ function ReviewContent() {
                       <Notice>
                         {accountAdopted
                           ? "本次结算使用当前账号，账号优惠券已生效。"
-                          : "已登录账号。正在将本次结算关联到账号并重新报价，账号优惠会自动生效…"}
+                          : "正在更新账号优惠…"}
                       </Notice>
                       {!accountAdopted && quoteError && (
                         <Button
@@ -1246,18 +1233,13 @@ function ReviewContent() {
                       )}
                     </>
                   ) : (
-                    <>
-                      <Notice>
-                        游客可正常打印并自动享用已配置的满量优惠；验证邮箱登录后可选择关联本次结算并使用账号券。
-                      </Notice>
-                      <Button
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => setLoginOpen(true)}
-                      >
-                        登录 / 注册以使用账号优惠
-                      </Button>
-                    </>
+                    <Button
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => setLoginOpen(true)}
+                    >
+                      登录 / 注册以使用账号优惠
+                    </Button>
                   )}
                   {verified && coupons.loading && (
                     <Notice>正在加载账号优惠券…</Notice>
@@ -1268,10 +1250,7 @@ function ReviewContent() {
                       retry={coupons.reload}
                     />
                   )}
-                  <Field
-                    label="优惠选择"
-                    hint="优惠券会与满量优惠比较，同额优先满量。不用券仍可享满量优惠。"
-                  >
+                  <Field label="优惠选择">
                     <select
                       disabled={
                         !configReady ||
@@ -1327,11 +1306,6 @@ function ReviewContent() {
                         ))}
                     </select>
                   </Field>
-                  {accountAdopted && coupons.data?.items.length === 0 && (
-                    <small>
-                      暂无可用账号优惠券，仍可享用实际配置的满量优惠。
-                    </small>
-                  )}
                 </>
               )}
               {original &&
@@ -1603,15 +1577,13 @@ function ReviewContent() {
             {!selectableSlots.length && (
               <Notice>
                 {activeCampus
-                  ? "当前校区暂无可预约配送时段"
-                  : "请先选择校区以查看配送时段"}
-                ，可保留当前工作进度与已上传文件，
-                待管理员开放或调整时段后再下单。
+                  ? "当前校区暂无可预约配送时段。"
+                  : "请先选择校区以查看配送时段。"}
               </Notice>
             )}
             {fields.slot && <p className="field-error">{fields.slot}</p>}
             <p className="form-hint">
-              所选为申请时段：人工确认收款后才占用时段容量，结算前不保证名额。最终配送时间以管理员更新计划为准。
+              确认收款后才会保留配送名额。
             </p>
             <p className="form-hint">{unpaidDeadlineHint}</p>
           </Panel>}
@@ -1631,56 +1603,25 @@ function ReviewContent() {
             ) : contentCurrent && quote && quoteMatchesMethod ? (
               <>
                 <PriceRows total={quote.totalCents} quote={quote} />
-                <p className="form-hint">
-                  本单 A4 用纸{" "}
-                  {quote.lines
-                    .filter((line) => line.service === "A4")
-                    .reduce((sum, line) => sum + line.quantity, 0)}{" "}
-                  张。照片与装订不计入满量折扣。
-                </p>
-                {!quote.volumeDiscountCandidate && nextVolumeTier && (
-                  <p className="form-hint">
-                    距当前配置的满量门槛还差{" "}
-                    {nextVolumeTier.minSheets - a4Sheets} 张 A4
-                    用纸，实际减免以报价结果为准。
-                  </p>
-                )}
-                {quote.volumeDiscountCandidate && (
-                  <Notice>
-                    A4 原价{" "}
-                    {money(quote.volumeDiscountCandidate.a4SubtotalCents)}，满{" "}
-                    {quote.volumeDiscountCandidate.minSheets} 张享{" "}
-                    {quote.volumeDiscountCandidate.payRateBps / 1000} 折，可减{" "}
-                    {money(quote.volumeDiscountCandidate.discountCents)}。
-                    {quote.selectedPromotionType === "VOLUME_TIER"
-                      ? "本次采用满量优惠，优惠券保持可用。"
-                      : quote.selectedPromotionType === "NONE"
-                        ? "本次没有实际减免。"
-                        : "本次采用更优的优惠方案。"}
-                  </Notice>
-                )}
                 {quote.discounts.map((discount) => (
-                  <Notice key={discount.kind}>
-                    {discount.description} · 本次减免{" "}
-                    {money(discount.amountCents)}
-                  </Notice>
+                  <p className="form-hint" key={discount.kind}>
+                    {discount.description} · 已减 <b>{money(discount.amountCents)}</b>
+                  </p>
                 ))}
                 {priceChanged && (
                   <Notice type="warning">
                     价格已更新，请核对新报价并重新勾选确认金额。
                   </Notice>
                 )}
-                <p className="form-hint">
-                  本次报价有效期至{" "}
-                  {new Date(quote.expiresAt).toLocaleTimeString("zh-CN", {
-                    timeZone: "Asia/Shanghai",
-                    hour12: false,
-                  })}
-                  （有效时长{" "}
-                  {(data.config as unknown as { quoteMinutes?: number })
-                    .quoteMinutes ?? 15}{" "}
-                  分钟）。报价过期或价格更新后，请重新获取报价并确认金额。订单提交后锁定报价。
-                </p>
+                {!expired && (
+                  <p className="form-hint">
+                    报价有效期至{" "}
+                    {new Date(quote.expiresAt).toLocaleTimeString("zh-CN", {
+                      timeZone: "Asia/Shanghai",
+                      hour12: false,
+                    })}
+                  </p>
+                )}
                 {expired && (
                   <Notice type="warning">
                     报价已过期，请重新报价并确认金额，PDF 检查记录会保留。
@@ -1698,8 +1639,7 @@ function ReviewContent() {
                     }
                   />
                   <span>
-                    我确认本次应付 {money(quote.totalCents)}
-                    ，并按此金额提交订单。
+                    我确认本次应付 <b>{money(quote.totalCents)}</b>
                   </span>
                 </label>
               </>
@@ -1723,11 +1663,6 @@ function ReviewContent() {
                 重新获取报价
               </Button>
             )}
-            {quote && quoteMatchesMethod && <Notice>
-              {quote.totalCents === 0
-                ? "本单优惠后无需转账，下单后联系管理员人工确认零元结算。"
-                : "下单后添加管理员微信，核对提取码与金额后线下付款。"}
-            </Notice>}
             {method === "PICKUP" && <p className="form-hint">{unpaidDeadlineHint}</p>}
             {submissionIssue && (
               <Notice type="warning">

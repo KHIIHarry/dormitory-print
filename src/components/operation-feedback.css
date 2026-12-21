@@ -21,8 +21,6 @@
 }
 .operation-feedback .notice > svg {
   width: 18px;
-  height: 18px;
-  margin-top: 4px;
 }
 .operation-feedback .notice > div {
   display: flex;
@@ -32,7 +30,6 @@
 .operation-feedback-body {
   flex: 1;
   min-width: 0;
-  padding-block: 3px;
   overflow-wrap: anywhere;
 }
 .operation-feedback-body strong {

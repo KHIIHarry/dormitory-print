@@ -415,13 +415,16 @@ svg.lucide {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Keep the icon centered on the first line, including wrapped messages. */
 .notice > svg {
   flex-shrink: 0;
-  margin-top: 3px;
+  width: 16px;
+  height: 1lh;
   color: inherit;
 }
 .notice p {
   margin: 0;
+  line-height: inherit;
 }
 .notice a {
   color: inherit;
@@ -2882,6 +2885,13 @@ button.map-hotspot {
   color: var(--primary);
   width: 16px;
 }
+.order-list-toolbar .tabs button {
+  min-width: 44px;
+  font-size: 13px;
+}
+.order-list-toolbar .search-input input {
+  font-size: 16px;
+}
 .order-list-toolbar {
   margin-top: 4px;
 }
@@ -2986,8 +2996,9 @@ button.map-hotspot {
   margin: 18px 0 8px;
 }
 .success-heading p {
-  font-size: 12px;
-  color: #9c8a7a;
+  font-size: 14px;
+  color: #75685c;
+  text-wrap: pretty;
   margin-bottom: 0;
 }
 .success-art {
@@ -3064,8 +3075,9 @@ button.map-hotspot {
 }
 .contact-grid {
   display: grid;
-  grid-template-columns: 1.1fr 1fr;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   gap: 23px;
+  align-items: start;
 }
 .contact-grid > .panel {
   padding: 30px;
@@ -3074,8 +3086,8 @@ button.map-hotspot {
   text-align: center;
 }
 .contact-order > p {
-  font-size: 11px;
-  color: #9c8d80;
+  font-size: 13px;
+  color: #75685c;
   margin: 23px 0 10px;
 }
 .pickup-code {
@@ -3091,21 +3103,21 @@ button.map-hotspot {
   letter-spacing: 0;
 }
 .contact-amount {
-  margin: 19px 0 18px;
+  margin-top: 19px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 13px;
-  font-size: 11px;
-  color: #a5907e;
+  gap: 6px 13px;
+  font-size: 13px;
+  color: #75685c;
 }
 .contact-amount strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   font-size: 24px;
   color: var(--primary);
   font-weight: 500;
-}
-.contact-order > .notice {
-  text-align: left;
 }
 .wechat-title {
   display: flex;
@@ -3123,12 +3135,11 @@ button.map-hotspot {
 }
 .wechat-title h2 {
   font-size: 15px;
-  margin-bottom: 4px;
-}
-.wechat-title p {
-  font-size: 10px;
-  color: #a39488;
   margin: 0;
+}
+.wechat-panel > .form-hint {
+  margin-top: 16px;
+  font-size: 13px;
 }
 .qr-image {
   width: 170px;
@@ -3137,39 +3148,19 @@ button.map-hotspot {
 .qr-image img {
   width: 100%;
 }
-.qr-unconfigured {
-  min-height: 210px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  text-align: center;
-  background: #faf8f5;
-  border-radius: 12px;
-  margin: 22px 0 0;
-  color: #ccb7a3;
-  padding: 25px;
-}
-.qr-unconfigured strong {
-  font-size: 12px;
-  color: #a18a77;
-  font-weight: 500;
-}
-.qr-unconfigured p {
-  font-size: 10px;
-  color: #b5a494;
-  margin: 0;
-  max-width: 240px;
-}
 .wechat-id {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 7px;
-  font-size: 10px;
-  color: #a28872;
+  justify-content: space-between;
+  gap: 8px;
   margin-top: 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.wechat-id .copy-btn {
+  min-width: 44px;
+  min-height: 44px;
 }
 .qr-large {
   width: 300px;
@@ -3191,16 +3182,6 @@ button.map-hotspot {
 .closed-contact-page .pickup-code .copy-btn {
   min-width: 44px;
   min-height: 44px;
-}
-.save-link-note {
-  font-size: 10px;
-  color: #ac9b8c;
-  text-align: center;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 6px;
-  margin-top: 21px;
 }
 .detail-status {
   background: var(--cream);
@@ -3333,6 +3314,44 @@ button.map-hotspot {
   grid-template-columns: minmax(0, 1fr) 310px;
   gap: 24px;
 }
+.order-detail-page .panel:not(.order-delivery-window) .detail-dl :is(dt, dd) {
+  font-size: 13px;
+  line-height: 1.65;
+}
+.order-detail-page .detail-dl dd > .text-button {
+  font-size: 13px;
+  min-height: 44px;
+}
+.order-detail-page .detail-dl > div:first-child {
+  padding-top: 0;
+}
+.order-detail-page .detail-dl > div:last-child {
+  padding-bottom: 0;
+}
+.order-detail-page .detail-grid > * {
+  min-width: 0;
+}
+:is(.order-detail-page, .checkout-summary) .price-rows > div,
+:is(.order-detail-page, .checkout-summary) .price-rows b {
+  font-size: 13px;
+}
+:is(.order-detail-page, .checkout-summary) .price-rows > div > span {
+  color: #75685c;
+}
+:is(.order-detail-page, .checkout-summary) .price-rows > .price-total {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 16px 0 12px;
+  padding-top: 14px;
+}
+:is(.order-detail-page, .checkout-summary) .price-rows .price-total strong {
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.order-detail-page .price-rows > .price-total {
+  margin-bottom: 0;
+}
 .detail-grid > aside .btn {
   width: 100%;
   font-size: 12px;
@@ -3373,7 +3392,7 @@ button.map-hotspot {
   flex-shrink: 0;
 }
 .order-timeline b {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 400;
   white-space: nowrap;
   color: #a69b90;
@@ -6944,9 +6963,6 @@ select.campus-filter:focus {
     line-height: 1.5;
     margin-top: 12px;
   }
-  .success-heading p {
-    font-size: 10px;
-  }
   .success-heading {
     margin-bottom: 26px;
   }
@@ -6959,28 +6975,17 @@ select.campus-filter:focus {
   }
   .contact-order > p {
     margin-top: 18px;
-    font-size: 10px;
   }
   .pickup-code {
     font-size: 38px;
     gap: 15px;
     letter-spacing: 3px;
   }
-  .contact-amount {
-    font-size: 10px;
-    margin: 17px 0;
-  }
   .contact-amount strong {
     font-size: 23px;
   }
   .wechat-title h2 {
     font-size: 14px;
-  }
-  .wechat-title p {
-    font-size: 9px;
-  }
-  .qr-unconfigured {
-    min-height: 185px;
   }
   .contact-actions {
     flex-direction: column;
@@ -6990,17 +6995,6 @@ select.campus-filter:focus {
   .contact-actions .btn {
     min-height: 45px;
     font-size: 12px;
-  }
-  .save-link-note {
-    font-size: 9px;
-    line-height: 1.8;
-    text-align: left;
-    align-items: flex-start;
-    padding: 0 4px;
-  }
-  .save-link-note svg {
-    flex-shrink: 0;
-    margin-top: 2px;
   }
   .detail-status {
     padding: 23px 20px;
@@ -7022,19 +7016,12 @@ select.campus-filter:focus {
     margin-top: 20px;
   }
   .detail-code > span {
-    font-size: 9px;
+    font-size: 12px;
   }
   .detail-code > strong {
     font-size: 25px;
     margin: 0;
     gap: 12px;
-  }
-  .detail-code .copy-btn {
-    width: 30px;
-    height: 30px;
-    min-height: 30px;
-    min-width: 30px;
-    padding: 5px;
   }
   .order-timeline {
     padding: 28px 0;
@@ -7053,13 +7040,11 @@ select.campus-filter:focus {
     margin: 0;
     z-index: -1;
   }
-  .order-timeline b {
-    font-size: 8px;
-  }
+
   .order-timeline span {
     width: 25px;
     height: 25px;
-    font-size: 9px;
+    font-size: 12px;
   }
   .order-payment-primary .price-total {
     display: grid;
@@ -7084,7 +7069,7 @@ select.campus-filter:focus {
     margin-left: 7px;
   }
   .order-detail-page > .page-heading .btn {
-    font-size: 9px;
+    font-size: 12px;
     min-height: 44px;
     padding: 8px 11px;
   }
@@ -7152,10 +7137,6 @@ select.campus-filter:focus {
     font-size: 12px;
     padding: 12px;
     margin: 15px 0;
-  }
-  .notice > svg {
-    width: 14px;
-    margin-top: 2px;
   }
   .empty {
     min-height: 220px;
@@ -8797,6 +8778,7 @@ button.session-action svg { stroke-width: 1.7; }
   min-width: 0;
 }
 .parent-brand-link, .customer-brand-link {
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
@@ -8812,7 +8794,19 @@ button.session-action svg { stroke-width: 1.7; }
   height: 29px;
   background: #ded7d1;
 }
-@media (max-width: 767px) {
+.customer-app .header-profile {
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  white-space: nowrap;
+}
+@media (min-width: 768px) and (max-width: 1100px) {
+  .customer-app .site-header-inner { padding-inline: 20px; gap: 14px; }
+  .customer-app .site-header nav:not(.workspace-switch) { gap: 16px; margin-right: 0; }
+  .customer-app .site-header nav a { white-space: nowrap; }
+  .customer-brand-group .brand small { display: none; }
+}
+@media (max-width: 900px) {
   .customer-app .site-header-inner { padding-inline: 16px; gap: 8px; }
   .customer-brand-group { gap: 8px; }
   .parent-brand-link img { height: 27px; }

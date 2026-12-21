@@ -98,11 +98,10 @@
   min-height: 44px;
   max-width: 100%;
 }
-.guest-access-banner .guest-account-link {
+.guest-access-banner a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  margin-block: -8px;
   max-width: 100%;
   color: #9e532e;
   font: inherit;
@@ -119,6 +118,7 @@
 }
 .detail-code {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   min-width: 0;
@@ -184,5 +184,16 @@
   .guest-status-actions .btn {
     flex: 1 1 106px;
     padding-inline: 8px;
+  }
+}
+
+@media (max-width: 374px) {
+  .detail-status .detail-code {
+    gap: 8px;
+  }
+  .detail-status .detail-code > strong {
+    font-size: 20px;
+    letter-spacing: 0.5px;
+    gap: 8px;
   }
 }

@@ -1,3 +1,4 @@
+import { expectNoticeAligned } from "./notice-alignment";
 import { spawn, type ChildProcess } from "node:child_process";
 import { test, expect, type Page, type Route } from "@playwright/test";
 
@@ -862,7 +863,7 @@ test("camera-only pinch and shortcuts crop the saved frame without opening a pic
   await expect.poll(() => activeCameras(page)).toBe(0);
 });
 
-test("camera permission denial allows retry without a local file fallback", async ({ page }) => {
+test("camera permission denial allows retry without a local file fallback", async ({ page }, info) => {
   const state = initialState();
   await boot(page, state);
   await page.goto(appUrl("/courier/orders/ORD-1/proof"));
@@ -878,6 +879,11 @@ test("camera permission denial allows retry without a local file fallback", asyn
   const dialog = page.getByRole("dialog", { name: "现场拍照" });
   await expect(dialog.getByText(/相机权限/)).toBeVisible();
   await expect(page.locator('input[type="file"]')).toHaveCount(0);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoticeAligned(dialog.locator(".notice.error"), ":scope > div");
+    await dialog.locator(".camera-error").screenshot({ path: info.outputPath(`camera-error-${width}.png`), scale: "css" });
+  }
   await dialog.getByRole("button", { name: "重新打开相机" }).click();
   await expect(dialog.getByRole("button", { name: "拍摄", exact: true })).toBeEnabled();
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
@@ -1330,6 +1336,7 @@ test("offline capture automatically resumes with the original shutter time", asy
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(retry).toBeVisible();
+    await expectNoticeAligned(panel.locator(".delivery-photo-picker .notice.error"), "p");
     const geometry = await retry.evaluate((button) => {
       const tile = button.closest(".delivery-photo-tile")!.getBoundingClientRect();
       const bounds = button.getBoundingClientRect();

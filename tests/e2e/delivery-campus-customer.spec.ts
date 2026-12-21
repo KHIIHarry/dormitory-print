@@ -126,10 +126,9 @@ test("switching campuses replaces the available slots and keeps checkout progres
   await expect(fees.getByText(/有效期至/)).toBeVisible();
   await expect(fees.getByText(/报价版本|价格版本|后台配置/)).toHaveCount(0);
   await expect(fees.getByText("合计应付")).toBeVisible();
-  await expect(fees.getByText(/照片与装订不计入满量折扣/)).toBeVisible();
-  await expect(fees.getByText(/订单提交后锁定报价/)).toBeVisible();
+  await expect(fees.getByText(/照片与装订不计入满量折扣|订单提交后锁定报价/)).toHaveCount(0);
   await expect(fees.getByRole("checkbox", { name: /我确认本次应付/ })).toBeVisible();
-  await expect(fees.getByText(/核对提取码与金额后线下付款/)).toBeVisible();
+  await expect(fees.locator(".notice")).toHaveCount(0);
   await page.getByLabel("微信昵称 *", { exact: true }).fill("保留的昵称");
   await page.getByRole("button", { name: /东校区/ }).first().click();
   const east = page.getByRole("button", { name: /东校区时段/ });
@@ -144,7 +143,7 @@ test("switching campuses replaces the available slots and keeps checkout progres
   const slotPanel = page.locator("section").filter({
     has: page.getByRole("heading", { name: "选择预约配送时段" }),
   });
-  const slotHint = slotPanel.getByText(/^所选为申请时段/);
+  const slotHint = slotPanel.getByText("确认收款后才会保留配送名额。");
   const deadlineHint = slotPanel.getByText(
     "提交后 30 分钟内未确认收款，订单将自动关闭。",
     { exact: true },
@@ -213,6 +212,8 @@ test("switching campuses replaces the available slots and keeps checkout progres
     expect(deadlineBounds?.x).toBe(slotBounds?.x);
     expect(deadlineBounds?.width).toBe(slotBounds?.width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    await fees.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await fees.screenshot({ path: info.outputPath(`checkout-fees-${width}.png`), scale: "css" });
     if (width === 390 || width === 1440) {
       await contactPanel.screenshot({
         path: info.outputPath(`checkout-contact-${width}.png`), scale: "css",
@@ -221,7 +222,6 @@ test("switching campuses replaces the available slots and keeps checkout progres
         path: info.outputPath(`checkout-slot-hints-${width}.png`),
       });
       await east.screenshot({ path: info.outputPath(`checkout-window-${width}.png`) });
-      await fees.screenshot({ path: info.outputPath(`checkout-fees-${width}.png`) });
     }
   }
   await expect(page.getByRole("button", { name: /西校区时段/ })).toHaveCount(0);
@@ -312,7 +312,8 @@ test("guest switches to pickup without resetting PDF approval and sees pickup pr
   expect(posted).not.toHaveProperty("locationId");
   expect(posted).not.toHaveProperty("slotId");
   await expect(page.getByRole("heading", { name: "订单提交成功！" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "复制专属链接" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "复制联系文案" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /复制专属链接|订单二维码|保存或分享/ })).toHaveCount(0);
   const instruction = "到达自取点后，请自行核对资料袋上的提取码，确认无误后取走。";
   await expect(page.getByText(instruction, { exact: true })).toBeVisible();
   await expect(page.getByText("请在订单显示「待自取」后前往。", { exact: true })).toBeVisible();
