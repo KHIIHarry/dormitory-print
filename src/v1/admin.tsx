@@ -66,6 +66,7 @@ function useAdminOnly() {
     capabilities: session.data?.capabilities || [],
     loading: session.loading,
     error: session.error,
+    failure: session.failure,
     reload: session.reload,
   };
 }
@@ -79,7 +80,7 @@ function useList<T>(path: string | null) {
   const [loadedPath, setLoadedPath] = useState(path);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(!!path);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [sequence, setSequence] = useState(0);
   const requestId = useRef(0);
   useEffect(() => {
@@ -90,13 +91,13 @@ function useList<T>(path: string | null) {
       setNextCursor(null);
     }
     if (!path) {
-      setError("");
+      setError(null);
       setLoading(false);
       return;
     }
     let active = true;
     setLoading(true);
-    setError("");
+    setError(null);
     growthRequest<{ items: T[]; nextCursor?: string | null }>(path)
       .then((result) => {
         if (!active) return;
@@ -104,7 +105,7 @@ function useList<T>(path: string | null) {
         setNextCursor(result.nextCursor || null);
       })
       .catch((cause) => {
-        if (active) setError(errorText(cause));
+        if (active) setError(cause);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -126,7 +127,7 @@ function useList<T>(path: string | null) {
       setItems((current) => [...current, ...(result.items || [])]);
       setNextCursor(result.nextCursor || null);
     } catch (cause) {
-      if (request === requestId.current) setError(errorText(cause));
+      if (request === requestId.current) setError(cause);
     } finally {
       if (request === requestId.current) setLoading(false);
     }
@@ -555,7 +556,7 @@ export function AdminAfterSaleDetail() {
   const canPay = access.allowed && (access.capabilities.includes("*") || access.capabilities.includes("payment.manage"));
   const [item, setItem] = useState<AfterSaleCase | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [sequence, setSequence] = useState(0);
   const [review, setReview] = useState(false);
   const [refund, setRefund] = useState(false);
@@ -575,13 +576,13 @@ export function AdminAfterSaleDetail() {
     if (!id) return;
     let active = true;
     setLoading(true);
-    setError("");
+    setError(null);
     growthRequest<AfterSaleCase>(adminAfterSaleDetailPath(id))
       .then((value) => {
         if (active) setItem(value);
       })
       .catch((cause) => {
-        if (active) setError(errorText(cause));
+        if (active) setError(cause);
       })
       .finally(() => {
         if (active) setLoading(false);

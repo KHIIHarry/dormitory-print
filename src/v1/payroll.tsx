@@ -995,6 +995,7 @@ export function AdminPayrollPage({
       <ResourceState
         loading={ledger.loading}
         error={ledger.error}
+        failure={ledger.failure}
         hasData={ledger.hasData}
         refreshing={ledger.refreshing}
         reload={ledger.reload}
@@ -1193,6 +1194,7 @@ export function AdminPayrollPage({
               <ResourceState
                 loading={settlements.loading}
                 error={settlements.error}
+                failure={settlements.failure}
                 hasData={settlements.hasData}
                 refreshing={settlements.refreshing}
                 reload={settlements.reload}
@@ -1336,6 +1338,7 @@ export function StaffPayrollPanel() {
       <ResourceState
         loading={ledger.loading}
         error={ledger.error}
+        failure={ledger.failure}
         hasData={ledger.hasData}
         refreshing={ledger.refreshing}
         reload={ledger.reload}

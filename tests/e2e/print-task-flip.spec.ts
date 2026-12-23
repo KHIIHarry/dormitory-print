@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { createServer, type ViteDevServer } from "vite";
 import { createDemo } from "../../src/lib/demo";
+import { expectNoticeAligned } from "./notice-alignment";
 
 test.use({ serviceWorkers: "block", hasTouch: false, isMobile: false });
 
@@ -31,6 +32,113 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await server?.close();
   delete process.env.VITE_DEMO_MODE;
+});
+
+test("管理端加载失败区分登录和重试，提示与操作在窄屏对齐", async ({
+  page,
+}, info) => {
+  const { config } = createDemo();
+  const target = "/manage/print/test-task?order=test-order";
+  let expired = false;
+  const failure =
+    "打印任务暂时无法加载，请稍后重试。若问题持续，请检查网络连接。";
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/admin/print-tasks/test-task") {
+      return route.fulfill(
+        !expired
+          ? {
+              status: 503,
+              json: {
+                error: { code: "SERVICE_UNAVAILABLE", message: failure },
+              },
+            }
+          : {
+              status: 401,
+              json: {
+                error: { code: "AUTH_REQUIRED", message: "请先登录员工账号" },
+              },
+            },
+      );
+    }
+    const data =
+      path === "/api/v1/auth/me"
+        ? {
+            id: "admin",
+            role: "ADMIN",
+            capabilities: ["*"],
+            emailVerified: true,
+          }
+        : path.endsWith("/config")
+          ? config
+          : { items: [] };
+    return route.fulfill({ json: { data } });
+  });
+  await page.goto(baseURL + target);
+  const content = page.locator(".admin-content");
+  const alert = content.getByRole("alert");
+  await expect(alert).toContainText(failure);
+  for (const kind of ["retry", "login"]) {
+    const action =
+      kind === "retry"
+        ? content.getByRole("button", { name: "重新加载" })
+        : content.getByRole("link", { name: "去登录" });
+    await expect(action).toBeVisible();
+    for (const width of [320, 375, 390, 430, 768, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expectNoticeAligned(content.locator(".notice"), "span");
+      const box = await action.boundingBox();
+      const message = await alert.boundingBox();
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+      if (kind === "login")
+        expect(box!.y).toBeLessThan(message!.y + message!.height);
+      if (box!.y < message!.y + message!.height) {
+        expect(box!.x - message!.x - message!.width).toBeGreaterThanOrEqual(12);
+        expect(
+          Math.abs(box!.y + box!.height / 2 - message!.y - message!.height / 2),
+        ).toBeLessThan(1);
+      } else {
+        expect(box!.y - message!.y - message!.height).toBeGreaterThanOrEqual(6);
+      }
+      const area = content.locator(".resource-error");
+      const edges = await area.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return {
+          left: rect.left + parseFloat(style.paddingLeft),
+          right: rect.right - parseFloat(style.paddingRight),
+        };
+      });
+      expect(message!.x).toBeGreaterThanOrEqual(edges.left - 1);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(edges.right + 1);
+      expect(
+        await area.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(1);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth,
+        ),
+      ).toBeLessThanOrEqual(1);
+      await area.screenshot({
+        path: info.outputPath(`resource-${kind}-${width}.png`),
+        scale: "css",
+      });
+    }
+    if (kind === "login") {
+      await expect(
+        content.getByRole("button", { name: "重新加载" }),
+      ).toHaveCount(0);
+      await expect(action).toHaveAttribute(
+        "href",
+        "/u/account/login?returnTo=" + encodeURIComponent(target),
+      );
+    }
+    expired = true;
+    await action.click();
+  }
+  await expect(page).toHaveURL(
+    baseURL + "/u/account/login?returnTo=" + encodeURIComponent(target),
+  );
 });
 
 const cases = [

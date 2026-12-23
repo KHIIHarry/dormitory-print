@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowRight, RefreshCw } from "lucide-react";
+import { useLocation } from "react-router-dom";
+import { customerLoginPath } from "../../components/role-switch";
 import { Button, Empty, Modal, Notice } from "../../components/ui";
 import { useStore } from "../../lib/store";
 import { growthRequest, useGrowthResource } from "../../growth/client";
@@ -19,9 +22,20 @@ export function errorText(error: unknown): string {
     ? error
     : item.message || "请求失败，请检查网络后重试";
 }
+function StaffLoginLink() {
+  const { pathname, search } = useLocation();
+  // Recheck the session on a full navigation so stale identity cannot bounce back.
+  return (
+    <a href={customerLoginPath(pathname + search)}>
+      去登录 <ArrowRight size={16} aria-hidden="true" />
+    </a>
+  );
+}
+
 export function ResourceState({
   loading,
   error,
+  failure,
   empty = false,
   reload,
   hasData = false,
@@ -41,6 +55,7 @@ export function ResourceState({
     | "paper";
   loading: boolean;
   error: unknown;
+  failure?: { status?: number } | null;
   empty?: boolean;
   reload: () => unknown;
 }) {
@@ -52,23 +67,37 @@ export function ResourceState({
           error={error ? errorText(error) : undefined}
           retry={reload}
         />
-        {empty && <Empty title="暂无记录" text="调整筛选条件或等待业务记录产生。" />}
+        {empty && (
+          <Empty title="暂无记录" text="调整筛选条件或等待业务记录产生。" />
+        )}
       </>
     );
   if (loading) return <ResourceSkeleton variant={variant} />;
-  if (error)
+  if (error) {
+    const login =
+      failure?.status === 401 ||
+      (typeof error === "object" && "status" in error && error.status === 401);
     return (
-      <Notice type="error">
-        <span role="alert">{errorText(error)}</span>{" "}
-        <Button variant="secondary" onClick={() => reload()}>
-          重新加载
-        </Button>
-      </Notice>
+      <div className="resource-error">
+        <Notice type={login ? "info" : "error"} role="alert">
+          <span>{login ? "请登录员工账号" : errorText(error)}</span>
+        </Notice>
+        {login ? (
+          <StaffLoginLink />
+        ) : (
+          <button type="button" onClick={() => reload()}>
+            <RefreshCw size={15} aria-hidden="true" />
+            重新加载
+          </button>
+        )}
+      </div>
     );
+  }
   if (empty)
     return <Empty title="暂无记录" text="调整筛选条件或等待业务记录产生。" />;
   return null;
 }
+
 export function useAdminAccess(capability: string) {
   const session = useGrowthResource<StaffSession>("/auth/me");
   const allowed =
@@ -79,6 +108,7 @@ export function useAdminAccess(capability: string) {
     allowed,
     loading: session.loading,
     error: session.error,
+    failure: session.failure,
     reload: session.reload,
   };
 }

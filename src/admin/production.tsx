@@ -53,7 +53,7 @@ import {
   growthRequest,
   useGrowthResource,
 } from "../growth/client";
-import { errorText } from "./growth/common";
+import { errorText, ResourceState } from "./growth/common";
 import { campusOfOrder } from "../lib/campus";
 import { CampusFilter, CampusTag } from "./campus-filter";
 import {
@@ -932,10 +932,8 @@ function DemoPackingCenter() {
           return (
             <Panel key={o.id} className="packing-card">
               <div className="packing-code">
-                <div>
-                  <small>提取码</small>
-                  <OrderPickupCode pickup={adminPickupOf(o)} href={`${ADMIN}/orders/${o.id}`} />
-                </div>
+                <small>提取码</small>
+                <OrderPickupCode pickup={adminPickupOf(o)} href={`${ADMIN}/orders/${o.id}`} />
                 <Badge
                   status={
                     o.packingStatus === "PACKED"
@@ -947,11 +945,10 @@ function DemoPackingCenter() {
                 />
               </div>
               {o.fulfillmentMethod === "PICKUP" ? <PackingPickupLocation address={o.pickupSnapshot?.address} /> : <p className="packing-location">
-                <MapPinIcon />
-                {data.buildings.find((b) => b.id === o.locationId)?.name}
                 <CampusTag
                   campus={campusOfOrder(data.campuses, data.buildings, o)}
                 />
+                <span>{data.buildings.find((b) => b.id === o.locationId)?.name}</span>
                 <span>{o.nickname}</span>
               </p>}
               <PackingChecklistToolbar
@@ -1067,7 +1064,7 @@ function MapPinIcon() {
 function useRemote<T>(path: string | null) {
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(!!path);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [sequence, setSequence] = useState(0);
   const reload = useCallback(() => setSequence((value) => value + 1), []);
   useEffect(() => {
@@ -1078,13 +1075,13 @@ function useRemote<T>(path: string | null) {
     }
     let active = true;
     setLoading(true);
-    setError("");
+    setError(null);
     growthRequest<T>(path)
       .then((value) => {
         if (active) setData(value);
       })
       .catch((cause) => {
-        if (active) setError(errorText(cause));
+        if (active) setError(cause);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -1108,7 +1105,7 @@ function ServerQueueState({
   reload,
 }: {
   loading: boolean;
-  error: string;
+  error: unknown;
   empty: boolean;
   reload: () => void;
 }) {
@@ -1119,14 +1116,7 @@ function ServerQueueState({
       </Panel>
     );
   if (error)
-    return (
-      <Notice type="error">
-        <span role="alert">{error}</span>
-        <Button variant="secondary" onClick={reload}>
-          重新加载
-        </Button>
-      </Notice>
-    );
+    return <ResourceState loading={false} error={error} reload={reload} />;
   if (empty)
     return (
       <Panel>
@@ -1658,14 +1648,7 @@ function ServerPrintTask() {
       </Panel>
     );
   if (taskState.error)
-    return (
-      <Notice type="error">
-        <span role="alert">{taskState.error}</span>
-        <Button variant="secondary" onClick={taskState.reload}>
-          重新加载
-        </Button>
-      </Notice>
-    );
+    return <ResourceState loading={false} error={taskState.error} reload={taskState.reload} />;
   if (!task)
     return (
       <Empty
@@ -2432,10 +2415,8 @@ function ServerPackingCenter() {
           return (
             <Panel key={task.id} className="packing-card">
               <div className="packing-code">
-                <div>
-                  <small>提取码</small>
-                  <OrderPickupCode pickup={adminPickupOf(task)} href={`${ADMIN}/orders/${task.orderId}`} />
-                </div>
+                <small>提取码</small>
+                <OrderPickupCode pickup={adminPickupOf(task)} href={`${ADMIN}/orders/${task.orderId}`} />
                 <Badge status={packed ? "PACKED" : ready ? "READY" : "BLOCKED"} />
               </div>
               {order?.fulfillmentMethod === "PICKUP" || ["READY_FOR_PICKUP", "PICKED_UP"].includes(task.orderStatus) ? <PackingPickupLocation address={order?.pickupSnapshot?.address} /> : <p className="packing-location">
@@ -2450,7 +2431,7 @@ function ServerPackingCenter() {
                   {data.buildings.find(
                     (building) =>
                       building.id === order?.locationId,
-                  )?.name || "未分校区"}
+                  )?.name}
                 </span>
               </p>}
               <PackingChecklistToolbar

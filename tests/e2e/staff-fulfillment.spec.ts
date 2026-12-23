@@ -522,3 +522,111 @@ test("管理端和装袋中心展示自取，领取登记保留在配送端", as
   ).toBeVisible();
   await checkLayouts(page, ".packing-grid", info);
 });
+
+test("装袋地点紧跟头像左边缘，校区和楼栋在窄屏可换行", async ({
+  page,
+}, info) => {
+  const campuses = ["崇明校区", "大学城东部教学园区研究生住宿区"].map(
+    (name, i) => ({
+      id: `campus-${i}`,
+      name,
+      selectionEnabled: true,
+      themeColor: "#c67c4e",
+    }),
+  );
+  const buildings = campuses.map((campus, i) => ({
+    id: `building-${i}`,
+    name: i ? "研究生公寓东区十号楼一楼大厅" : "CD栋",
+    campusId: campus.id,
+  }));
+  const orders = buildings.map((building, i) => ({
+    id: `order-${i}`,
+    pickupCode: i ? "QZTKL" : "N3VGW",
+    locationId: building.id,
+    status: "PENDING_PRINT",
+    files: [{ id: "file", pages: 3, finalArtifacts: [{ sheets: 3 }] }],
+  }));
+  const tasks = orders.map((order, i) => ({
+    id: `task-${i}`,
+    orderId: order.id,
+    pickupCode: order.pickupCode,
+    status: "READY",
+    checklistVersion: 1,
+    adminPickup: { pickupCode: order.pickupCode, placedWithAccount: !!i },
+    checklist: {
+      blockers: [],
+      items: [
+        {
+          fileId: "file",
+          name: "课程报告.pdf",
+          complete: true,
+          printStatus: "COMPLETED",
+          bindingStatus: "NOT_REQUIRED",
+        },
+      ],
+    },
+  }));
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/v1", "");
+    const data =
+      path === "/auth/me"
+        ? { id: "admin", role: "ADMIN", capabilities: ["*"] }
+        : path === "/admin/orders"
+          ? { items: orders }
+          : path === "/admin/config"
+            ? { prices: { delivery: 500 } }
+            : path === "/public/map"
+              ? { items: buildings, campuses }
+              : path === "/admin/packing-tasks"
+                ? { tasks }
+                : { items: [] };
+    return route.fulfill({ json: { data } });
+  });
+  await page.goto(`${base}/manage/packing`);
+  const grid = page.locator(".packing-grid");
+  await expect(grid.getByText("CD栋")).toBeVisible();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    const cards = await grid.locator(".packing-card").evaluateAll((nodes) =>
+      nodes.map((card) => {
+        const avatar = card
+          .querySelector(".order-pickup-origin > *")!
+          .getBoundingClientRect();
+        const badge = card
+          .querySelector(".packing-code .badge")!
+          .getBoundingClientRect();
+        const campus = card
+          .querySelector(".campus-inline")!
+          .getBoundingClientRect();
+        const building = card
+          .querySelector(".packing-location > span:last-child")!
+          .getBoundingClientRect();
+        return {
+          offset: Math.abs(avatar.left - campus.left),
+          vertical: Math.abs(
+            avatar.top + avatar.height / 2 - badge.top - badge.height / 2,
+          ),
+          gap: building.left - campus.right,
+          overflow: card.scrollWidth - card.clientWidth,
+        };
+      }),
+    );
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card.offset).toBeLessThanOrEqual(1);
+      expect(card.vertical).toBeLessThanOrEqual(1);
+      expect(card.overflow).toBeLessThanOrEqual(1);
+    }
+    expect(cards[0].gap).toBeGreaterThanOrEqual(6);
+    expect(cards[0].gap).toBeLessThanOrEqual(16);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+    await grid.screenshot({
+      path: info.outputPath(`packing-address-${width}.png`),
+      scale: "css",
+    });
+  }
+});
