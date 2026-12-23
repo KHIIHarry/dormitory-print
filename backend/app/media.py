@@ -25,6 +25,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -1520,7 +1521,26 @@ def get_asset(asset_id: str, db=Depends(get_db), actor: Actor = Depends(actor_de
     return ok(_asset_view(asset))
 
 
-def _content_response(db, asset: Asset, range_header: str | None) -> Response:
+def _print_pdf_filename(settings: dict, purpose: str) -> str:
+    """Use only the immutable print settings, never user-provided filenames."""
+    sides = str(settings.get('sides') or '').upper()
+    mode = str(settings.get('colorMode') or settings.get('color_mode') or '').upper()
+    side = {'SINGLE': '单面', 'DUPLEX': '双面'}.get(sides)
+    color = {'BW': '黑白', 'COLOR': '彩色'}.get(mode)
+    # Keep both settings in the first four characters on narrow toolbars.
+    parts = [side + color if side and color else '请核对单双面和颜色']
+    if sides == 'DUPLEX':
+        flip = str(settings.get('flip') or '').upper()
+        parts.append({'LONG_EDGE': '长边', 'SHORT_EDGE': '短边'}.get(flip, '翻转待核对'))
+    if purpose == 'PRINT_REPRINT':
+        parts.append('补打')
+    elif purpose == IDENTIFICATION_PURPOSE:
+        parts.append('识别页')
+    return ' · '.join(parts) + '.pdf'
+
+
+def _content_response(db, actor: Actor, identifier: str, range_header: str | None) -> Response:
+    asset = _asset_for_read(db, actor, identifier)
     data = asset.data or {}
     proof_photo_pending = (
         asset.purpose == 'DELIVERY_PROOF'
@@ -1575,6 +1595,16 @@ def _content_response(db, asset: Asset, range_header: str | None) -> Response:
         'ETag': f'"{asset.sha256}"',
         'X-Content-Type-Options': 'nosniff',
     }
+    # The print console opens artifact IDs. Keep ordinary asset URLs unchanged
+    # and show the reminder in the viewer chrome without editing the signed-off PDF.
+    if (identifier != asset.id and asset.mime == 'application/pdf'
+            and (asset.purpose in FINAL_PURPOSES or asset.purpose == IDENTIFICATION_PURPOSE)
+            and actor.staff_role == 'ADMIN' and _has_capability(actor, 'production.manage')):
+        settings = db.scalar(select(Artifact.settings).where(
+            Artifact.id == identifier, Artifact.asset_id == asset.id))
+        if settings is not None:
+            filename = _print_pdf_filename(settings, asset.purpose)
+            headers['Content-Disposition'] = f"inline; filename*=UTF-8''{quote(filename)}"
     if asset.purpose in (IDENTIFICATION_QR_PURPOSE, PICKUP_PHOTO_PURPOSE):
         headers['Cache-Control'] = 'private, no-store'
     if asset.mime == 'image/svg+xml':
@@ -1594,19 +1624,17 @@ def _content_response(db, asset: Asset, range_header: str | None) -> Response:
 def get_asset_content(
     asset_id: str, request: Request, db=Depends(get_db), actor: Actor = Depends(actor_dep)
 ):
-    asset = _asset_for_read(db, actor, _resolve_asset_identifier(db, asset_id))
-    return _content_response(db, asset, request.headers.get('range'))
+    return _content_response(db, actor, asset_id, request.headers.get('range'))
 
 
 @router.head('/assets/{asset_id}/content')
 def head_asset_content(
     asset_id: str, request: Request, db=Depends(get_db), actor: Actor = Depends(actor_dep)
 ):
-    asset = _asset_for_read(db, actor, _resolve_asset_identifier(db, asset_id))
-    response = _content_response(db, asset, request.headers.get('range'))
+    response = _content_response(db, actor, asset_id, request.headers.get('range'))
     headers = {key: value for key, value in response.headers.items() if key.lower() != 'content-length'}
     headers['Content-Length'] = response.headers.get('content-length', '0')
-    return Response(status_code=response.status_code, headers=headers, media_type=asset.mime)
+    return Response(status_code=response.status_code, headers=headers)
 
 
 @router.post('/assets/{asset_id}/retry', response_model=Envelope[AssetView])

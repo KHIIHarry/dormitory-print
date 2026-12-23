@@ -505,12 +505,22 @@ def test_resumable_upload_chunks_hash_merge_and_idempotent_completion(
 # ---------------------------------------------------------------------------
 
 
-def test_preparation_generates_real_artifacts_quote_and_requote(client, db):
+def test_print_filename_does_not_guess_missing_legacy_settings():
+    from app.media import _print_pdf_filename
+
+    legacy = {'sides': 'duplex', 'color_mode': 'bw'}
+    assert _print_pdf_filename(legacy, 'PRINT_FINAL') == '双面黑白 · 翻转待核对.pdf'
+    assert _print_pdf_filename({}, 'PRINT_FINAL') == '请核对单双面和颜色.pdf'
+
+
+def test_preparation_generates_real_artifacts_quote_and_requote(client, db, admin_client):
     from app.models import Artifact, Quote, Preparation
 
     seed_config(db)
     guest(client)
-    asset_id = upload(client, make_pdf(7), 'seven.pdf').json()['data']['assetId']
+    with pymupdf.open(stream=make_pdf(7), filetype='pdf') as source:
+        source.set_metadata({'title': 'Original title must not override print settings'})
+        asset_id = upload(client, source.tobytes(), 'seven.pdf').json()['data']['assetId']
     process_asset(db, asset_id)
     body = {
         'files': [{
@@ -545,10 +555,22 @@ def test_preparation_generates_real_artifacts_quote_and_requote(client, db):
     assert bw['url'].startswith('/api/v1/assets/') and bw['url'].endswith('/content')
 
     # Real bytes behind the preview URL, with the declared page/sheet counts.
-    for artifact in (bw, color):
+    for artifact, filename in [(bw, '双面黑白 · 长边.pdf'), (color, '单面彩色.pdf')]:
         content = client.get(artifact['url'])
         assert content.status_code == 200
+        assert content.headers['content-disposition'] == 'inline'
         document = pymupdf.open(stream=content.content, filetype='pdf')
+        assert not document.metadata.get('title')
+        url = f"/api/v1/assets/{artifact['id']}/content"
+        assert client.get(url).headers['content-disposition'] == 'inline'
+        opened = admin_client.get(url)
+        assert opened.content == content.content
+        disposition = opened.headers['content-disposition']
+        assert unquote(disposition) == f"inline; filename*=UTF-8''{filename}"
+        assert admin_client.head(url).headers['content-disposition'] == disposition
+        partial = admin_client.get(url, headers={'Range': 'bytes=10-109'})
+        assert partial.status_code == 206 and partial.content == content.content[10:110]
+        assert partial.headers['content-disposition'] == disposition
         assert document.page_count == artifact['pages']
         assert hashlib.sha256(content.content).hexdigest() == artifact['sha256']
         assert document[0].rect.width == pytest.approx(595.276, abs=0.5)
@@ -1031,7 +1053,7 @@ def test_adopt_and_withdraw_checkout_dual_session(client_factory, db):
     assert blocked.status_code == 409
 
 
-def test_create_reprint_artifact_builds_only_selected_physical_sheets(client, db):
+def test_create_reprint_artifact_builds_only_selected_physical_sheets(client, db, admin_client):
     from app import media
     from app.core import Actor
     from app.models import (
@@ -1050,7 +1072,7 @@ def test_create_reprint_artifact_builds_only_selected_physical_sheets(client, db
             'clientFileId': 'file-r', 'assetId': asset_id, 'kind': 'DOCUMENT',
             'segments': [{'clientSegmentId': 'seg-r', 'ranges': [{'from': 1, 'to': 4}],
                           'colorMode': 'COLOR', 'sides': 'DUPLEX',
-                          'flip': 'LONG_EDGE', 'copies': 1}],
+                          'flip': 'SHORT_EDGE', 'copies': 1}],
             'excludedPages': [], 'bindingType': 'NONE',
         }],
     }
@@ -1111,6 +1133,9 @@ def test_create_reprint_artifact_builds_only_selected_physical_sheets(client, db
     assert 'Integration page 3' in document[0].get_text()
     assert 'Integration page 4' in document[1].get_text()
     assert hashlib.sha256(path.read_bytes()).hexdigest() == reprint.sha256
+    opened = admin_client.get(f'/api/v1/assets/{reprint.id}/content')
+    assert opened.content == path.read_bytes()
+    assert unquote(opened.headers['content-disposition']) == "inline; filename*=UTF-8''双面彩色 · 短边 · 补打.pdf"
     with pytest.raises(Exception):
         media.create_reprint_artifact(db, task, ['c1-s99'], actor)
 

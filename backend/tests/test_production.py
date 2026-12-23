@@ -7,6 +7,7 @@ Two layers:
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
 import uuid
 
 import pytest
@@ -2798,6 +2799,7 @@ def test_settlement_creates_private_identification_task_without_changing_order_f
     assert api(client, pdf_path, method='GET').status_code == 404
     pdf = api(admin_client, pdf_path, method='GET')
     assert pdf.status_code == 200, pdf.text
+    assert unquote(pdf.headers['content-disposition']) == "inline; filename*=UTF-8''单面黑白 · 识别页.pdf"
     with pymupdf.open(stream=pdf.content, filetype='pdf') as document:
         assert len(document) == 1
         assert order.pickup_code in document[0].get_text()
