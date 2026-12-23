@@ -1,3 +1,4 @@
+import { hasCourierRole } from "../lib/staff-roles";
 import { financeDemoRequest } from './finance-demo';
 import {
   grantCampaignCoupons,
@@ -782,7 +783,7 @@ function grantCampaigns() {
 function requireFulfillmentStaff(capability: string, courier = false) {
   const staff = db.staff;
   if (!staff || staff.mustChangePassword || !(
-    (courier && staff.role === "COURIER") ||
+    (courier && hasCourierRole(staff)) ||
     (staff.role === "ADMIN" && staff.capabilities?.some((item) => item === "*" || item === capability))
   )) fail("没有权限执行此操作", "FORBIDDEN", 403);
 }

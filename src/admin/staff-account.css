@@ -1,0 +1,219 @@
+.staff-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  padding: 18px 0;
+  overflow-wrap: anywhere;
+}
+.staff-row:first-child {
+  padding-top: 0;
+}
+.staff-row:last-child {
+  padding-bottom: 0;
+  scroll-padding-bottom: 80px;
+}
+.staff-row + .staff-row {
+  border-top: 1px solid var(--line);
+}
+.staff-person,
+.staff-summary,
+.staff-email,
+.staff-confirm {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.staff-person strong,
+.staff-summary strong,
+.staff-email strong,
+.staff-confirm strong {
+  color: var(--ink);
+  font-size: 16px;
+}
+.staff-summary strong {
+  font-size: 14px;
+}
+.staff-person small,
+.staff-options legend small {
+  display: inline-block;
+  font-size: 12px;
+  color: var(--primary-dark);
+  background: var(--cream);
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-weight: 500;
+  vertical-align: middle;
+}
+.staff-actions,
+.staff-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.staff-actions .icon-btn,
+.staff-dialog > header .icon-btn {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+}
+.staff-footer {
+  justify-content: flex-end;
+}
+.staff-footer .btn,
+.staff-actions .btn {
+  min-height: 44px;
+}
+.modal.staff-dialog {
+  width: 620px;
+}
+.staff-dialog > header {
+  margin-bottom: 14px;
+}
+.staff-body,
+.staff-options {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  gap: 18px;
+}
+.staff-fields,
+.staff-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+.staff-form .field {
+  min-width: 0;
+  margin: 0;
+}
+.staff-dialog .staff-form .staff-fields .field :is(input, select) {
+  font-size: 16px;
+  min-height: 44px;
+}
+.staff-options {
+  gap: 6px;
+}
+.staff-options legend {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: 8px;
+}
+.staff-options > small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.staff-choices {
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr));
+}
+.staff-choices label {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 11px;
+  font-size: 14px;
+  line-height: 1.4;
+  min-height: 46px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.staff-choices label:has(:checked) {
+  background: var(--cream);
+  border-color: #dfbda7;
+  color: #824924;
+}
+.staff-choices label:has(:disabled) {
+  background: #f8f7f6;
+  border-color: var(--line);
+  color: #746b63;
+  cursor: default;
+}
+.staff-choices input[type="checkbox"] {
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--primary-dark);
+}
+@media (max-width: 960px) {
+  .staff-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  .staff-actions {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 540px) {
+  .staff-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .staff-summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+  .staff-footer .btn {
+    flex: auto;
+    padding-inline: 10px;
+  }
+  .staff-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .staff-choices label {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 370px) {
+  .staff-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .staff-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.modal.staff-dialog:has(.staff-footer) {
+  padding-bottom: 0;
+  scroll-padding-bottom: 80px;
+}
+.staff-form .staff-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: white;
+  border-top: 1px solid var(--line);
+  padding-block: 10px;
+}
+
+.staff-footer .btn:disabled:not(.busy) {
+  background: #f1efed;
+  color: #766d64;
+  opacity: 1;
+}
+
+.staff-profile .growth-facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  gap: 14px;
+}
+.staff-profile .staff-actions .btn {
+  padding-inline: 14px;
+}
+@media (max-width: 375px) {
+  .staff-profile .staff-actions .btn {
+    padding-inline: 6px;
+  }
+}

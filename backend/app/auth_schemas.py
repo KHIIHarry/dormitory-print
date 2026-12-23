@@ -243,6 +243,7 @@ class StaffSessionView(DTO):
 
 
 class StaffView(DTO):
+    account_email: str | None = None
     id: str
     account_id: str
     is_super_admin: bool = False

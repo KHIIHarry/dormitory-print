@@ -384,6 +384,13 @@ describe("后台 V1 实接口对齐", () => {
     expect(self).not.toHaveProperty("role");
     expect(self).not.toHaveProperty("capabilities");
     expect(self).not.toHaveProperty("discountLevel");
+    expect(self).not.toHaveProperty("enabled");
+    expect(self).not.toHaveProperty("status");
+    expect(self).not.toHaveProperty("username");
+    const dual = staffGrantPayload({account: {id: "a"}, role: "ADMIN",
+      capabilities: ["orders.view", "courier.execute"], reason: "兼任配送"});
+    expect(dual.capabilities).toEqual(["orders.view", "courier.execute"]);
+    expect(dual).not.toHaveProperty("username");
   });
 
   it("配置分区响应按真实结构合并，价格不会写回顶层", () => {

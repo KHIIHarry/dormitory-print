@@ -928,12 +928,13 @@ def _location_exception_approval_view(exception: BusinessException) -> dict:
     }
 
 
+DELIVERY_CAPABILITIES = {'*', 'delivery.manage', 'courier.execute'}
+
+
 def _valid_courier(db, courier_id: str | None) -> Staff | None:
     """Return an assignable courier.
 
-    COURIER is always eligible.  An unrestricted ADMIN explicitly holding
-    ``delivery.manage`` (or ``*``) may also be assigned to physically deliver,
-    because that capability already grants the courier-facing delivery entry.
+    Active couriers, dual-role staff and delivery managers can deliver.
     Other ADMINs (for example mail.manage-only) remain ineligible.
     """
     if not courier_id:
@@ -941,11 +942,11 @@ def _valid_courier(db, courier_id: str | None) -> Staff | None:
     courier = db.get(Staff, courier_id)
     if courier is None or not courier.enabled or courier.status != 'ACTIVE':
         return None
+    if courier.must_change_password:
+        return None
     if courier.role == 'COURIER':
         return courier
-    if (courier.role == 'ADMIN' and not courier.must_change_password
-            and ('*' in (courier.capabilities or [])
-                 or 'delivery.manage' in (courier.capabilities or []))):
+    if courier.role == 'ADMIN' and DELIVERY_CAPABILITIES.intersection(courier.capabilities or []):
         return courier
     return None
 
@@ -1186,7 +1187,7 @@ def admin_delivery_staff(db=Depends(get_db), actor: Actor = Depends(actor_dep)):
         if _valid_courier(db, row.id) is None:
             continue
         capabilities = [cap for cap in (row.capabilities or [])
-                        if cap in ('*', 'delivery.manage')]
+                        if cap in DELIVERY_CAPABILITIES]
         items.append({'id': row.id, 'name': _staff_display_name(db, row), 'role': row.role,
                       'enabled': row.enabled, 'status': row.status,
                       'capabilities': capabilities})

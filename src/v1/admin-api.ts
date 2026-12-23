@@ -1,3 +1,4 @@
+import { hasCourierRole } from "../lib/staff-roles";
 import type { AdminOrderPickup } from "../lib/types";
 import { SERVICE_PRICES } from "../lib/service-prices";
 import { validateIdentificationWebsite } from "../lib/link-qr";
@@ -801,14 +802,10 @@ export type CourierDirectoryRow = {
   capabilities?: string[] | null;
 };
 
-/** Target contract: active ADMIN with delivery.manage (or *) is also a courier; current backend `_valid_courier` still accepts COURIER only. */
 export function isEligibleCourier(row: CourierDirectoryRow): boolean {
   if (!row.enabled || row.status !== "ACTIVE" || row.mustChangePassword)
     return false;
-  if (row.role === "COURIER") return true;
-  if (row.role !== "ADMIN") return false;
-  const capabilities = row.capabilities || [];
-  return capabilities.includes("*") || capabilities.includes("delivery.manage");
+  return hasCourierRole(row);
 }
 
 export function eligibleCouriers(
@@ -972,7 +969,7 @@ export type StaffGrantInput = {
 /**
  * Grant employee rights to an existing verified customer account.
  *
- * The backend identifies the account only by `accountId`. Name, username and
+ * The backend identifies the account only by `accountId`. Name and
  * phone are display metadata; email and passwords are never accepted here
  * because the customer account owns the credentials.
  */
@@ -988,7 +985,8 @@ export type StaffUpdateInput = {
   actorId: string;
   target: StaffUpdateTarget;
   name: string;
-  username: string;
+  username?: string;
+  capabilities?: string[];
   phone: string;
   role: "ADMIN" | "COURIER";
   enabled: boolean;
@@ -998,51 +996,23 @@ export type StaffUpdateInput = {
   reason: string;
 };
 
-/**
- * Build a staff PATCH body without letting the backend's "role=ADMIN and no
- * capabilities means *" compatibility branch grant full admin by accident.
- *
- * Self edits deliberately omit role/capabilities: the backend forbids changing
- * them for one's own account, and omitting them also avoids the auto-* branch.
- */
 export function staffUpdatePayload(input: StaffUpdateInput) {
   const reason = input.reason.trim();
   if (!reason) throw new Error("请填写变更原因");
   if (!Number.isSafeInteger(input.target.version) || input.target.version < 1)
     throw new Error("员工记录版本无效，请刷新后重试");
   const name = input.name.trim();
-  const username = input.username.trim();
   if (!name) throw new Error("请填写姓名");
-  if (!username) throw new Error("请填写工作账号");
   const body: Record<string, unknown> = {
-    name,
-    username,
-    phone: input.phone.trim(),
-    enabled: input.enabled,
-    status: input.enabled ? input.status : "DISABLED",
-    reason,
-    expectedVersion: input.target.version,
+    name, phone: input.phone.trim(), reason, expectedVersion: input.target.version,
   };
-  if (input.actorId === input.target.id) return body;
-  const role = input.role;
-  const isSuperAdmin = !!input.isSuperAdmin;
-  body.role = role;
-  body.capabilities =
-    role === "COURIER"
-      ? []
-      : isSuperAdmin
-        ? ["*"]
-        : input.target.role === "ADMIN"
-          ? [...(input.target.capabilities || [])]
-          : [];
+  if (input.actorId === input.target.id || input.target.isSuperAdmin) return body;
+  body.enabled = input.enabled;
+  body.status = input.enabled ? input.status : "DISABLED";
+  body.role = input.role;
+  body.capabilities = input.role === "COURIER" ? [] :
+    input.capabilities ?? (input.target.role === "ADMIN" ? input.target.capabilities ?? [] : []);
   body.discountLevel = input.discountLevel ?? null;
-  if (
-    input.isSuperAdmin !== undefined &&
-    input.isSuperAdmin !== !!input.target.isSuperAdmin
-  )
-    body.isSuperAdmin = input.isSuperAdmin;
-  if (role === "COURIER" && input.target.isSuperAdmin)
-    body.isSuperAdmin = false;
   return body;
 }
 
@@ -1072,6 +1042,7 @@ export function staffGrantPayload(input: StaffGrantInput) {
   const known = new Set(
     CAPABILITY_CATALOG.filter((item) => item.enforced).map((item) => item.key),
   );
+  known.add("courier.execute");
   const unknown = capabilities.filter((item) => !known.has(item));
   if (unknown.length)
     throw new Error(`包含后端尚未执行的能力：${unknown.join("、")}`);
@@ -1083,12 +1054,10 @@ export function staffGrantPayload(input: StaffGrantInput) {
   )
     throw new Error("员工折扣等级只能是 1 到 6");
   const name = input.name?.trim();
-  const username = input.username?.trim();
   const phone = (input.phone || "").trim();
   return {
     accountId,
     ...(name ? { name } : {}),
-    ...(username ? { username } : {}),
     phone,
     role,
     capabilities,

@@ -7,7 +7,6 @@ import {
   Download,
   ExternalLink,
   FileWarning,
-  KeyRound,
   RefreshCw,
   ShieldCheck,
   Trash2,
@@ -38,7 +37,6 @@ import {
   useSubmit,
 } from "../admin/growth/common";
 import {
-  CAPABILITY_CATALOG,
   adminAfterSaleDetailPath,
   allowedDataOperationTabs,
   afterSaleActionPayload,
@@ -47,12 +45,10 @@ import {
   exportPayload,
   receiptRefundPayload,
   receiptRefundTotals,
-  staffCapabilityPayload,
   type AdminDataOperationTab,
   type AfterSaleCase,
   type ExportJobView,
   type ReceiptView,
-  type StaffCapabilityRow,
 } from "./admin-api";
 import { CreateAfterSale } from "./create-after-sale";
 import "./admin.css";
@@ -1628,101 +1624,5 @@ function ExportOperations() {
         </Panel>
       )}
     </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Permission editor for the existing staff page
-// ---------------------------------------------------------------------------
-
-export function AdminPermissionEditor({
-  staff,
-  open,
-  onClose,
-  onSaved,
-}: {
-  staff: StaffCapabilityRow & { name?: string; capabilities?: string[] };
-  open: boolean;
-  onClose: () => void;
-  onSaved?: () => void;
-}) {
-  const submit = useSubmit();
-  const [selected, setSelected] = useState<string[]>(staff.capabilities || []);
-  const [reason, setReason] = useState("");
-  useEffect(() => {
-    if (open) {
-      setSelected(staff.capabilities || []);
-      setReason("");
-    }
-  }, [open, staff.id, staff.version]);
-  if (!open) return null;
-  const save = async (auditReason: string) => {
-    const result = await submit.run(
-      () =>
-        growthRequest(`/admin/staff/${encodeURIComponent(staff.id)}`, {
-          method: "PATCH",
-          body: staffCapabilityPayload(staff, selected, reason.trim() || auditReason),
-        }),
-      "员工权限已更新",
-    );
-    if (result.ok) {
-      onSaved?.();
-      onClose();
-    }
-    return result.ok;
-  };
-  return (
-    <Modal title={`权限配置 · ${staff.name || staff.id}`} onClose={onClose}>
-      <Notice>
-        仅主管理员可授予能力；最后一名完整管理员不能被降级。配送员不能获得管理能力，服务端会再次校验。
-      </Notice>
-      <div className="v1-permission-grid">
-        {CAPABILITY_CATALOG.map((capability) => (
-          <label
-            className={`checkbox-label ${capability.enforced ? "" : "disabled"}`}
-            key={capability.key}
-          >
-            <input
-              type="checkbox"
-              disabled={!capability.enforced || staff.role === "COURIER"}
-              checked={selected.includes(capability.key)}
-              onChange={(event) =>
-                setSelected((current) =>
-                  event.target.checked
-                    ? capability.key === "*"
-                      ? ["*"]
-                      : [...current.filter((item) => item !== "*"), capability.key]
-                    : current.filter((item) => item !== capability.key),
-                )
-              }
-            />
-            <span>
-              <b>{capability.label}</b>
-              <small>{capability.description}</small>
-            </span>
-          </label>
-        ))}
-      </div>
-      <Field label="变更原因">
-        <textarea value={reason} onChange={(event) => setReason(event.target.value)} />
-      </Field>
-      {submit.error && (
-        <Notice type="error" reveal>
-          <span role="alert">{submit.error}</span>
-        </Notice>
-      )}
-      <div className="button-row">
-        <Button variant="secondary" onClick={onClose}>
-          取消
-        </Button>
-        <Button
-          busy={submit.pending}
-          onClick={() => (reason.trim() ? save(reason) : submit.setError("请填写权限变更原因"))}
-        >
-          <KeyRound size={16} />
-          保存权限
-        </Button>
-      </div>
-    </Modal>
   );
 }

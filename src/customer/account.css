@@ -336,13 +336,6 @@
   font-size: 16px;
   line-height: 1.5;
 }
-.account-page .staff-portal-note {
-  margin: 0;
-  max-width: 66ch;
-  color: var(--muted, #7d7b78);
-  font-size: 13px;
-  line-height: 1.85;
-}
 .staff-portal-identity {
   display: flex;
   align-items: center;
@@ -379,10 +372,6 @@
   color: var(--muted, #7d7b78);
   font-size: 12px;
   line-height: 1.7;
-}
-.staff-portal-username {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .staff-portal-status {
   flex-shrink: 0;

@@ -568,3 +568,102 @@ def test_grantable_accounts_permission_matrix_requires_staff_manage(client, db):
                 method='GET')
     assert after.status_code == 200, after.text
     assert after.json()['data']['items'] == []
+
+
+def test_staff_directory_uses_bound_email_and_protects_super_admin(client, db):
+    admin = make_admin(db)
+    target = make_account(db)
+    other = make_account(db)
+    db.commit()
+    browser = new_client(client.app)
+    login_customer(browser, admin.email)
+    result = api(browser, '/admin/staff', {
+        'accountId': target.id, 'role': 'ADMIN', 'reason': '新增管理员'})
+    assert result.status_code == 200, result.text
+    row = next(r for r in result.json()['data']['items'] if r['accountId'] == target.id)
+    assert row['capabilities'] == []
+    assert row['accountEmail'] == target.email
+    assert grant(browser, other).status_code == 200
+    manager = new_client(client.app)
+    login_customer(manager, other.email)
+    rows = api(manager, '/admin/staff', method='GET').json()['data']['items']
+    root = next(r for r in rows if r['id'] == admin.id)
+    assert root['isSuperAdmin'] and not root['allowedActions']
+    body = {'reason': '测试保护', 'expectedVersion': root['version']}
+    for suffix in ('/send-setup', '/revoke-sessions'):
+        denied = api(manager, '/admin/staff/' + admin.id + suffix, body)
+        assert denied.status_code == 403, denied.text
+    denied = api(browser, '/admin/staff/' + admin.id,
+                 {**body, 'capabilities': []}, method='PATCH')
+    assert denied.status_code == 403
+
+
+def test_staff_dual_role_does_not_require_dispatch_rights(client, db):
+    admin = make_admin(db)
+    target = make_account(db)
+    manager = make_account(db)
+    db.commit()
+    browser = new_client(client.app)
+    login_customer(browser, admin.email)
+    assert grant(browser, manager).status_code == 200
+    limited = new_client(client.app)
+    login_customer(limited, manager.email)
+    result = grant(limited, target, capabilities=['staff.manage', 'courier.execute'])
+    assert result.status_code == 200, result.text
+    row = next(r for r in result.json()['data']['items'] if r['accountId'] == target.id)
+    assert row['capabilities'] == ['staff.manage', 'courier.execute']
+    path = '/admin/staff/' + row['id']
+    body = {'reason': '移除配送角色', 'expectedVersion': row['version']}
+    assert api(limited, path, {**body, 'capabilities': ['delivery.manage']},
+               method='PATCH').status_code == 403
+    response = api(limited, path, {**body, 'capabilities': ['staff.manage']}, method='PATCH')
+    assert response.status_code == 200
+    assert next(r for r in response.json()['data']['items']
+                if r['id'] == row['id'])['capabilities'] == ['staff.manage']
+
+
+def test_limited_staff_manager_cannot_downgrade_or_disable_broader_grant(client, db):
+    admin = make_admin(db)
+    manager = make_account(db)
+    target = make_account(db)
+    db.commit()
+    browser = new_client(client.app)
+    login_customer(browser, admin.email)
+    assert grant(browser, manager).status_code == 200
+    result = grant(browser, target, capabilities=['orders.manage'])
+    row = next(r for r in result.json()['data']['items'] if r['accountId'] == target.id)
+    limited = new_client(client.app)
+    login_customer(limited, manager.email)
+    path = '/admin/staff/' + row['id']
+    body = {'reason': '普通员工管理', 'expectedVersion': row['version']}
+    for change in ({'capabilities': []}, {'role': 'COURIER'}, {'enabled': False}):
+        denied = api(limited, path, {**body, **change}, method='PATCH')
+        assert denied.status_code == 403, denied.text
+    for suffix in ('/send-setup', '/revoke-sessions'):
+        assert api(limited, path + suffix, body).status_code == 403
+    response = api(browser, path, {**body, 'role': 'COURIER'}, method='PATCH')
+    updated = next(r for r in response.json()['data']['items'] if r['id'] == row['id'])
+    assert updated['role'] == 'COURIER' and not updated['capabilities']
+    body.update(expectedVersion=updated['version'], role='ADMIN')
+    response = api(browser, path, body, method='PATCH')
+    updated = next(r for r in response.json()['data']['items'] if r['id'] == row['id'])
+    assert updated['role'] == 'ADMIN' and not updated['capabilities']
+
+
+def test_confirmed_account_email_change_updates_staff_contact_without_regrant(client, db):
+    from app.auth import _create_token
+
+    admin = make_admin(db)
+    address = f'{uuid4().hex}@example.com'
+    _, token = _create_token(db, 'EMAIL_CHANGE', account_id=admin.account_id,
+                             payload={'newEmail': address})
+    db.commit()
+    browser = new_client(client.app)
+    login_customer(browser, admin.email)
+    result = api(browser, '/customer/account/confirm-email-change', {'token': token})
+    assert result.status_code == 200, result.text
+    db.refresh(admin)
+    assert admin.email == address and admin.email_verified
+    rows = api(browser, '/admin/staff', method='GET').json()['data']['items']
+    row = next(r for r in rows if r['id'] == admin.id)
+    assert row['accountEmail'] == address and row['isSuperAdmin']

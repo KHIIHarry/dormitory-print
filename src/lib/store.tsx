@@ -1,3 +1,4 @@
+import { canDispatch, hasCourierRole } from "./staff-roles";
 import { planResources } from "./resources";
 import { useShanghaiToday } from "./use-shanghai-today";
 import {
@@ -172,7 +173,13 @@ export function Provider({ children }: { children: ReactNode }) {
     });
   }, []);
   const identity = useIdentity();
-  const role = identity.staff?.role || null;
+  const location = useLocation();
+  const staff = identity.staff;
+  const role =
+    /^\/courier(?:\/|$)/.test(location.pathname) &&
+    staff && hasCourierRole(staff) && !canDispatch(staff.capabilities ?? [])
+      ? "COURIER"
+      : staff?.role || null;
   const setRole: React.Dispatch<React.SetStateAction<Role | null>> = (
     action,
   ) => {
@@ -225,7 +232,6 @@ export function Provider({ children }: { children: ReactNode }) {
     OperationIssue & { page: string; path?: string }
   >();
   const [checkingStatus, setCheckingStatus] = useState(false);
-  const location = useLocation();
   const currentPage = useRef(location.pathname);
   currentPage.current = location.pathname;
   const today = useShanghaiToday();

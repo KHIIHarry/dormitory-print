@@ -20144,6 +20144,17 @@
       "StaffView": {
         "additionalProperties": false,
         "properties": {
+          "accountEmail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accountemail"
+          },
           "accountId": {
             "title": "Accountid",
             "type": "string"

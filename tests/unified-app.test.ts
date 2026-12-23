@@ -343,6 +343,9 @@ describe("role switch guards", () => {
     expect(courierWorkspaceAllowed(admin(["delivery.manage"]))).toBe(true);
     expect(courierWorkspaceAllowed(admin(["orders.view"]))).toBe(false);
     expect(courierWorkspaceAllowed(admin([]))).toBe(false);
+    const dual = admin(["orders.view", "courier.execute"]);
+    expect(courierWorkspaceAllowed(dual)).toBe(true);
+    expect(workspaceEntries(dual).map(entry => entry.key)).toEqual(["admin", "courier"]);
   });
 
   it("does not prefetch courier resources for a mail-only admin", () => {

@@ -658,6 +658,7 @@ def _staff_display_name(db, staff: Staff) -> str:
 
 
 def _staff_session_view(db, staff: Staff) -> StaffSessionView:
+    account = db.get(Account, staff.account_id) if staff.account_id else None
     return StaffSessionView(
         account_id=staff.account_id or '',
         is_super_admin=bool(staff.is_super_admin),
@@ -666,8 +667,8 @@ def _staff_session_view(db, staff: Staff) -> StaffSessionView:
         role=staff.role,  # type: ignore[arg-type]
         name=_staff_display_name(db, staff),
         username=staff.username,
-        email_masked=mask_email(staff.email),
-        email_verified=bool(staff.email_verified),
+        email_masked=mask_email(account.email if account else staff.email),
+        email_verified=bool(account.verified_at if account else staff.email_verified),
         must_change_password=bool(staff.must_change_password),
         capabilities=list(staff.capabilities or []),
     )
@@ -681,20 +682,40 @@ def _staff_status(staff: Staff) -> str:
     return 'ACTIVE'
 
 
+def _can_manage_target(actor: Actor, staff: Staff) -> bool:
+    if staff.id == actor.staff_id:
+        return True  # Profile only. Self-protection is enforced on PATCH.
+    if staff.is_super_admin:
+        return False
+    return ('*' in actor.capabilities or
+            set(staff.capabilities or []) <= actor.capabilities | {'courier.execute'})
+
+
+def _require_manage_target(actor: Actor, staff: Staff) -> None:
+    if not _can_manage_target(actor, staff):
+        if staff.is_super_admin:
+            raise DomainError('SUPER_ADMIN_PROTECTED', '不能修改超级管理员账号', 403)
+        raise DomainError('CAPABILITY_ESCALATION', '该员工的权限超出你的管理范围', 403)
+
+
 def _staff_allowed_actions(actor: Actor, staff: Staff) -> list[str]:
     if actor.staff_role != 'ADMIN' or actor.restricted:
         return []
     capabilities = set(actor.capabilities or [])
     if '*' not in capabilities and 'staff.manage' not in capabilities:
         return []
+    if not _can_manage_target(actor, staff):
+        return []
     actions = ['edit', 'revoke-sessions']
-    if staff.account_id:
+    if staff.account_id and _staff_status(staff) != 'DISABLED':
         actions.insert(1, 'send-setup')
     return actions
 
 
-def _staff_view(staff: Staff, last_login: datetime | None, actor: Actor) -> StaffView:
+def _staff_view(staff: Staff, last_login: datetime | None, actor: Actor,
+                account_email: str | None) -> StaffView:
     return StaffView(
+        account_email=account_email,
         id=staff.id,
         account_id=staff.account_id or '',
         is_super_admin=bool(staff.is_super_admin),
@@ -703,7 +724,7 @@ def _staff_view(staff: Staff, last_login: datetime | None, actor: Actor) -> Staf
         name=staff.name,
         username=staff.username,
         phone=staff.phone or '',
-        email_masked=mask_email(staff.email),
+        email_masked=mask_email(account_email or staff.email),
         email_verified=bool(staff.email_verified),
         role=staff.role,  # type: ignore[arg-type]
         enabled=bool(staff.enabled) and _staff_status(staff) != 'DISABLED',
@@ -719,6 +740,9 @@ def _staff_list(db, actor: Actor) -> StaffList:
     rows = list(db.scalars(select(Staff).order_by(Staff.created_at.asc())))
     # Historical standalone STAFF sessions are not an identity or a login source.
     account_ids = [row.account_id for row in rows if row.account_id]
+    account_emails = dict(db.execute(
+        select(Account.id, Account.email).where(Account.id.in_(account_ids))
+    ).all()) if account_ids else {}
     account_logins = dict(db.execute(
         select(AuthSession.account_id, func.max(AuthSession.created_at))
         .where(AuthSession.kind == 'CUSTOMER', AuthSession.account_id.in_(account_ids))
@@ -729,6 +753,7 @@ def _staff_list(db, actor: Actor) -> StaffList:
             row,
             account_logins.get(row.account_id) if row.account_id else None,
             actor,
+            account_emails.get(row.account_id),
         )
         for row in rows
     ]
@@ -1313,6 +1338,12 @@ def customer_confirm_email_change(payload: TokenInput, db=Depends(get_db), actor
     account.email = new_email
     account.verified_at = _now()
     touch(account)
+    # Order and dispatch notifications still use the employee contact snapshot.
+    staff = db.scalar(select(Staff).where(Staff.account_id == account.id).with_for_update())
+    if staff is not None:
+        staff.email = new_email
+        staff.email_verified = True
+        touch(staff)
     audit(db, 'account:' + account.id, 'CUSTOMER_EMAIL_CHANGED', 'account', account.id)
     return ok(_account_view(account))
 
@@ -1843,7 +1874,7 @@ def _normalize_capabilities(capabilities: list[str] | None, role: str) -> list[s
             raise DomainError('COURIER_CAPABILITY_DENIED', '配送员不能获得管理能力', 422)
         return []
     if capabilities is None:
-        return ['*']
+        return []
     cleaned: list[str] = []
     for capability in capabilities:
         if capability == '*':
@@ -1860,6 +1891,8 @@ def _authorize_capability_grant(actor: Actor, capabilities: list[str]) -> None:
     owned = set(actor.capabilities or [])
     if '*' in owned:
         return
+    # staff.manage can already grant a standalone courier role.
+    owned.add('courier.execute')
     for capability in capabilities:
         if capability == '*' or capability not in owned:
             raise DomainError('CAPABILITY_ESCALATION', '不能授予超出本人权限的管理能力', 403)
@@ -2134,6 +2167,7 @@ def admin_staff_update(staff_id: str, payload: StaffUpdateInput, db=Depends(get_
         raise DomainError('ACCOUNT_SWAP_FORBIDDEN', '不能把员工权限转移到其他客户账号', 422)
     if staff.is_super_admin and not actor_is_super:
         raise DomainError('SUPER_ADMIN_PROTECTED', '只有现任超级管理员可以修改超级管理员', 403)
+    _require_manage_target(actor, staff)
     if payload.is_super_admin is not None and payload.is_super_admin != staff.is_super_admin:
         _require_super_admin_actor(db, actor)
 
@@ -2196,8 +2230,6 @@ def admin_staff_update(staff_id: str, payload: StaffUpdateInput, db=Depends(get_
         proposed_capabilities = _normalize_capabilities(payload.capabilities, proposed_role)
     else:
         proposed_capabilities = list(staff.capabilities or [])
-        if proposed_role == 'ADMIN' and payload.role == 'ADMIN' and not proposed_capabilities:
-            proposed_capabilities = ['*']
 
     if proposed_capabilities != list(staff.capabilities or []):
         _authorize_capability_grant(actor, proposed_capabilities)
@@ -2284,8 +2316,9 @@ def admin_staff_send_setup(staff_id: str, payload: ReasonInput, db=Depends(get_d
                            actor=Depends(actor_dep)):
     """Send the unified customer-account password-reset flow, not a staff password."""
     _require_staff_manage(actor)
-    _require_mail(db)
     staff = lock(db, Staff, staff_id, payload.expected_version)
+    _require_manage_target(actor, staff)
+    _require_mail(db)
     if not staff.enabled or staff.status == 'DISABLED':
         raise DomainError('AUTH_ACCOUNT_SUSPENDED', '该员工账号已停用', 403)
     account = db.get(Account, staff.account_id) if staff.account_id else None
@@ -2334,6 +2367,7 @@ def admin_staff_revoke_sessions(staff_id: str, payload: ReasonInput, db=Depends(
     acting_staff = db.get(Staff, actor.staff_id) if actor.staff_id else None
     if staff.is_super_admin and not _is_active_super_admin(db, acting_staff):
         raise DomainError('SUPER_ADMIN_PROTECTED', '只有现任超级管理员可以撤销超级管理员会话', 403)
+    _require_manage_target(actor, staff)
     count = _revoke_sessions(db, 'STAFF', staff_id=staff.id)
     if staff.account_id:
         count += _revoke_sessions(db, 'CUSTOMER', account_id=staff.account_id)

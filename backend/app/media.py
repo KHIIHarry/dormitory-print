@@ -666,7 +666,7 @@ def _asset_order(db, asset_id: str) -> Order | None:
 
 
 def _courier_assignment(db, actor: Actor, asset: Asset) -> bool:
-    if (actor.restricted or actor.staff_role != 'COURIER' or not actor.staff_id
+    if (actor.restricted or not actor.assigned_courier_only or not actor.staff_id
             or asset.purpose != 'DELIVERY_PROOF' or not asset.assignment_id):
         return False
     assignment = db.get(DeliveryAssignment, asset.assignment_id)
@@ -921,7 +921,7 @@ def _purpose_target(db, actor: Actor, purpose: str, assignment_id: str | None):
         return None, actor.staff_id, None
     if purpose in STAFF_PURPOSES:
         require_staff(actor)
-        if actor.staff_role == 'ADMIN':
+        if not actor.assigned_courier_only:
             # Uploading a delivery proof is an administrative delivery action.
             require_admin(actor, 'delivery.manage')
         if not assignment_id:
@@ -929,7 +929,7 @@ def _purpose_target(db, actor: Actor, purpose: str, assignment_id: str | None):
         assignment = db.get(DeliveryAssignment, assignment_id)
         if assignment is None or not assignment.active:
             raise DomainError('ASSIGNMENT_NOT_FOUND', '配送执行不存在或已失效', 404)
-        if actor.staff_role != 'ADMIN' and assignment.courier_id != actor.staff_id:
+        if actor.assigned_courier_only and assignment.courier_id != actor.staff_id:
             raise DomainError('FORBIDDEN', '无权为其他配送员上传凭证', 403)
         return None, actor.staff_id, assignment.id
     principal = _require_customer_principal(actor)

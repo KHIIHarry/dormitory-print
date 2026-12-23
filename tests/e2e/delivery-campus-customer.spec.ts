@@ -9,7 +9,11 @@ async function installCheckout(page: Page, options: { pickupOnly?: boolean; revi
   await page.route("**/src/lib/store.tsx*", (route) =>
     route.fulfill({
       contentType: "text/javascript",
-      body: `
+      // A Vite timestamp can cause the same store to be imported under two URLs.
+      // Keep one fixture and one draft, including when a page is lazy loaded.
+      body: new URL(route.request().url()).searchParams.has("t")
+        ? 'export * from "/src/lib/store.tsx";'
+        : `
     import React from '${reactUrl}'; const {useSyncExternalStore}=React;
     import {createDemo} from '/src/lib/demo.ts';
     const data=createDemo();

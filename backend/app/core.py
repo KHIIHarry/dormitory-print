@@ -63,6 +63,13 @@ class Actor:
         return self.staff_id or self.principal_id or 'anonymous'
 
     @property
+    def assigned_courier_only(self) -> bool:
+        return self.staff_role == 'COURIER' or (
+            self.staff_role == 'ADMIN' and 'courier.execute' in self.capabilities
+            and not self.capabilities.intersection({'*', 'delivery.manage'})
+        )
+
+    @property
     def role(self):
         return self.staff_role or 'CUSTOMER'
 
@@ -74,6 +81,9 @@ def actor_dep(request: Request, db=Depends(get_db)) -> Actor:
     if path.startswith(('/customer/','/orders','/preparations','/after-sales/')):
         # Coexisting staff cookies never elevate a request on the customer surface.
         actor=replace(actor,staff_id=None,staff_role=None,staff_session_id=None,capabilities=set(),restricted=False)
+    elif path.startswith('/courier/') and actor.assigned_courier_only:
+        # Apply the same assignment, proof and location rules to both kinds of courier.
+        actor = replace(actor, staff_role='COURIER', capabilities=set())
     return actor
 
 

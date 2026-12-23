@@ -277,6 +277,10 @@ export type Batch = {
   version: number;
 };
 export type Staff = {
+  accountEmail?: string | null;
+  capabilities?: string[];
+  isSuperAdmin?: boolean;
+  discountLevel?: number | null;
   version?: number;
   emailMasked?: string;
   email?: string;

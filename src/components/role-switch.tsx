@@ -1,3 +1,4 @@
+import { hasCourierRole, staffRoleLabel } from "../lib/staff-roles";
 import { Link, useLocation } from "react-router-dom";
 import { LayoutDashboard, Truck, UserRound } from "lucide-react";
 import { ADMIN } from "../lib/api";
@@ -25,11 +26,7 @@ export type WorkspaceEntry = {
 export function courierWorkspaceAllowed(
   staff: StaffSession | null | undefined,
 ): boolean {
-  if (!staff) return false;
-  if (staff.role === "COURIER") return true;
-  if (staff.role !== "ADMIN") return false;
-  const capabilities = staff.capabilities ?? [];
-  return capabilities.includes("*") || capabilities.includes("delivery.manage");
+  return !!staff && hasCourierRole(staff);
 }
 
 /**
@@ -170,22 +167,9 @@ export function StaffPortalPanel() {
         </span>
         <div>
           <strong>{staff.name}</strong>
-          <small>
-            <span>
-              {staff.isSuperAdmin
-                ? "超级管理员"
-                : staff.role === "ADMIN"
-                  ? "管理员"
-                  : "配送员"}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="staff-portal-username">{staff.username}</span>
-          </small>
+          <small>{staffRoleLabel(staff)}</small>
         </div>
       </div>
-      <p className="staff-portal-note">
-        工作台权限由当前账号在服务端生效的员工角色决定；进入工作台不会退出客户账号。
-      </p>
       <div className="staff-portal-actions">
         {entries.map((entry) => (
           <Link className="btn secondary" key={entry.key} to={entry.to}>

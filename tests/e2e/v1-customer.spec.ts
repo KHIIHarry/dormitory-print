@@ -3067,3 +3067,154 @@ test("admin order pagination uses the full filtered count and jumps beyond the f
   await expect(page.locator("tbody tr")).toHaveCount(2);
   await expect(page.locator("tbody")).toContainText("同学12");
 });
+
+test("staff permissions use one email, locked super admin and scoped dual roles", async ({ page }, info) => {
+  await installApi(page, { admin: true });
+  const root = {
+    id: "staff-1", name: "陈老师", username: "internal-staff-key",
+    accountId: "internal-customer-key", accountEmail: "campus.coordinator.long.name@example.edu.cn",
+    role: "ADMIN", enabled: true, status: "ACTIVE", version: 5,
+    isSuperAdmin: true, capabilities: ["*"], emailVerified: true, phone: "",
+  };
+  const employee = { ...root, id: "staff-2", name: "小张", accountEmail: "zhang@example.edu.cn",
+    isSuperAdmin: false, capabilities: ["orders.view"] };
+  const items = [root, employee];
+  await page.route("**/api/v1/auth/me", route => route.fulfill({ json: envelope(root) }));
+  const writes: Record<string, unknown>[] = [];
+  await page.route("**/api/v1/admin/staff**", route => {
+    const req = route.request();
+    if (req.url().includes("grantable-accounts"))
+      return route.fulfill({ json: envelope({ items: [
+        {id:"new-account", displayName:"李同学", emailMasked:"li***@example.edu.cn", verified:true},
+      ] }) });
+    if (req.method() !== "GET") {
+      const body = req.postDataJSON();
+      writes.push(body);
+      if (req.method() === "PATCH") {
+        const target = items.find(row => req.url().endsWith("/" + row.id));
+        if (!target) return route.fulfill({ status: 404 });
+        Object.assign(target, body);
+      }
+    }
+    return route.fulfill({ json: envelope({ items }) });
+  });
+  await page.goto(appUrl("/manage/staff"));
+  const dialog = page.getByRole("dialog");
+  const check = (name:string) => dialog.getByRole("checkbox",{name,exact:true});
+  await expect(page.locator(".staff-directory")).toContainText(root.accountEmail);
+  await expect(page.locator("body")).not.toContainText("internal-");
+  const sizes = [320, 375, 390, 430, 768, 1440];
+  for (const width of sizes) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.locator(".staff-directory").evaluate(el =>
+      document.documentElement.scrollWidth <= innerWidth + 1 && el.scrollWidth <= el.clientWidth+1 &&
+      [...el.querySelectorAll("button")].every(b => b.offsetHeight >= 44 && b.offsetWidth >= 44)
+    )).toBeTruthy();
+    await page.locator(".staff-directory").screenshot({ path: info.outputPath("directory-"+width+".png"), scale:"css" });
+  }
+  await page.getByRole("button",{name:"编辑员工权限：陈老师"}).click();
+  await expect(dialog).toContainText(root.accountEmail);
+  await expect(dialog).not.toContainText("工作账号");
+  await expect(check("超级管理员")).toBeChecked();
+  await expect(check("管理员")).toHaveCount(0);
+  await expect(dialog.locator('input[type="checkbox"]:enabled, input[type="checkbox"]:not(:checked), select:enabled')).toHaveCount(0);
+  for (const width of sizes) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(dialog).toBeVisible();
+    expect(await dialog.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      const left = box.left+parseFloat(style.paddingLeft), right = box.right-parseFloat(style.paddingRight);
+      return el.scrollWidth <= el.clientWidth + 1 && box.left >= 0 && box.right <= innerWidth+1 &&
+        [...el.querySelectorAll(".staff-choices label,input:not([type=checkbox]),select,button")].every(control=>{
+          const rect = control.getBoundingClientRect();
+          return rect.left >= left-1 && rect.right <= right+1 && rect.height>=44 && rect.width>=44 &&
+            (!control.matches("input,select") || parseFloat(getComputedStyle(control).fontSize)>=16);
+        });
+    })).toBeTruthy();
+    await dialog.screenshot({path:info.outputPath("permissions-"+width+".png"),scale:"css"});
+  }
+  await dialog.getByRole("button",{name:"关闭"}).click();
+  await page.setViewportSize({width:375,height:844});
+  await page.getByRole("button",{name:"编辑员工权限：小张"}).click();
+  await expect(check("管理员")).toBeChecked();
+  await expect(check("配送员")).not.toBeChecked();
+  await check("管理员").uncheck();
+  await expect(dialog.getByText("保存更改")).toBeDisabled();
+  await check("管理员").check();
+  await check("配送员").check();
+  await expect(check("配送调度")).not.toBeChecked();
+  await dialog.getByText("保存更改").click();
+  await dialog.getByRole("textbox").fill("兼任配送");
+  await dialog.getByText("确认操作").click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes[0]).toMatchObject({role:"ADMIN", capabilities:["orders.view","courier.execute"], expectedVersion:5});
+  expect(writes[0]).not.toHaveProperty("username");
+  await expect(page.locator(".staff-directory")).toContainText("管理员、配送员");
+  await page.getByRole("button",{name:"编辑员工权限：小张"}).click();
+  await expect(check("配送员")).toBeChecked();
+  await expect(check("管理员")).toBeChecked();
+  await check("全部管理权限").check();
+  await expect(check("配送调度")).toBeChecked();
+  await expect(check("配送员")).toBeDisabled();
+  await check("全部管理权限").uncheck();
+  await expect(check("配送调度")).not.toBeChecked();
+  await dialog.getByRole("button",{name:"关闭"}).click();
+  await page.getByRole("button",{name:"授予员工权限"}).click();
+  await dialog.getByRole("combobox").fill("li123");
+  await dialog.getByRole("option").click();
+  await expect(dialog.getByText("授予权限",{exact:true})).toBeDisabled();
+  await check("配送员").check();
+  await check("管理员").check();
+  await check("订单只读").check();
+  await dialog.getByText("授予权限",{exact:true}).click();
+  await dialog.getByRole("textbox").fill("协助核对订单");
+  await dialog.getByText("确认操作").click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes[1]).toMatchObject({accountId:"new-account", role:"ADMIN", capabilities:["orders.view","courier.execute"]});
+  expect(writes[1]).not.toHaveProperty("username");
+  await page.getByRole("button",{name:"编辑员工权限：陈老师"}).click();
+  await expect(dialog.getByText("保存更改")).toBeDisabled();
+  await dialog.getByLabel("姓名").fill("陈老师改名");
+  await dialog.getByText("保存更改").click();
+  await dialog.getByRole("textbox").fill("更正员工姓名");
+  await dialog.getByText("确认操作").click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes[2]).toEqual({name:"陈老师改名",phone:"",reason:"更正员工姓名",expectedVersion:5});
+  await page.route("**/api/v1/auth/me", route => route.fulfill({json:envelope(employee)}));
+  await page.goto(appUrl("/u/account"));
+  const portal = page.locator(".staff-portal");
+  await expect(portal).toContainText("管理员、配送员");
+  await expect(portal).not.toContainText("internal-");
+  await expect(portal.getByText("进入管理端")).toBeVisible();
+  await expect(portal.getByText("进入配送端")).toBeVisible();
+  for (const width of sizes) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await portal.evaluate(el => el.scrollWidth <= el.clientWidth+1)).toBeTruthy();
+    await portal.screenshot({path:info.outputPath("portal-"+width+".png"),scale:"css"});
+  }
+});
+
+test("staff profile uses shared account security in both workspaces", async ({ page }, info) => {
+  await installApi(page, {admin:true});
+  await page.route("**/api/v1/auth/me", route => route.fulfill({json:envelope({
+    id:"staff-2",name:"小张",role:"ADMIN",username:"internal-key",emailVerified:true,
+    capabilities:["orders.view","courier.execute"],
+  })}));
+  for (const realm of ["manage", "courier"]) {
+    await page.goto(appUrl("/" + realm + "/account"));
+    const profile = page.locator(".staff-profile");
+    await expect(profile).toContainText("管理员、配送员");
+    await expect(profile).not.toContainText("internal-key");
+    await expect(profile.getByRole("link", {name:"登录设备"})).toHaveAttribute("href","/u/account/security");
+    await expect(profile.getByRole("link", {name:"邮箱与密码"})).toHaveAttribute("href","/u/account");
+    await expect(page.getByText("员工邮箱验证")).toHaveCount(0);
+    for (const width of [320,375,390,430,768,1440]) {
+      await page.setViewportSize({ width, height:844 });
+      expect(await profile.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
+        [...el.querySelectorAll("a, button")].every(b=>b.getBoundingClientRect().height>=44)
+      )).toBeTruthy();
+      await profile.screenshot({path:info.outputPath(realm+"-profile-"+width+".png"),scale:"css"});
+    }
+  }
+});

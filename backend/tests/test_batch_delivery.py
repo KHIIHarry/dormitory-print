@@ -810,3 +810,32 @@ def test_batch_start_and_after_sales_order_first_do_not_deadlock(
     db.expire_all()
     assert db.get(type(order), order.id).status == 'DELIVERING'
     assert db.get(DeliveryBatch, batch['id']).status == 'DELIVERING'
+
+
+def test_dual_role_only_delivers_assigned_batches(
+        db, api, admin_client, client_factory, staff_factory):
+    courier = make_courier(staff_factory)
+    courier.role = 'ADMIN'
+    courier.capabilities = ['orders.view', 'courier.execute']
+    db.commit()
+    client = _staff_client(client_factory, db, courier)
+    order = make_ready_order(db)
+    batch, assignments = _batch(db, api, admin_client, courier, [order])
+    other = make_courier(staff_factory)
+    second = make_ready_order(db)
+    other_batch, others = _batch(db, api, admin_client, other, [second])
+    assert api(client, '/admin/batches', method='GET').status_code == 403
+    from io import BytesIO
+    from PIL import Image
+    from tests.test_media import upload
+    buf = BytesIO()
+    Image.new('RGB', (120, 80), 'blue').save(buf, 'JPEG')
+    for assignment, status in ((others[0], 403), (assignments[0], 200)):
+        response = upload(client, buf.getvalue(), 'proof.jpg', 'image/jpeg',
+                          purpose='DELIVERY_PROOF', assignmentId=assignment.id)
+        assert response.status_code == status, response.text
+    photo = _proof_asset(db, courier, assignments[0])
+    denied = _post(api, client, other_batch, _body([second], others, photo), key=uuid4().hex)
+    assert denied.status_code in (403, 404), denied.text
+    result = _post(api, client, batch, _body([order], assignments, photo), key=uuid4().hex)
+    assert result.status_code == 200, result.text

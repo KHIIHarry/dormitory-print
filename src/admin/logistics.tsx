@@ -1,3 +1,4 @@
+import { hasCourierRole } from "../lib/staff-roles";
 import { batchWorkRank, deliveryOrderWorkRank } from "../lib/work-queue";
 import { OrderPickupCode, adminPickupOf } from "./order-pickup-code";
 import { formatDisplayTime } from "../lib/display-format";
@@ -343,7 +344,7 @@ function BatchForm({ onClose, batch }: { onClose: () => void; batch: Batch }) {
   const { data, act, toast, pendingActions } = useStore();
   const catalog = useCourierCatalog();
   const courierOptions = DEMO
-    ? data.staff.filter((s) => s.enabled && s.role === "COURIER")
+    ? data.staff.filter((s) => s.enabled && hasCourierRole(s))
     : catalog.options;
   const [name, setName] = useState(batch.name);
   const [date, setDate] = useState(batch.date);

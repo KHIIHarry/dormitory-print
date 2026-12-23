@@ -11049,6 +11049,8 @@ export interface components {
         };
         /** StaffView */
         StaffView: {
+            /** Accountemail */
+            accountEmail?: string | null;
             /** Accountid */
             accountId: string;
             /** Allowedactions */

@@ -1,3 +1,4 @@
+import { hasCourierRole } from "./staff-roles";
 import { orderListQuery } from "./order-pagination";
 import { ADMIN } from "./api";
 import { adminResources, adminNavAllowed } from "../admin/resources";
@@ -51,15 +52,7 @@ export function planResources(
   }
   if (path.startsWith("/courier")) {
     if (path.includes("/account") || path.endsWith("/login") || /^\/courier\/pickup\/?$/.test(path)) return [];
-    if (role !== "COURIER" && role !== "ADMIN") return [];
-    // Mirrors StaffGuard's courier rule: ADMIN needs the delivery capability;
-    // a mail-only admin must not prefetch delivery resources from a deep link.
-    if (
-      role === "ADMIN" &&
-      !capabilities.includes("*") &&
-      !capabilities.includes("delivery.manage")
-    )
-      return [];
+    if (!role || !hasCourierRole({role, capabilities})) return [];
     const detail = path.match(/^\/courier\/(orders|batches)\/([^/]+)/);
     let taskPath: string;
     if (detail) taskPath = `/courier/${detail[1]}/${detail[2]}`;
