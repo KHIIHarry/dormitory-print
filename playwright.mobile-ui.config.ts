@@ -4,6 +4,7 @@ export default defineConfig({
   testMatch: [
     "admin-notifications.spec.ts",
     "admin-reports.spec.ts",
+    "after-sale-trash.spec.ts",
     "preview-pagination.spec.ts",
     "guest-order-access.spec.ts",
     "guest-order-access-admin.spec.ts",

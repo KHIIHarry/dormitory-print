@@ -137,6 +137,16 @@
 .case-empty { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: center; padding: 22px 0; color: #746961; }
 .case-list .panel, .case-detail .panel { margin-bottom: 0; }
 .case-list .v1-cases-table .text-link { display: inline-flex; align-items: center; min-height: 44px; }
+.admin-content .v1-admin .btn.case-delete {
+  min-height: 44px;
+  padding: 9px 12px;
+  gap: 6px;
+  font-size: 14px;
+}
+.v1-admin .btn.case-delete:hover {
+  background: #fff5f4;
+  box-shadow: none;
+}
 @media (max-width: 1000px) {
   .case-list .v1-cases-table td { font-size: 13px; grid-template-columns: 76px minmax(0,1fr); gap: 4px 8px; }
   .case-list .v1-cases-table td :is(small,.soft-tag,.text-link) { font-size: 12px; }

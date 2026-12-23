@@ -23,15 +23,12 @@ export function AfterSaleDeleteButton({
   item: AfterSaleCase;
   onClick: () => void;
 }) {
-  const ended = ENDED_STATUSES.has(item.status);
+  if (!ENDED_STATUSES.has(item.status)) return null;
   return (
-    <div>
-      <Button variant="danger" disabled={!ended} onClick={onClick}>
-        <Trash2 size={15} />
-        删除售后单
-      </Button>
-      {!ended && <small className="muted">请先结束售后处理</small>}
-    </div>
+    <Button variant="danger-outline" className="case-delete" onClick={onClick}>
+      <Trash2 size={16} aria-hidden="true" />
+      删除售后单
+    </Button>
   );
 }
 

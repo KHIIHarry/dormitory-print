@@ -116,6 +116,7 @@ try {
     page.getByRole("heading", { name: /售后案件.*K7ABC/ }),
   ).toBeVisible();
   await expect(page.locator(".v1-facts").first()).toContainText("2 张");
+  await expect(button("删除售后单")).toHaveCount(0);
   const caseUrl = page.url();
   await page.goto(base + "/manage/after-sales");
   await button("代建售后").click();
@@ -156,6 +157,8 @@ try {
   await expect(dialog.getByLabel("批准金额（元）")).toHaveValue("0.67");
   await dialog.getByLabel(/审核原因/).fill("已核实");
   await button("确认操作").click();
+  await expect(button("登记线下退款")).toBeVisible();
+  await expect(button("删除售后单")).toHaveCount(0);
   await button("登记线下退款").click();
   await dialog.getByLabel(/线下退款说明/).fill("已线下退回");
   for (const width of widths) {
@@ -164,6 +167,7 @@ try {
   }
   await button("确认操作").click();
   await expect(page.locator(".v1-facts").first()).toContainText("已登记退款");
+  await expect(button("删除售后单")).toBeEnabled();
   await page.goto(base + "/manage/after-sales");
   await page.getByRole("combobox", { name: "搜索售后单" }).fill("7aB");
   await expect(

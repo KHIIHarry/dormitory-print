@@ -1,18 +1,12 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
-const systemChrome =
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-test.use(
-  existsSync(systemChrome)
-    ? { launchOptions: { executablePath: systemChrome } }
-    : {},
-);
 let base = "";
 let server: ChildProcess | undefined;
 test.beforeAll(async () => {
-  const port = test.info().project.name === "mobile" ? 5227 : 5226;
+  const port = ["mobile", "webkit"].includes(test.info().project.name)
+    ? 5227
+    : 5226;
   base = `http://127.0.0.1:${port}`;
   server = spawn(
     "npx",
@@ -198,12 +192,64 @@ test("version conflict offers reload and leaves the entered reason visible", asy
   await expect(dialog).not.toBeVisible();
 });
 
-test("ongoing cases explain why deletion is disabled", async ({ page }) => {
+async function checkDeleteLayout(
+  page: Page,
+  info: TestInfo,
+  state: "list" | "ongoing" | "ended",
+) {
+  const area = page.locator(
+    state === "list"
+      ? ".case-list .growth-table-wrap"
+      : ".case-detail .page-heading",
+  );
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+    expect(
+      await area.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    if (state !== "ongoing") {
+      const button = area.getByRole("button", { name: "删除售后单" });
+      const bounds = await button.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const parent = el.parentElement!;
+        const box = parent.getBoundingClientRect();
+        const style = getComputedStyle(parent);
+        const icon = el.querySelector("svg")!.getBoundingClientRect();
+        return {
+          height: rect.height,
+          left: rect.left - box.left - parseFloat(style.paddingLeft),
+          right: box.right - rect.right - parseFloat(style.paddingRight),
+          offset: Math.abs(
+            icon.top + icon.height / 2 - rect.top - rect.height / 2,
+          ),
+        };
+      });
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+      expect(Math.min(bounds.left, bounds.right)).toBeGreaterThanOrEqual(-1);
+      expect(bounds.offset).toBeLessThanOrEqual(1);
+    }
+    await area.screenshot({
+      path: info.outputPath(`case-${state}-${width}.png`),
+      scale: "css",
+    });
+  }
+}
+
+test("only ended cases offer deletion in the list", async ({ page }, info) => {
   await fixture(page);
   await page.goto(`${base}/manage/after-sales`);
   const row = page.getByRole("row").filter({ hasText: "DP1002" });
-  await expect(row.getByRole("button", { name: "删除售后单" })).toBeDisabled();
-  await expect(row).toContainText("请先结束售后处理");
+  await expect(row.getByRole("link", { name: "查看与审核" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "删除售后单" })).toHaveCount(0);
+  await expect(row).not.toContainText("请先结束售后处理");
+  const button = page.getByRole("button", { name: "删除售后单" });
+  await expect(button).toBeEnabled();
+  await checkDeleteLayout(page, info, "list");
 });
 
 test("admins without data.manage see no delete entry in list or detail", async ({
@@ -220,9 +266,11 @@ test("admins without data.manage see no delete entry in list or detail", async (
 
 test("wildcard admin can delete from detail and return to list", async ({
   page,
-}) => {
+}, info) => {
   const state = await fixture(page, { capabilities: ["*"] });
   await page.goto(`${base}/manage/after-sales/as-ended`);
+  await expect(page.getByRole("button", { name: "删除售后单" })).toBeEnabled();
+  await checkDeleteLayout(page, info, "ended");
   await page.getByRole("button", { name: "删除售后单" }).click();
   const dialog = page.getByRole("dialog", { name: "删除售后单" });
   await dialog.getByLabel("删除原因").fill("售后已结束");
@@ -231,11 +279,13 @@ test("wildcard admin can delete from detail and return to list", async ({
   expect(state.writes).toHaveLength(1);
 });
 
-test("ongoing detail cannot be deleted", async ({ page }) => {
+test("ongoing detail omits the delete action and hint", async ({
+  page,
+}, info) => {
   await fixture(page, { status: "REPRINTING" });
   await page.goto(`${base}/manage/after-sales/as-ended`);
-  await expect(page.getByRole("button", { name: "删除售后单" })).toBeDisabled();
-  await expect(
-    page.getByText("请先结束售后处理", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: /售后案件/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "删除售后单" })).toHaveCount(0);
+  await expect(page.getByText("请先结束售后处理")).toHaveCount(0);
+  await checkDeleteLayout(page, info, "ongoing");
 });
