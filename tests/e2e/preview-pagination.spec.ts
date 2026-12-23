@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { PDFDocument } from "pdf-lib";
 
-test("PDF preview retains landscape and portrait pages at mobile and desktop widths", async ({ page }, info) => {
+async function openPreview(page: Page) {
   const source = await (await page.request.get("/src/main.tsx")).text();
   const react = source.match(/from "([^"]*\/react\.js\?[^"]*)"/)![1];
   const dom = source.match(/from "([^"]*\/react-dom_client\.js\?[^"]*)"/)![1];
@@ -21,6 +21,34 @@ test("PDF preview retains landscape and portrait pages at mobile and desktop wid
     </script></html>`,
   }));
   await page.goto("/preview-pagination-fixture");
+}
+
+test("PDF preview renders and turns pages without native Promise.withResolvers", async ({ page }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(Promise, "withResolvers");
+  });
+  // Workers have their own globals and do not inherit the page init script.
+  let workerRequested = false;
+  await page.route("**/pdf.worker.min.mjs", async (route) => {
+    workerRequested = true;
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body: 'Reflect.deleteProperty(Promise, "withResolvers");\n' + (await response.text()),
+    });
+  });
+  await openPreview(page);
+  const preview = page.locator(".document-preview");
+  const pager = preview.locator(".preview-pager");
+  await expect(pager).toHaveText("1 / 5");
+  expect(workerRequested).toBe(true);
+  await preview.getByRole("button", { name: "下一页" }).click();
+  await expect(pager).toHaveText("2 / 5");
+  await expect(preview.locator(".field-error")).toHaveCount(0);
+});
+
+test("PDF preview retains landscape and portrait pages at mobile and desktop widths", async ({ page }, info) => {
+  await openPreview(page);
   const preview = page.locator(".document-preview").first();
   const canvas = preview.locator("canvas");
   const first = preview.getByRole("button", { name: "第一页", exact: true });
