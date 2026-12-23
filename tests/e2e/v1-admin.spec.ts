@@ -32,6 +32,7 @@ const baseConfig = {
     photo: 200,
     corner: 50,
     side: 100,
+    paperclip: 5,
     delivery: 250,
   },
   serviceEnabled: true,
@@ -81,6 +82,7 @@ test.describe("V1 admin strict request contracts", () => {
       photo: 200,
       corner: 50,
       side: 100,
+      paperclip: 5,
       delivery: 250,
     });
     expect(body).not.toHaveProperty("serviceEnabled");

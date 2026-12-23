@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/admin/after-sale-orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Sale Orders */
+        get: operations["search_sale_orders_api_v1_admin_after_sale_orders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/after-sales": {
         parameters: {
             query?: never;
@@ -1254,6 +1271,23 @@ export interface paths {
         head?: never;
         /** Update Admin Order */
         patch: operations["update_admin_order_api_v1_admin_orders__order_id__patch"];
+        trace?: never;
+    };
+    "/admin/orders/{order_id}/after-sale-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sale Order Options */
+        get: operations["sale_order_options_api_v1_admin_orders__order_id__after_sale_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/admin/orders/{order_id}/after-sales": {
@@ -3996,6 +4030,25 @@ export interface components {
             expectedVersion: number;
             /** Reason */
             reason: string;
+        };
+        /** AdminCaseInput */
+        AdminCaseInput: {
+            /** Affecteditems */
+            affectedItems?: components["schemas"]["AffectedItem"][];
+            /** Expectedversion */
+            expectedVersion: number;
+            /** Reason */
+            reason: string;
+            /**
+             * Responsibility
+             * @enum {string}
+             */
+            responsibility: "CUSTOMER" | "MERCHANT";
+            /**
+             * Solution
+             * @enum {string}
+             */
+            solution: "REFUND" | "REPRINT";
         };
         /** AdminCaseList */
         AdminCaseList: {
@@ -7121,6 +7174,18 @@ export interface components {
             /** Requestid */
             requestId: string;
         };
+        /** Envelope[SaleOrderMatches] */
+        Envelope_SaleOrderMatches_: {
+            data: components["schemas"]["SaleOrderMatches"];
+            /** Requestid */
+            requestId: string;
+        };
+        /** Envelope[SaleOrderOptions] */
+        Envelope_SaleOrderOptions_: {
+            data: components["schemas"]["SaleOrderOptions"];
+            /** Requestid */
+            requestId: string;
+        };
         /** Envelope[ServicesConfigView] */
         Envelope_ServicesConfigView_: {
             data: components["schemas"]["ServicesConfigView"];
@@ -9719,6 +9784,21 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** RefundLine */
+        RefundLine: {
+            /** Extracentunits */
+            extraCentUnits: number;
+            /** Label */
+            label: string;
+            /** Linekey */
+            lineKey: string;
+            /** Remainingquantity */
+            remainingQuantity: number;
+            /** Unit */
+            unit: string;
+            /** Unitcents */
+            unitCents: number;
+        };
         /** RefundPreview */
         RefundPreview: {
             /** Affecteditems */
@@ -10047,6 +10127,69 @@ export interface components {
              * @default 0
              */
             revokedCount: number;
+        };
+        /** SaleOrderMatch */
+        SaleOrderMatch: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Id */
+            id: string;
+            /** Nickname */
+            nickname: string;
+            /** Pickupcode */
+            pickupCode: string;
+            /** Status */
+            status: string;
+            /** Totalcents */
+            totalCents: number;
+        };
+        /** SaleOrderMatches */
+        SaleOrderMatches: {
+            /** Hasmore */
+            hasMore: boolean;
+            /** Items */
+            items: components["schemas"]["SaleOrderMatch"][];
+        };
+        /** SaleOrderOptions */
+        SaleOrderOptions: {
+            /** Cashreceivedcents */
+            cashReceivedCents: number;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Deliveryfeecents */
+            deliveryFeeCents: number;
+            /** Fullyrefunded */
+            fullyRefunded: boolean;
+            /** Id */
+            id: string;
+            /** Lines */
+            lines: components["schemas"]["RefundLine"][];
+            /** Nickname */
+            nickname: string;
+            /** Opencaseid */
+            openCaseId: string | null;
+            /** Pickupcode */
+            pickupCode: string;
+            /** Refundedcents */
+            refundedCents: number;
+            /** Remainingcashcents */
+            remainingCashCents: number;
+            /** Settled */
+            settled: boolean;
+            /** Started */
+            started: boolean;
+            /** Status */
+            status: string;
+            /** Totalcents */
+            totalCents: number;
+            /** Version */
+            version: number;
         };
         /** SegmentInput */
         SegmentInput: {
@@ -11752,10 +11895,53 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    search_sale_orders_api_v1_admin_after_sale_orders_get: {
+        parameters: {
+            query: {
+                q: string;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_SaleOrderMatches_"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     admin_list_api_v1_admin_after_sales_get: {
         parameters: {
             query?: {
                 status?: string | null;
+                q?: string | null;
+                cursor?: number | null;
                 limit?: number;
             };
             header?: never;
@@ -16100,6 +16286,46 @@ export interface operations {
             };
         };
     };
+    sale_order_options_api_v1_admin_orders__order_id__after_sale_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_SaleOrderOptions_"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     admin_create_api_v1_admin_orders__order_id__after_sales_post: {
         parameters: {
             query?: never;
@@ -16118,7 +16344,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CaseInput"];
+                "application/json": components["schemas"]["AdminCaseInput"];
             };
         };
         responses: {

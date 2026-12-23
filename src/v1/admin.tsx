@@ -1,7 +1,7 @@
 import { AmountInput } from "../components/amount-input";
 import { SearchSuggestions, useSearchTerm } from "../components/search-suggestions";
 import { OrderPickupCode, adminPickupOf } from "../admin/order-pickup-code";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Download,
@@ -28,6 +28,7 @@ import { growthRequest, useGrowthResource } from "../growth/client";
 import type { StaffSession } from "../growth/types";
 import { money, ADMIN } from "../lib/api";
 import type { Order } from "../lib/types";
+import type { components } from "../lib/api-schema";
 import { useIdentity } from "../growth/identity";
 import {
   AccessState,
@@ -49,11 +50,11 @@ import {
   staffCapabilityPayload,
   type AdminDataOperationTab,
   type AfterSaleCase,
-  type AfterSaleList,
   type ExportJobView,
   type ReceiptView,
   type StaffCapabilityRow,
 } from "./admin-api";
+import { CreateAfterSale } from "./create-after-sale";
 import "./admin.css";
 import "../admin/growth.css";
 import { AfterSaleDeleteButton, AfterSaleTrashModal } from "./after-sale-trash";
@@ -75,13 +76,21 @@ function apiBase() {
 
 function useList<T>(path: string | null) {
   const [items, setItems] = useState<T[]>([]);
+  const [loadedPath, setLoadedPath] = useState(path);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(!!path);
   const [error, setError] = useState("");
   const [sequence, setSequence] = useState(0);
+  const requestId = useRef(0);
   useEffect(() => {
-    if (!path) {
+    requestId.current++;
+    setLoadedPath(path);
+    if (path !== loadedPath) {
       setItems([]);
+      setNextCursor(null);
+    }
+    if (!path) {
+      setError("");
       setLoading(false);
       return;
     }
@@ -105,25 +114,27 @@ function useList<T>(path: string | null) {
     };
   }, [path, sequence]);
   const more = async () => {
-    if (!path || !nextCursor) return;
+    if (!path || !nextCursor || loading) return;
+    const request = ++requestId.current;
     setLoading(true);
     try {
       const glue = path.includes("?") ? "&" : "?";
       const result = await growthRequest<{ items: T[]; nextCursor?: string | null }>(
         `${path}${glue}cursor=${encodeURIComponent(nextCursor)}`,
       );
+      if (request !== requestId.current) return;
       setItems((current) => [...current, ...(result.items || [])]);
       setNextCursor(result.nextCursor || null);
     } catch (cause) {
-      setError(errorText(cause));
+      if (request === requestId.current) setError(errorText(cause));
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   };
   return {
-    items,
-    nextCursor,
-    loading,
+    items: loadedPath === path ? items : [],
+    nextCursor: loadedPath === path ? nextCursor : null,
+    loading: path !== loadedPath || loading,
     error,
     more,
     reload: () => setSequence((value) => value + 1),
@@ -178,26 +189,25 @@ export function AdminAfterSalesPage() {
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
   const [draft, setDraft] = useState(false);
+  const navigate = useNavigate();
+  const term = useSearchTerm(q, 1);
+  const searching = !!q.trim() && !term;
   const path = useMemo(() => {
     const params = new URLSearchParams();
     if (status) params.set("status", status);
+    if (term) params.set("q", term);
     return `/admin/after-sales${params.size ? `?${params}` : ""}`;
-  }, [status]);
-  const list = useList<AfterSaleCase>(path);
-  const items = q.trim()
-    ? list.items.filter((item) =>
-        `${item.orderCode || ""} ${item.orderId} ${item.reason} ${item.id}`
-          .toLowerCase()
-          .includes(q.trim().toLowerCase()),
-      )
-    : list.items;
+  }, [status, term]);
+  const list = useList<AfterSaleCase>(searching || tab !== "cases" ? null : path);
+  const items = searching ? [] : list.items;
+  const canCreate = access.allowed && (access.capabilities.includes("*") || access.capabilities.includes("payment.manage"));
+  const noMatch = !!term && !items.length && !list.loading && !list.error && canCreate;
   return (
-    <div className="admin-growth v1-admin">
+    <div className="admin-growth v1-admin case-list">
       <PageHeading
         title="售后与退款"
-        description="客户申请与管理员代建统一审核；建议金额与人工批准分开记录，批准不等于已退款。"
         action={
-          tab === "cases" ? (
+          tab === "cases" && canCreate ? (
             <Button onClick={() => setDraft(true)}>
               <FileWarning size={16} />
               代建售后
@@ -231,7 +241,7 @@ export function AdminAfterSalesPage() {
       <Panel className="filter-panel">
         <div className="filter-row">
           <SearchSuggestions
-            label="搜索"
+            label="搜索售后单"
             value={q}
             onValueChange={setQ}
             placeholder="提取码、订单号或原因"
@@ -252,12 +262,16 @@ export function AdminAfterSalesPage() {
         </div>
       </Panel>
       <ResourceState
-        loading={list.loading && !list.items.length}
+        loading={searching || (list.loading && !list.items.length)}
         error={list.error}
-        empty={!list.loading && !list.error && !items.length}
+        empty={!term && !list.loading && !list.error && !items.length}
         hasData={!!items.length}
         reload={list.reload}
       />
+      {noMatch && <div className="case-empty">
+        <span>未找到匹配的售后单</span>
+        <Button variant="secondary" onClick={() => setDraft(true)}>查找原订单</Button>
+      </div>}
       {items.length > 0 && (
         <Panel>
           <div className="growth-table-wrap">
@@ -283,12 +297,13 @@ export function AdminAfterSalesPage() {
                       <small>{solutionLabel(item.solution)}</small>
                     </td>
                     <td className="numeric" data-label="建议 / 批准">
+                      {item.solution === "REPRINT" ? "免费重做" : <>
                       {money(item.suggestedCents || 0)}
                       <small>
                         {item.approvedCents === null
                           ? "未批准"
                           : `批准 ${money(item.approvedCents)}`}
-                      </small>
+                      </small></>}
                     </td>
                     <td data-label="状态">
                       <span className="soft-tag">{afterSaleStatusLabel(item.status)}</span>
@@ -299,7 +314,7 @@ export function AdminAfterSalesPage() {
                     <td data-label="操作">
                       <div className="button-row">
                         <Link className="text-link" to={`${ADMIN}/after-sales/${item.id}`}>
-                          查看与审核
+                          {["REQUESTED", "REVIEW_PENDING"].includes(item.status) ? "查看与审核" : "查看详情"}
                         </Link>
                         {canDelete && (
                           <AfterSaleDeleteButton item={item} onClick={() => setDeleteTarget(item)} />
@@ -320,11 +335,9 @@ export function AdminAfterSalesPage() {
       )}
       {draft && tab === "cases" && (
         <CreateAfterSale
+          initialQuery={q.trim()}
           onClose={() => setDraft(false)}
-          onCreated={() => {
-            setDraft(false);
-            list.reload();
-          }}
+          onCreated={(id) => navigate(`${ADMIN}/after-sales/${encodeURIComponent(id)}`)}
         />
       )}
         </>
@@ -528,200 +541,6 @@ function UnmatchedReceipts({ orderId }: { orderId?: string }) {
   );
 }
 
-function CreateAfterSale({
-  onClose,
-  onCreated,
-}: {
-  onClose: () => void;
-  onCreated: () => void;
-}) {
-  const submit = useSubmit();
-  const [orderId, setOrderId] = useState("");
-  const [order, setOrder] = useState<{
-    id: string;
-    version: number;
-    status: string;
-    settlement?: { settlementKind?: string } | null;
-  } | null>(null);
-  const [loadingOrder, setLoadingOrder] = useState(false);
-  const [responsibility, setResponsibility] = useState<"CUSTOMER" | "MERCHANT">(
-    "MERCHANT",
-  );
-  const [solution, setSolution] = useState<"REFUND" | "REPRINT">("REFUND");
-  const [reason, setReason] = useState("");
-  const [items, setItems] = useState<{ lineKey: string; quantity: string }[]>([]);
-  const loadOrder = async () => {
-    const id = orderId.trim();
-    if (!id) {
-      submit.setError("请填写订单 ID");
-      return;
-    }
-    setLoadingOrder(true);
-    submit.setError("");
-    setOrder(null);
-    try {
-      const found = await growthRequest<{
-        id: string;
-        version: number;
-        status: string;
-        settlement?: { settlementKind?: string } | null;
-      }>(`/admin/orders/${encodeURIComponent(id)}`);
-      setOrder(found);
-    } catch (error) {
-      submit.setError(errorText(error));
-    } finally {
-      setLoadingOrder(false);
-    }
-  };
-  const create = async (auditReason: string) => {
-    if (!order || order.id !== orderId.trim()) {
-      submit.setError("请先读取订单，售后代建必须携带订单当前版本");
-      return false;
-    }
-    const result = await submit.run(
-      () =>
-        growthRequest(`/admin/orders/${encodeURIComponent(order.id)}/after-sales`, {
-          method: "POST",
-          body: {
-            expectedVersion: order.version,
-            responsibility,
-            solution,
-            reason: reason.trim() || auditReason,
-            affectedItems: items
-              .filter((item) => item.lineKey.trim())
-              .map((item) => ({
-                lineKey: item.lineKey.trim(),
-                quantity: Math.max(1, Number(item.quantity) || 1),
-              })),
-          },
-        }),
-      "售后案件已建立",
-    );
-    if (result.ok) onCreated();
-    return result.ok;
-  };
-  return (
-    <ConfirmAction
-      title="管理员代建售后"
-      pending={submit.pending}
-      error={submit.error}
-      onClose={onClose}
-      onConfirm={async (auditReason) => {
-        if (!orderId.trim()) {
-          submit.setError("请填写订单 ID");
-          return false;
-        }
-        if (!reason.trim()) {
-          submit.setError("请填写客户诉求或现场原因");
-          return false;
-        }
-        return create(auditReason);
-      }}
-    >
-      <Field label="订单 ID">
-        <div className="v1-inline-row">
-          <input
-            value={orderId}
-            onChange={(event) => {
-              setOrderId(event.target.value);
-              setOrder(null);
-            }}
-          />
-          <Button variant="secondary" type="button" busy={loadingOrder} onClick={loadOrder}>
-            读取订单
-          </Button>
-        </div>
-      </Field>
-      {order && (
-        <Notice type={order.settlement?.settlementKind ? "info" : "warning"}>
-          订单状态 {order.status} · 版本 {order.version} ·{" "}
-          {order.settlement?.settlementKind
-            ? `结算方式 ${order.settlement.settlementKind}`
-            : "尚未结算，后端会拒绝代建；请先完成收款或零应付结算"}
-        </Notice>
-      )}
-      <div className="v1-two-col">
-        <Field label="责任">
-          <select
-            value={responsibility}
-            onChange={(event) => {
-              const next = event.target.value as "CUSTOMER" | "MERCHANT";
-              setResponsibility(next);
-              if (next === "CUSTOMER") setSolution("REFUND");
-            }}
-          >
-            <option value="MERCHANT">商家责任（错印/漏印/损坏）</option>
-            <option value="CUSTOMER">客户自身原因</option>
-          </select>
-        </Field>
-        <Field label="客户选择">
-          <select
-            value={solution}
-            onChange={(event) => setSolution(event.target.value as "REFUND" | "REPRINT")}
-          >
-            <option value="REFUND">退款</option>
-            <option value="REPRINT" disabled={responsibility === "CUSTOMER"}>
-              免费补打/重做
-            </option>
-          </select>
-        </Field>
-      </div>
-      <Field label="诉求与原因">
-        <textarea value={reason} onChange={(event) => setReason(event.target.value)} />
-      </Field>
-      <Field label="受影响项目（可选，按报价行）">
-        <div className="v1-inline-rows">
-          {items.map((item, index) => (
-            <div className="v1-inline-row" key={index}>
-              <input
-                placeholder="lineKey"
-                value={item.lineKey}
-                onChange={(event) =>
-                  setItems((current) =>
-                    current.map((row, rowIndex) =>
-                      rowIndex === index ? { ...row, lineKey: event.target.value } : row,
-                    ),
-                  )
-                }
-              />
-              <input
-                type="number"
-                min="1"
-                placeholder="数量"
-                value={item.quantity}
-                onChange={(event) =>
-                  setItems((current) =>
-                    current.map((row, rowIndex) =>
-                      rowIndex === index ? { ...row, quantity: event.target.value } : row,
-                    ),
-                  )
-                }
-              />
-              <Button
-                variant="secondary"
-                onClick={() =>
-                  setItems((current) => current.filter((_, rowIndex) => rowIndex !== index))
-                }
-              >
-                移除
-              </Button>
-            </div>
-          ))}
-          <Button
-            variant="secondary"
-            onClick={() => setItems((current) => [...current, { lineKey: "", quantity: "1" }])}
-          >
-            添加受影响行
-          </Button>
-        </div>
-      </Field>
-      <Notice>
-        客户自身原因仅在未登记实际开印时可退款；系统会按原折扣分摊给出建议金额，管理员可填写依据后覆写。
-      </Notice>
-    </ConfirmAction>
-  );
-}
-
 export function AdminAfterSaleDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -733,22 +552,25 @@ export function AdminAfterSaleDetail() {
   const canProduction =
     access.capabilities.includes("*") ||
     access.capabilities.includes("production.manage");
-  const submit = useSubmit();
+  const canPay = access.allowed && (access.capabilities.includes("*") || access.capabilities.includes("payment.manage"));
   const [item, setItem] = useState<AfterSaleCase | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [sequence, setSequence] = useState(0);
   const [review, setReview] = useState(false);
   const [refund, setRefund] = useState(false);
-  const [preview, setPreview] = useState<any | null>(null);
+  const [preview, setPreview] = useState<components["schemas"]["RefundPreview"] | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [action, setAction] = useState<"reprint-ready" | "complete" | null>(null);
-  const [orderInfo, setOrderInfo] = useState<{
-    status?: string;
-    packingStatus?: string;
-    actualStartedAt?: string | null;
-  } | null>(null);
-  const [orderError, setOrderError] = useState("");
+  const orderPath = item ? `/admin/orders/${encodeURIComponent(item.orderId)}` : null;
+  const reprint = item?.solution === "REPRINT";
+  const options = useGrowthResource<components["schemas"]["SaleOrderOptions"]>(
+    orderPath && canPay ? orderPath + "/after-sale-options" : null,
+  );
+  const production = useGrowthResource<components["schemas"]["AdminOrderDetailView"]>(
+    reprint ? orderPath : null,
+  );
+  const orderInfo = production.data;
   useEffect(() => {
     if (!id) return;
     let active = true;
@@ -769,21 +591,13 @@ export function AdminAfterSaleDetail() {
     };
   }, [id, sequence]);
   useEffect(() => {
-    if (!item) return;
-    let active = true;
-    setOrderError("");
-    setOrderInfo(null);
-    growthRequest<any>(`/admin/orders/${encodeURIComponent(item.orderId)}`)
-      .then((value) => {
-        if (active) setOrderInfo(value);
-      })
-      .catch((cause) => {
-        if (active) setOrderError(errorText(cause));
-      });
-    return () => {
-      active = false;
-    };
-  }, [item?.orderId, sequence]);
+    setPreview(null);
+    setPreviewError("");
+    if (item && sequence) {
+      if (canPay) void options.reload();
+      if (reprint) void production.reload();
+    }
+  }, [item]);
   const reload = () => setSequence((value) => value + 1);
   const loadPreview = async () => {
     if (!item) return;
@@ -792,7 +606,7 @@ export function AdminAfterSaleDetail() {
       const affected = Array.isArray(item.data?.affectedItems)
         ? item.data.affectedItems
         : [];
-      const result = await growthRequest<any>(
+      const result = await growthRequest<components["schemas"]["RefundPreview"]>(
         `/admin/after-sales/${encodeURIComponent(item.id)}/refund-preview`,
         { method: "POST", body: { affectedItems: affected } },
       );
@@ -815,8 +629,11 @@ export function AdminAfterSaleDetail() {
         <ResourceState loading={false} error={error || "案件不存在"} reload={reload} />
       </div>
     );
+  const pendingReview = ["REQUESTED", "REVIEW_PENDING"].includes(item.status);
+  const lines = options.data?.lines || [];
+  const affected = item.data?.affectedItems || [];
   return (
-    <div className="admin-growth v1-admin">
+    <div className="admin-growth v1-admin case-detail">
       <PageHeading
         title={`售后案件 · ${item.orderCode || item.orderId}`}
         description={`${sourceLabel(item.source)} · ${responsibilityLabel(item.responsibility)} · ${solutionLabel(item.solution)}`}
@@ -826,62 +643,36 @@ export function AdminAfterSaleDetail() {
       <AccessState access={access} />
       <ResourceState
         loading={false}
-        error={error || submit.error}
+        error={error || options.error || production.error}
         hasData
         reload={reload}
       />
-      <Panel title="案件事实">
+      <Panel title="售后详情">
         <dl className="growth-facts v1-facts">
-          <div>
-            <dt>案件 ID</dt>
-            <dd className="numeric">{item.id}</dd>
-          </div>
-          <div>
-            <dt>状态</dt>
-            <dd>
-              <span className="soft-tag">{afterSaleStatusLabel(item.status)}</span>
-            </dd>
-          </div>
-          <div>
-            <dt>建议金额</dt>
-            <dd className="numeric">{money(item.suggestedCents || 0)}</dd>
-          </div>
-          <div>
-            <dt>批准金额</dt>
-            <dd className="numeric">
-              {item.approvedCents === null ? "尚未批准" : money(item.approvedCents)}
-            </dd>
-          </div>
-          <div>
-            <dt>调整依据</dt>
-            <dd>{item.adjustmentBasis || "—"}</dd>
-          </div>
-          <div>
-            <dt>原因</dt>
-            <dd>{item.reason}</dd>
-          </div>
-          <div>
-            <dt>退款登记</dt>
-            <dd>
-              {item.data?.refundRecordedAt || item.refund?.registeredAt
-                ? `${new Date(
-                    item.data?.refundRecordedAt || item.refund!.registeredAt!,
-                  ).toLocaleString("zh-CN")} · ${money(
-                    item.data?.refundAmountCents ??
-                      item.refund?.amountCents ??
-                      0,
-                  )}`
-                : "尚未登记线下退款"}
-            </dd>
-          </div>
+          <div><dt>状态</dt><dd><span className="soft-tag">{afterSaleStatusLabel(item.status)}</span></dd></div>
+          <div><dt>售后原因</dt><dd>{item.reason}</dd></div>
+          {affected.length > 0 && <div>
+            <dt>受影响项目</dt>
+            {affected.map(row => {
+              const line = lines.find(line => line.lineKey === row.lineKey);
+              return <dd key={row.lineKey}>{line?.label || "报价项目"} · {row.quantity} {line?.unit || "项"}</dd>;
+            })}
+          </div>}
+          {!reprint && <>
+            <div><dt>建议退款</dt><dd className="numeric">{money(item.suggestedCents)}</dd></div>
+            {item.approvedCents != null && <div><dt>批准金额</dt><dd className="numeric">{money(item.approvedCents)}</dd></div>}
+            {item.adjustmentBasis && <div><dt>调整依据</dt><dd>{item.adjustmentBasis}</dd></div>}
+            {(item.data?.refundRecordedAt || item.refund?.registeredAt) && <div>
+              <dt>退款登记</dt>
+              <dd>{new Date(item.data?.refundRecordedAt || item.refund!.registeredAt!).toLocaleString("zh-CN")}
+                {" · "}{money(item.data?.refundAmountCents ?? item.refund?.amountCents ?? 0)}</dd>
+            </div>}
+          </>}
+          {item.data?.reviewReason && <div><dt>审核原因</dt><dd>{item.data.reviewReason}</dd></div>}
+          <div><dt>案件 ID</dt><dd>{item.id}</dd></div>
         </dl>
       </Panel>
-      <Panel title="重做与重新交付">
-        {orderError && (
-          <Notice type="error">
-            <span role="alert">{orderError}</span>
-          </Notice>
-        )}
+      {reprint && !pendingReview && ["REPRINTING", "REPRINT_READY", "COMPLETED"].includes(item.status) && <Panel title="重做与重新交付">
         <dl className="growth-facts v1-facts">
           <div>
             <dt>订单状态</dt>
@@ -925,64 +716,29 @@ export function AdminAfterSaleDetail() {
             确认重新交付完成
           </Button>
         </div>
-        <Notice type={canProduction ? "info" : "warning"}>
-          {canProduction
-            ? "重做完成要求订单已装袋且全部重做任务打印完成；重新交付完成要求订单已送达，并存在本案件创建之后的送达凭证。后端会逐项校验，未满足时会返回具体原因。"
-            : "当前会话缺少生产管理能力，不能确认重做完成或重新交付；请联系主管理员授予 production.manage。"}
-        </Notice>
-      </Panel>
-      <Panel title="审核动作">
+      </Panel>}
+      {canPay && (pendingReview || item.status === "REFUND_APPROVED") && <Panel title="处理售后">
         <div className="button-row">
-          <Button variant="secondary" onClick={loadPreview}>
-            <RefreshCw size={15} />
-            计算受影响行与建议金额
-          </Button>
-          <Button
-            onClick={() => setReview(true)}
-            disabled={!["REQUESTED", "REVIEW_PENDING"].includes(item.status)}
-          >
-            <ShieldCheck size={15} />
-            审核
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => setRefund(true)}
-            disabled={item.status !== "REFUND_APPROVED"}
-          >
-            <Download size={15} />
-            登记线下退款
-          </Button>
+          {pendingReview ? <>
+            {!reprint && <Button variant="secondary" onClick={loadPreview}>
+              <RefreshCw size={15} />核对退款金额
+            </Button>}
+            <Button onClick={() => setReview(true)}>
+              <ShieldCheck size={15} />审核
+            </Button>
+          </> : <Button onClick={() => setRefund(true)}>
+            <Download size={15} />登记线下退款
+          </Button>}
         </div>
-        <Notice>
-          批准表示同意方案，不代表已退款。必须线下完成退款后另行登记金额与原因；累计现金退款不得超过该单实收。
-        </Notice>
-        {previewError && (
-          <Notice type="error" reveal>
-            <span role="alert">{previewError}</span>
-          </Notice>
-        )}
-        {preview && (
-          <div className="v1-refund-preview">
-            <h3>受影响行</h3>
-            {(preview.affectedItems || []).map((row: any, index: number) => (
-              <div className="v1-refund-row" key={`${row.lineKey || index}`}>
-                <span>{row.label || row.lineKey || "报价行"}</span>
-                <span>数量 {row.quantity ?? "—"}</span>
-                <span className="muted">按原折扣分摊重算</span>
-              </div>
-            ))}
-            <p>
-              建议金额：
-              <b>{money(preview.suggestedCents ?? 0)}</b>
-              {preview.remainingCashCents !== undefined &&
-                ` · 仍可退 ${money(preview.remainingCashCents)}`}
-            </p>
-          </div>
-        )}
-      </Panel>
+        {previewError && <Notice type="error" reveal><span role="alert">{previewError}</span></Notice>}
+        {preview && <div className="v1-refund-preview" role="status">
+          建议退款 <b>{money(preview.suggestedCents)}</b> · 剩余可退 {money(preview.remainingCashCents)}
+        </div>}
+      </Panel>}
       {review && (
         <ReviewAfterSale
           item={item}
+          remaining={options.data?.remainingCashCents}
           onClose={() => setReview(false)}
           onSaved={() => {
             setReview(false);
@@ -1088,10 +844,12 @@ function AfterSaleActionModal({
 
 function ReviewAfterSale({
   item,
+  remaining,
   onClose,
   onSaved,
 }: {
   item: AfterSaleCase;
+  remaining?: number;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -1102,7 +860,18 @@ function ReviewAfterSale({
   const [approved, setApproved] = useState(String((item.suggestedCents || 0) / 100));
   const [basis, setBasis] = useState("");
   const [reason, setReason] = useState("");
+  const cents = Math.round(Number(approved) * 100);
   const save = async (auditReason: string) => {
+    if (decision === "APPROVE" && solution === "REFUND") {
+      if (!/^[0-9]+(?:[.][0-9]{1,2})?$/.test(approved) || !Number.isSafeInteger(cents)) {
+        submit.setError("请填写有效的批准金额");
+        return false;
+      }
+      if (remaining !== undefined && cents > remaining) {
+        submit.setError(`批准金额不能超过剩余可退的 ${money(remaining)}`);
+        return false;
+      }
+    }
     const result = await submit.run(
       () =>
         growthRequest(`/admin/after-sales/${encodeURIComponent(item.id)}/review`, {
@@ -1112,7 +881,7 @@ function ReviewAfterSale({
             solution,
             approvedCents:
               decision === "APPROVE" && solution === "REFUND"
-                ? Math.round(Number(approved || 0) * 100)
+                ? cents
                 : undefined,
             adjustmentBasis: basis,
             reason: reason.trim() || auditReason,
@@ -1139,7 +908,7 @@ function ReviewAfterSale({
         return save(auditReason);
       }}
     >
-      <div className="v1-two-col">
+      <div className="v1-two-col case-review">
         <Field label="决定">
           <select
             value={decision}
@@ -1156,12 +925,10 @@ function ReviewAfterSale({
           />
         </Field>
       </div>
-      <Notice>
-        退款方案由客户确认；管理员不能直接改方案。实际退款前仍须核对是否已实际开印及未结打印尝试。
-      </Notice>
       {decision === "APPROVE" && solution === "REFUND" && (
         <>
           <Field
+            hint={remaining === undefined ? undefined : `建议 ${money(item.suggestedCents)} · 可退 ${money(remaining)}`}
             label={
               customerReason
                 ? "批准金额（客户自身原因按规则全额退回实收）"
@@ -1174,14 +941,14 @@ function ReviewAfterSale({
               onValueChange={setApproved}
             />
           </Field>
-          {!customerReason && (
+          {!customerReason && cents !== item.suggestedCents && (
             <Field label="与建议金额不同的依据">
               <textarea value={basis} onChange={(event) => setBasis(event.target.value)} />
             </Field>
           )}
         </>
       )}
-      <Field label="审核原因（必填）" hint="该原因也会记录在操作审计中。">
+      <Field label="审核原因（必填）">
         <textarea value={reason} onChange={(event) => setReason(event.target.value)} />
       </Field>
     </ConfirmAction>
@@ -1200,12 +967,12 @@ function RecordRefund({
   onSaved: () => void;
 }) {
   const submit = useSubmit();
-  const [amount, setAmount] = useState(String(defaultAmount / 100));
+  const amount = (defaultAmount / 100).toFixed(2);
   const [reason, setReason] = useState("");
   const save = async (auditReason: string) => {
     const cents = Math.round(Number(amount || 0) * 100);
     if (item.approvedCents === null || cents !== item.approvedCents) {
-      submit.setError("实际退款金额必须与本次批准金额一致；金额不符请重新审核");
+      submit.setError("实际退款金额必须与批准金额一致，请刷新核对");
       return false;
     }
     const result = await submit.run(
@@ -1239,20 +1006,19 @@ function RecordRefund({
         return save(auditReason);
       }}
     >
-      <Field label="实际退款金额（元）">
+      <div className="case-record"><Field label="实际退款金额（元）">
         <input
           type="number"
           min="0"
           step="0.01"
           readOnly
           value={amount}
-          onChange={(event) => setAmount(event.target.value)}
         />
-      </Field>
+      </Field></div>
       <Field label="线下退款说明（必填）">
         <textarea value={reason} onChange={(event) => setReason(event.target.value)} />
       </Field>
-      <Notice>该操作只登记已发生的线下退款，不调用支付平台，也不自动修改原订单报价。</Notice>
+      <Notice>请在线下退款后登记。</Notice>
     </ConfirmAction>
   );
 }

@@ -683,7 +683,7 @@ export function AfterSalesPanel({
                       </span>
                     </header>
                     <p className="v1-reason">{item.reason}</p>
-                    <dl className="v1-amounts">
+                    {item.solution === "REFUND" && <dl className="v1-amounts">
                       <div>
                         <dt>系统建议金额</dt>
                         <dd className="money">{money(item.suggestedCents)}</dd>
@@ -709,7 +709,7 @@ export function AfterSalesPanel({
                           )}
                         </dd>
                       </div>
-                    </dl>
+                    </dl>}
                     {item.adjustmentBasis && (
                       <p className="v1-basis">
                         调整依据：{item.adjustmentBasis}

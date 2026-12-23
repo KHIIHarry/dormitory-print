@@ -65,6 +65,53 @@
         "title": "AddressReviewInput",
         "type": "object"
       },
+      "AdminCaseInput": {
+        "additionalProperties": false,
+        "properties": {
+          "affectedItems": {
+            "items": {
+              "$ref": "#/components/schemas/AffectedItem"
+            },
+            "maxItems": 200,
+            "title": "Affecteditems",
+            "type": "array"
+          },
+          "expectedVersion": {
+            "title": "Expectedversion",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "responsibility": {
+            "enum": [
+              "CUSTOMER",
+              "MERCHANT"
+            ],
+            "title": "Responsibility",
+            "type": "string"
+          },
+          "solution": {
+            "enum": [
+              "REFUND",
+              "REPRINT"
+            ],
+            "title": "Solution",
+            "type": "string"
+          }
+        },
+        "required": [
+          "responsibility",
+          "solution",
+          "reason",
+          "expectedVersion"
+        ],
+        "title": "AdminCaseInput",
+        "type": "object"
+      },
       "AdminCaseList": {
         "additionalProperties": false,
         "properties": {
@@ -9117,6 +9164,42 @@
         "title": "Envelope[RevokeResult]",
         "type": "object"
       },
+      "Envelope_SaleOrderMatches_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SaleOrderMatches"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[SaleOrderMatches]",
+        "type": "object"
+      },
+      "Envelope_SaleOrderOptions_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SaleOrderOptions"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[SaleOrderOptions]",
+        "type": "object"
+      },
       "Envelope_ServicesConfigView_": {
         "additionalProperties": false,
         "properties": {
@@ -16431,6 +16514,45 @@
         "title": "ReceiptView",
         "type": "object"
       },
+      "RefundLine": {
+        "additionalProperties": false,
+        "properties": {
+          "extraCentUnits": {
+            "title": "Extracentunits",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "lineKey": {
+            "title": "Linekey",
+            "type": "string"
+          },
+          "remainingQuantity": {
+            "title": "Remainingquantity",
+            "type": "integer"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "unitCents": {
+            "title": "Unitcents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lineKey",
+          "label",
+          "unit",
+          "remainingQuantity",
+          "unitCents",
+          "extraCentUnits"
+        ],
+        "title": "RefundLine",
+        "type": "object"
+      },
       "RefundPreview": {
         "additionalProperties": false,
         "properties": {
@@ -17144,6 +17266,168 @@
           "revoked"
         ],
         "title": "RevokeResult",
+        "type": "object"
+      },
+      "SaleOrderMatch": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "nickname": {
+            "title": "Nickname",
+            "type": "string"
+          },
+          "pickupCode": {
+            "title": "Pickupcode",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "totalCents": {
+            "title": "Totalcents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "pickupCode",
+          "nickname",
+          "status",
+          "createdAt",
+          "totalCents"
+        ],
+        "title": "SaleOrderMatch",
+        "type": "object"
+      },
+      "SaleOrderMatches": {
+        "additionalProperties": false,
+        "properties": {
+          "hasMore": {
+            "title": "Hasmore",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SaleOrderMatch"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "hasMore"
+        ],
+        "title": "SaleOrderMatches",
+        "type": "object"
+      },
+      "SaleOrderOptions": {
+        "additionalProperties": false,
+        "properties": {
+          "cashReceivedCents": {
+            "title": "Cashreceivedcents",
+            "type": "integer"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "deliveryFeeCents": {
+            "title": "Deliveryfeecents",
+            "type": "integer"
+          },
+          "fullyRefunded": {
+            "title": "Fullyrefunded",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/RefundLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "nickname": {
+            "title": "Nickname",
+            "type": "string"
+          },
+          "openCaseId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opencaseid"
+          },
+          "pickupCode": {
+            "title": "Pickupcode",
+            "type": "string"
+          },
+          "refundedCents": {
+            "title": "Refundedcents",
+            "type": "integer"
+          },
+          "remainingCashCents": {
+            "title": "Remainingcashcents",
+            "type": "integer"
+          },
+          "settled": {
+            "title": "Settled",
+            "type": "boolean"
+          },
+          "started": {
+            "title": "Started",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "totalCents": {
+            "title": "Totalcents",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "pickupCode",
+          "nickname",
+          "status",
+          "createdAt",
+          "totalCents",
+          "version",
+          "started",
+          "settled",
+          "openCaseId",
+          "fullyRefunded",
+          "cashReceivedCents",
+          "refundedCents",
+          "remainingCashCents",
+          "deliveryFeeCents",
+          "lines"
+        ],
+        "title": "SaleOrderOptions",
         "type": "object"
       },
       "SegmentInput": {
@@ -22277,6 +22561,68 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/after-sale-orders": {
+      "get": {
+        "operationId": "search_sale_orders_api_v1_admin_after_sale_orders_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_SaleOrderMatches_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Search Sale Orders"
+      }
+    },
     "/admin/after-sales": {
       "get": {
         "operationId": "admin_list_api_v1_admin_after_sales_get",
@@ -22295,6 +22641,38 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {
@@ -29167,6 +29545,55 @@
         "summary": "Update Admin Order"
       }
     },
+    "/admin/orders/{order_id}/after-sale-options": {
+      "get": {
+        "operationId": "sale_order_options_api_v1_admin_orders__order_id__after_sale_options_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_SaleOrderOptions_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Sale Order Options"
+      }
+    },
     "/admin/orders/{order_id}/after-sales": {
       "post": {
         "operationId": "admin_create_api_v1_admin_orders__order_id__after_sales_post",
@@ -29213,7 +29640,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CaseInput"
+                "$ref": "#/components/schemas/AdminCaseInput"
               }
             }
           },

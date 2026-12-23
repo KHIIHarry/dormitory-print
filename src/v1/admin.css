@@ -36,36 +36,12 @@
 .v1-admin .v1-facts dd {
   overflow-wrap: anywhere;
 }
-.v1-admin .v1-inline-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.v1-admin .v1-inline-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 110px auto;
-  gap: 8px;
-  align-items: center;
-}
-.v1-admin .v1-inline-row input {
-  min-width: 0;
-}
 .v1-admin .v1-refund-preview {
   margin-top: 14px;
   padding: 14px;
   border-radius: 12px;
   background: #faf6f2;
   border: 1px solid #eee2d8;
-}
-.v1-admin .v1-refund-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 120px 120px;
-  gap: 10px;
-  padding: 6px 0;
-  border-bottom: 1px dashed #eadfd5;
-}
-.v1-admin .v1-refund-row:last-child {
-  border-bottom: 0;
 }
 .v1-admin .v1-permission-grid {
   display: grid;
@@ -90,7 +66,7 @@
 .v1-admin .v1-permission-grid b {
   font-size: 0.95rem;
 }
-@media (max-width: 720px) {
+@media (max-width: 1000px) {
   .v1-admin .v1-cases-table,
   .v1-admin .v1-cases-table tbody,
   .v1-admin .v1-cases-table tr {
@@ -124,23 +100,50 @@
   }
   .v1-admin .v1-cases-table td small { grid-column: 2; margin-top: 0; }
   .v1-admin .v1-cases-table td > .soft-tag { justify-self: start; }
-  .v1-admin .v1-cases-table .text-link { display: inline-flex; min-height: 44px; align-items: center; }
+}
+@media (max-width: 720px) {
   .v1-admin .v1-two-col,
   .v1-admin .v1-facts,
   .v1-admin .v1-permission-grid {
     grid-template-columns: 1fr;
   }
-  .v1-admin .v1-refund-row {
-    grid-template-columns: 1fr;
-    gap: 2px;
-  }
-  .v1-admin .v1-inline-row {
-    grid-template-columns: 1fr 90px;
-  }
-  .v1-admin .v1-inline-row .btn {
-    grid-column: span 2;
-  }
 }
 
 .qr-tool-steps { margin: 18px 0; padding-left: 22px; color: var(--muted); font-size: 13px; line-height: 1.9; }
 .v1-qr-form .button-row .btn { min-height: 44px; }
+
+.modal:has(.case-review, .case-record) .field { margin: 0; }
+.modal:has(.case-review, .case-record) .field :is(select, input, textarea) { font-size: 16px; }
+.modal:has(.case-review, .case-record) :is(.icon-btn, .btn), .case-detail .btn {
+  font-size: 14px;
+  min-height: 44px;
+  min-width: 44px;
+}
+.modal .case-review { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+.case-detail .v1-facts { margin-bottom: 0; }
+.case-detail .v1-facts .numeric, .case-detail .v1-refund-preview b { white-space: nowrap; }
+.case-list .v1-tabs { margin: 0; }
+.case-list .v1-tabs button, .admin-content .case-list .page-heading > .btn, .case-empty .btn {
+  min-height: 44px;
+  font-size: 14px;
+}
+.case-list .filter-row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(145px, 0.35fr);
+  gap: 12px;
+}
+.case-list .filter-row .field { margin: 0; }
+.case-list .filter-row .field :is(input,select) { font-size: 16px; }
+.case-empty { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: center; padding: 22px 0; color: #746961; }
+.case-list .panel, .case-detail .panel { margin-bottom: 0; }
+.case-list .v1-cases-table .text-link { display: inline-flex; align-items: center; min-height: 44px; }
+@media (max-width: 1000px) {
+  .case-list .v1-cases-table td { font-size: 13px; grid-template-columns: 76px minmax(0,1fr); gap: 4px 8px; }
+  .case-list .v1-cases-table td :is(small,.soft-tag,.text-link) { font-size: 12px; }
+  .case-list .v1-cases-table td::before { align-self: center; }
+  .case-list .v1-cases-table .order-pickup-line strong { font-size: 14px; }
+  .case-list .v1-cases-table .button-row { flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+  .case-list .filter-row { grid-template-columns: minmax(0,1fr); }
+}

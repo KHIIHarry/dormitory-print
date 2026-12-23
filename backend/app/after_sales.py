@@ -3,12 +3,13 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field, StrictInt, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from .commerce import add_history, quote_view
 from .core import Actor, AdminOrderPickup, DTO, DomainError, Envelope, actor_dep, admin_order_pickup, audit, authorize_order, lock, ok, require_admin, touch
 from .db import get_db
-from .models import (AfterSale, BindingTask, BusinessException, DeliveryAssignment, DeliveryBatch, DeliveryProof,
+from .refund_math import NetUnits, remaining_units
+from .models import (AfterSale, Asset, OrderFile, BindingTask, BusinessException, DeliveryAssignment, DeliveryBatch, DeliveryProof,
     DeliverySlot, Order, PackingTask, PrintAttempt, PrintTask, Quote, Refund, utcnow)
 
 from .work_queue import order_work_rank_sql
@@ -28,6 +29,10 @@ class CaseInput(DTO):
     reason:str=Field(min_length=1,max_length=2000)
     affected_items:list[AffectedItem]=Field(default_factory=list,max_length=200)
     expected_version:StrictInt|None=None
+
+
+class AdminCaseInput(CaseInput):
+    expected_version: StrictInt
 
 
 class ReviewInput(DTO):
@@ -118,26 +123,153 @@ def case_view(case,admin=False, *, db=None, actor=None, order=None):
     return result
 
 
-def calculate_refund(quote,affected_items):
-    lines={line['key']:line for line in quote.get('lines',[])}
-    allocations={item['lineKey']:item['amountCents'] for item in quote.get('discountAllocations',[])}
-    if not affected_items:
-        affected_items=[{'lineKey':line['key'],'quantity':line['quantity']} for line in lines.values()]
-    result=0;seen=set()
-    for raw in affected_items:
-        item=raw.model_dump(by_alias=True) if isinstance(raw,DTO) else raw
-        key,quantity=item['lineKey'],item['quantity']
-        if key in seen or key not in lines:
-            raise DomainError('REFUND_ITEMS_INVALID','受影响项目重复或不属于原报价',422)
-        seen.add(key);line=lines[key]
-        total_quantity=line['quantity']
-        if not isinstance(quantity,int) or isinstance(quantity,bool) or quantity<=0 or quantity>total_quantity:
-            raise DomainError('REFUND_ITEMS_INVALID','受影响数量超出原报价',422)
-        net=line['amountCents']-allocations.get(key,0)
-        # Stable per-unit remainder assignment preserves exact original integer cents.
-        unit,remainder=divmod(net,total_quantity)
-        result+=unit*quantity+min(quantity,remainder)
+class SaleOrderMatch(DTO):
+    id: str
+    pickup_code: str
+    nickname: str
+    status: str
+    created_at: datetime
+    total_cents: int
+
+
+class SaleOrderMatches(DTO):
+    items: list[SaleOrderMatch]
+    has_more: bool
+
+
+class RefundLine(DTO):
+    line_key: str
+    label: str
+    unit: str
+    remaining_quantity: int
+    unit_cents: int
+    extra_cent_units: int
+
+    def amount(self, quantity):
+        return NetUnits(self.unit_cents, self.extra_cent_units).amount(quantity)
+
+
+class SaleOrderOptions(SaleOrderMatch):
+    version: int
+    started: bool
+    settled: bool
+    open_case_id: str | None
+    fully_refunded: bool
+    cash_received_cents: int
+    refunded_cents: int
+    remaining_cash_cents: int
+    delivery_fee_cents: int
+    lines: list[RefundLine]
+
+
+def _order_match(order):
+    return dict(id=order.id, pickup_code=order.pickup_code, nickname=order.nickname,
+                status=order.status, created_at=order.created_at, total_cents=order.total_cents)
+
+
+@router.get('/admin/after-sale-orders', response_model=Envelope[SaleOrderMatches])
+def search_sale_orders(q: str = Query(min_length=1, max_length=100), offset: int = Query(0, ge=0),
+                       db=Depends(get_db), actor: Actor = Depends(actor_dep)):
+    require_admin(actor, 'payment.manage')
+    term = q.strip()
+    if not term:
+        return ok({'items': [], 'hasMore': False})
+    exact = or_(func.lower(Order.pickup_code) == term.lower(), func.lower(Order.id) == term.lower())
+    pickup_match = Order.pickup_code.icontains(term, autoescape=True)
+    matches = or_(pickup_match, Order.id.icontains(term, autoescape=True))
+    rows = db.scalars(select(Order).where(Order.deleted_at.is_(None), matches)
+                      .order_by(exact.desc(), pickup_match.desc(), Order.created_at.desc(), Order.id)
+                      .offset(offset).limit(11)).all()
+    return ok(SaleOrderMatches(items=[SaleOrderMatch(**_order_match(o)) for o in rows[:10]],
+                               has_more=len(rows) > 10))
+
+
+def _previous_units(db, order, exclude_case=None):
+    # Only completed, itemised refunds have consumed specific units.
+    query = select(Refund.data).where(Refund.order_id == order.id, Refund.amount_cents > 0)
+    if exclude_case:
+        query = query.where(Refund.after_sale_id != exclude_case)
+    used = {}
+    for data in db.scalars(query):
+        for item in (data or {}).get('affectedItems', []):
+            key = item['lineKey']
+            used[key] = used.get(key, 0) + item['quantity']
+    return used
+
+
+def _refund_lines(quote, used, names=None):
+    discounts = {row['lineKey']: row['amountCents'] for row in quote.get('discountAllocations', [])}
+    units = {'SHEET': '张', 'BOOKLET': '份', 'PIECE': '枚'}
+    labels = {'A4': 'A4 打印', 'PHOTO': '照片', 'BINDING': '装订'}
+    result = {}
+    for index, line in enumerate(quote.get('lines', []), 1):
+        key, count = line['key'], line['quantity']
+        if not count:
+            continue
+        net = line['amountCents'] - discounts.get(key, 0)
+        previous = used.get(key, 0)
+        allocation = remaining_units(net, count, previous)
+        label = '回形针' if line.get('unit') == 'PIECE' else labels.get(line.get('service'), '打印')
+        name = (names or {}).get(key.rsplit(':', 1)[0])
+        result[key] = RefundLine(
+            line_key=key, label=f'{index}. {label}' + (f' · {name}' if name else ''),
+            unit=units.get(line.get('unit'), '张'), remaining_quantity=max(0, count - previous),
+            unit_cents=allocation.unit_cents, extra_cent_units=allocation.extra_cent_units)
     return result
+
+
+def calculate_refund(quote, affected_items, used=None):
+    lines = _refund_lines(quote, used or {})
+    if not affected_items:
+        return sum(row.amount(row.remaining_quantity) for row in lines.values()) + (quote.get('deliveryFeeCents') or 0)
+    result = 0
+    for raw in affected_items:
+        item = raw.model_dump(by_alias=True) if isinstance(raw, DTO) else raw
+        line = lines.pop(item['lineKey'], None)
+        if not line:
+            raise DomainError('REFUND_ITEMS_INVALID', '受影响项目重复或不属于原报价', 422)
+        quantity = item['quantity']
+        if type(quantity) is not int or not 0 < quantity <= line.remaining_quantity:
+            raise DomainError('REFUND_ITEMS_INVALID', '受影响数量超出剩余可退数量', 422)
+        result += line.amount(quantity)
+    return result
+
+
+def _suggestion(db, order, items, exclude_case=None):
+    remaining = order.cash_received_cents - order.refunded_cents
+    # A whole-order cancellation returns the actual balance, even for an accepted payment variance.
+    if not items:
+        return remaining
+    quote = quote_view(db.get(Quote, order.quote_id))
+    return min(remaining, calculate_refund(quote, items, _previous_units(db, order, exclude_case)))
+
+
+def _open_case(db, order):
+    return db.scalar(select(AfterSale.id).where(AfterSale.order_id == order.id,
+                     AfterSale.deleted_at.is_(None), AfterSale.status.in_(OPEN_STATUSES)))
+
+
+def _fully_refunded(db, order):
+    if order.cash_received_cents:
+        return order.refunded_cents >= order.cash_received_cents
+    return bool(db.scalar(select(Refund.id).where(Refund.order_id == order.id).limit(1)))
+
+
+@router.get('/admin/orders/{order_id}/after-sale-options', response_model=Envelope[SaleOrderOptions])
+def sale_order_options(order_id: str, db=Depends(get_db), actor: Actor = Depends(actor_dep)):
+    require_admin(actor, 'payment.manage')
+    order = db.get(Order, order_id)
+    if not order or order.deleted_at:
+        raise DomainError('NOT_FOUND', '订单不可访问', 404)
+    quote = quote_view(db.get(Quote, order.quote_id))
+    names = dict(db.execute(select(OrderFile.client_file_id, Asset.name).join(Asset, Asset.id == OrderFile.asset_id)
+                            .where(OrderFile.order_id == order.id, OrderFile.revision == order.content_revision)).all())
+    lines = _refund_lines(quote, _previous_units(db, order), names)
+    return ok(SaleOrderOptions(**_order_match(order), version=order.version, started=bool(order.actual_started_at),
+              settled=bool(order.settlement_kind), open_case_id=_open_case(db, order), fully_refunded=_fully_refunded(db, order),
+              cash_received_cents=order.cash_received_cents, refunded_cents=order.refunded_cents,
+              remaining_cash_cents=order.cash_received_cents - order.refunded_cents,
+              delivery_fee_cents=quote.get('deliveryFeeCents') or 0, lines=list(lines.values())))
 
 
 def _pending_attempts(db,order):
@@ -161,14 +293,14 @@ def create_case(db,actor,order,body,admin=False):
         raise DomainError('NOT_FOUND','订单不可访问',404)
     if body.responsibility=='CUSTOMER' and (order.actual_started_at or body.solution!='REFUND'):
         raise DomainError('PRODUCTION_ALREADY_STARTED','实际打印开始后不支持客户自身原因退款；新增内容请新下单',409)
-    if db.scalar(select(AfterSale.id).where(AfterSale.order_id==order.id,
-            AfterSale.deleted_at.is_(None),AfterSale.status.in_(OPEN_STATUSES))):
+    if not body.reason.strip():
+        raise DomainError('REASON_REQUIRED', '请填写售后原因', 422)
+    if _open_case(db, order):
         raise DomainError('AFTER_SALE_ALREADY_OPEN','已有未结束售后，请先处理当前申请',409)
-    if order.cash_received_cents>0 and order.refunded_cents>=order.cash_received_cents:
-        raise DomainError('ALREADY_FULLY_REFUNDED','该单已全额退款',409)
-    quote=quote_view(db.get(Quote,order.quote_id))
-    items=[item.model_dump(by_alias=True) for item in body.affected_items]
-    suggested=order.cash_received_cents-order.refunded_cents if body.responsibility=='CUSTOMER' else min(calculate_refund(quote,items),order.cash_received_cents-order.refunded_cents)
+    if _fully_refunded(db, order):
+        raise DomainError('ALREADY_FULLY_REFUNDED','该单已全额退款或已取消零元结算',409)
+    items = [item.model_dump(by_alias=True) for item in body.affected_items] if body.responsibility == 'MERCHANT' else []
+    suggested = _suggestion(db, order, items)
     case=AfterSale(order_id=order.id,source='ADMIN' if admin else 'CUSTOMER',actor_id=actor.id,
         responsibility=body.responsibility,solution=body.solution,reason=body.reason.strip(),suggested_cents=suggested,
         data={'affectedItems':items,'orderVersionAtRequest':order.version,'quoteId':order.quote_id})
@@ -188,7 +320,7 @@ def customer_create(order_id:str,body:CaseInput,db=Depends(get_db),actor:Actor=D
 
 
 @router.post('/admin/orders/{order_id}/after-sales',response_model=Envelope[AdminCaseView])
-def admin_create(order_id:str,body:CaseInput,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
+def admin_create(order_id:str,body:AdminCaseInput,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     require_admin(actor,'payment.manage');order=lock(db,Order,order_id,body.expected_version)
     return ok(case_view(create_case(db,actor,order,body,True),True,db=db,actor=actor,order=order))
 
@@ -201,16 +333,21 @@ def customer_list(order_id:str,db=Depends(get_db),actor:Actor=Depends(actor_dep)
 
 
 @router.get('/admin/after-sales',response_model=Envelope[AdminCaseList])
-def admin_list(status:str|None=None,limit:int=Query(default=50,ge=1,le=100),db=Depends(get_db),actor:Actor=Depends(actor_dep)):
+def admin_list(status:str|None=None,q:str|None=None,cursor:int|None=None,limit:int=Query(default=50,ge=1,le=100),db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     require_admin(actor,'payment.manage')
     query = select(AfterSale, Order).outerjoin(Order, AfterSale.order_id == Order.id).where(
         AfterSale.deleted_at.is_(None))
     if status:
         query = query.where(AfterSale.status == status)
+    if term := (q or '').strip():
+        query = query.where(or_(*(column.icontains(term, autoescape=True) for column in
+                                (Order.pickup_code, AfterSale.order_id, AfterSale.id, AfterSale.reason))))
     rank = order_work_rank_sql(AfterSale.status.notin_(OPEN_STATUSES))
-    cases = db.execute(query.order_by(rank, AfterSale.created_at.desc(), AfterSale.id).limit(limit))
-    return ok({'items': [case_view(case, True, db=db, actor=actor, order=order) for case, order in cases],
-               'nextCursor': None})
+    offset = max(0, cursor or 0)
+    cases = db.execute(query.order_by(rank, AfterSale.created_at.desc(), AfterSale.id)
+                       .offset(offset).limit(limit + 1)).all()
+    return ok({'items': [case_view(case, True, db=db, actor=actor, order=order) for case, order in cases[:limit]],
+               'nextCursor': str(offset + limit) if len(cases) > limit else None})
 
 
 @router.get('/after-sales/{case_id}',response_model=Envelope[CaseView])
@@ -276,8 +413,10 @@ def _refresh_affected_batches(db,batch_ids):
 def preview_refund(case_id:str,body:PreviewInput,db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     require_admin(actor,'payment.manage');case,order=_lock_case_order(db,case_id)
     items=[item.model_dump(by_alias=True) for item in body.affected_items] if body.affected_items else case.data.get('affectedItems',[])
-    amount=calculate_refund(quote_view(db.get(Quote,order.quote_id)),items)
-    return ok({'suggestedCents':min(amount,order.cash_received_cents-order.refunded_cents),
+    if case.responsibility == 'CUSTOMER':
+        items = []
+    amount = _suggestion(db, order, items, case.id)
+    return ok({'suggestedCents':amount,
         'remainingCashCents':order.cash_received_cents-order.refunded_cents,'affectedItems':items})
 
 

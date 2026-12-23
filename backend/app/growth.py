@@ -21,6 +21,7 @@ from .core import (
     require_admin, require_customer, touch,
 )
 from .db import get_db
+from .refund_math import remaining_units
 from .growth_schemas import (
     CampaignDTO, CampaignInput, CampaignList, CampaignUpdateInput, CouponDTO,
     CouponList, CustomerList, CustomerRecord, ManualCouponIssueInput,
@@ -1239,7 +1240,7 @@ def _remaining_qualified_service_cents(db, order: Order, service: str,
     if settled and refunded_total >= cash and (cash > 0 or refunded_total == 0):
         return 0
     remaining = {line.get('key'): int(line.get('quantity') or 0) for line in lines}
-    for refund in db.scalars(select(Refund).where(Refund.order_id == order.id)).all():
+    for refund in db.scalars(select(Refund).where(Refund.order_id == order.id, Refund.amount_cents > 0)).all():
         affected = (refund.data or {}).get('affectedItems') or []
         for item in affected:
             key = item.get('lineKey')
@@ -1258,9 +1259,8 @@ def _remaining_qualified_service_cents(db, order: Order, service: str,
         if quantity <= 0:
             continue
         net = max(0, int(line.get('amountCents') or 0) - allocations.get(key, 0))
-        unit, remainder = divmod(net, quantity)
         count = remaining.get(key, 0)
-        total += unit * count + min(count, remainder)
+        total += remaining_units(net, quantity, quantity - count).amount(count)
     return total
 
 

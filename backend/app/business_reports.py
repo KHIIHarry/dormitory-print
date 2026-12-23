@@ -5,10 +5,11 @@ from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, Query
 from pydantic import ConfigDict, Field
 from sqlalchemy import BigInteger, String, case, cast, column, extract, func, literal, select, true, union_all
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 
 from .core import DTO, DomainError, Envelope, actor_dep, ok, require_admin
 from .db import get_db
+from .refund_math import remaining_units
 from .finance import SHANGHAI, month_bounds
 from .models import (AnonymousLedger, Artifact, AuditLog, OperatingExpense, Order, OrderFile,
                      Payment, PrintAttempt, PrintTask, Quote, Refund, SupplementaryMovement,
@@ -218,8 +219,8 @@ def _paid_line_amounts(fact):
                         or quantity_refunded[key] > quantities[key]):
                     return None
                 keys.add(key)
-                unit, remainder = divmod(amounts[key], quantities[key])
-                amount = unit * quantity + min(remainder, quantity)
+                prior = quantity_refunded[key] - quantity
+                amount = remaining_units(amounts[key], quantities[key], prior).amount(quantity)
                 remaining[key] -= amount
                 if remaining[key] < 0:
                     return None
@@ -241,9 +242,9 @@ def _production_report(db, lower, upper, now, daily, rows):
         func.row_number().over(partition_by=PrintAttempt.task_id, order_by=(PrintAttempt.completed_at, PrintAttempt.id)).label('sequence'),
     ).where(completed, PrintAttempt.completed_at < upper, PrintAttempt.task_id.in_(select(selected_tasks.c.task_id))).subquery()
     order_ids = select(PrintTask.order_id).where(PrintTask.id.in_(select(selected_tasks.c.task_id)))
-    refund_data = select(Refund.order_id, func.jsonb_agg(func.jsonb_build_object(
+    refund_data = select(Refund.order_id, func.jsonb_agg(aggregate_order_by(func.jsonb_build_object(
         'amountCents', Refund.amount_cents, 'affectedItems', Refund.data['affectedItems'],
-    )).label('refunds')).where(Refund.order_id.in_(order_ids), Refund.created_at < now).group_by(Refund.order_id).subquery()
+    ), Refund.created_at, Refund.id)).label('refunds')).where(Refund.order_id.in_(order_ids), Refund.created_at < now).group_by(Refund.order_id).subquery()
     audited_reprint = select(AuditLog.id).where(AuditLog.action == 'production.reprint',
         AuditLog.target_id == PrintTask.id, AuditLog.data['attemptId'].as_string() == PrintAttempt.id).exists()
     statement = select(
