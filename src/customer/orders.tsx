@@ -1130,9 +1130,13 @@ export function ArrangementPanel({
     fallback,
   );
   return (
-    <Panel title="配送时段" className="order-delivery-window">
+    <Panel
+      title="配送时段"
+      className="order-delivery-window"
+      action={previous && <span className="delivery-changed">已改期</span>}
+    >
       <dl className="detail-dl">
-        <div>
+        <div className={previous ? "delivery-current" : undefined}>
           <dt>{unpaid ? "申请时段" : "当前配送时段"}</dt>
           <dd className="delivery-slot-details"><DeliverySlotDetails slot={current} /></dd>
         </div>
@@ -1153,13 +1157,13 @@ export function ArrangementPanel({
             </dd>
           </div>
         )}
-        {previous && (
-          <div>
-            <dt>原确认时段</dt>
-            <dd className="delivery-slot-details"><DeliverySlotDetails slot={previous} /></dd>
-          </div>
-        )}
       </dl>
+      {previous && (
+        <details className="delivery-history" key={slotBlockLabel(current)}>
+          <summary>原确认时段<ChevronRight size={16} aria-hidden="true" /></summary>
+          <p>{slotBlockLabel(previous)}</p>
+        </details>
+      )}
       {unpaid && <p className="form-hint">管理员确认收款后占用名额。</p>}
       {hasLegacyProposal && (
         <Notice>有一条旧改期建议待管理员处理，请以当前显示的时段为准。</Notice>

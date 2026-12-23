@@ -26,7 +26,7 @@ it("admin query identity includes its current search; account screens load no op
     planResources("/manage/orders", "?status=PENDING", "ADMIN", ["*"]).find(
       (r) => r.name === "orders",
     )?.path,
-  ).toBe("/admin/orders?status=PENDING");
+  ).toBe("/admin/orders?status=PENDING&page=1&limit=10");
   expect(planResources("/courier/account", "", "COURIER", [])).toEqual([]);
 });
 it("commits independent results without waiting for a slower or failed sibling", async () => {

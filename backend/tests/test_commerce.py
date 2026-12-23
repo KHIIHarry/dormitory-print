@@ -227,3 +227,37 @@ def test_admin_order_priority_ends_on_delivery_and_resumes_chronological_order(
 
     updated = admin_client.get('/api/v1/admin/orders').json()['data']['items']
     assert [row['id'] for row in updated] == [finished.id, finished_priority.id, regular.id, priority.id]
+
+
+def test_admin_numbered_pages_count_filtered_orders_and_keep_cursor_mode(
+        db, admin_client, account_factory, ready_preparation):
+    from datetime import datetime, timezone
+    from tests.auth_helpers import make_order
+
+    account = account_factory()
+    _, prep, _, slot, _ = ready_preparation
+    quote = db.get(Quote, prep.quote_id).data
+    rows = []
+    for i in range(52):
+        order = make_order(db, account.principal_id, 'PENDING_PRINT', total_cents=10)
+        db.get(Quote, order.quote_id).data = dict(quote)
+        order.created_at = datetime(2026, 12, 23, 16, 50, tzinfo=timezone.utc) - timedelta(minutes=i)
+        rows.append(order)
+    rows[0].confirmed_slot_id = slot.id
+    db.commit()
+    params = {'page': 6, 'limit': 10, 'campus': slot.campus_id, 'date': '2026-12-24'}
+    def read(**opts):
+        response = admin_client.get('/api/v1/admin/orders', params={**params, **opts})
+        assert response.status_code == 200, response.text
+        return response.json()['data']
+
+    last = read()
+    assert last['total'] == 51
+    assert [item['id'] for item in last['items']] == [rows[50].id]
+    assert read(page=1, campus='elsewhere')['total'] == 0
+    assert read(page=1, date='2026-12-23')['total'] == 1
+    assert read(page=1, building=rows[0].location_id)['total'] == 1
+    assert read(page=1, status='DELIVERED')['total'] == 0
+    assert read(page=1, slot=slot.id)['total'] == 1
+    assert read(page=1, slot=rows[0].requested_slot_id)['total'] == 0
+    assert admin_client.get('/api/v1/admin/orders?page=2&cursor=abc').status_code == 422

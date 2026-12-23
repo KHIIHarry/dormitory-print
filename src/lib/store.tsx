@@ -322,6 +322,7 @@ export function Provider({ children }: { children: ReactNode }) {
           key,
           loading: true,
           hasData: previous?.key === key && previous.hasData,
+          total: previous?.key === key ? previous.total : undefined,
           error: "",
         });
         const owns = () =>
@@ -360,6 +361,7 @@ export function Provider({ children }: { children: ReactNode }) {
             if (!owns()) return;
             const payload = result as {
               items?: unknown[];
+              total?: number | null;
               batches?: DataState["batches"];
               campuses?: Campus[];
             };
@@ -400,6 +402,7 @@ export function Provider({ children }: { children: ReactNode }) {
               key,
               loading: false,
               hasData: true,
+              total: payload.total ?? undefined,
               error: "",
             });
           } catch (error) {
@@ -424,6 +427,7 @@ export function Provider({ children }: { children: ReactNode }) {
               key,
               loading: false,
               hasData: !forbidden && !!old?.hasData,
+              total: forbidden ? undefined : old?.total,
               error: item.message || "暂时无法读取当前内容",
             });
             if (

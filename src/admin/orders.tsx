@@ -1,3 +1,5 @@
+import { orderPage, ordersPerPage, pageNumbers } from "../lib/order-pagination";
+import { shanghaiToday } from "../lib/slot-date-range";
 import { adminOrderRank } from "../lib/work-queue";
 import { OrderFilesPanel } from "../components/order-files-panel";
 import { PaperclipAmount } from "../components/paperclip";
@@ -87,6 +89,43 @@ function orderBadgeStatus({ status, packingStatus, files }: Order) {
   return status;
 }
 
+function OrderPagination({ total, page, pages, go }: {
+  total: number;
+  page: number;
+  pages: number;
+  go: (page: number) => void;
+}) {
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const media = matchMedia("(max-width: 499px)");
+    const update = () => setCompact(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return (
+    <nav className="pagination" aria-label="订单分页">
+      <span>{total} 条订单 · 共 {pages} 页</span>
+      <button type="button" disabled={page === 1} onClick={() => go(page - 1)} aria-label="上一页">
+        <ChevronLeft size={18} />
+      </button>
+      <div className="order-page-numbers">
+        {pageNumbers(page, pages, compact).map((n, i) =>
+          typeof n === "number" ? (
+            <button key={n} type="button" aria-current={n === page ? "page" : undefined}
+              aria-label={`第 ${n} 页`} onClick={() => go(n)}>
+              {n}
+            </button>
+          ) : <span key={`gap-${i}`} aria-hidden="true">{n}</span>
+        )}
+      </div>
+      <button type="button" disabled={page === pages} onClick={() => go(page + 1)} aria-label="下一页">
+        <ChevronRight size={18} />
+      </button>
+    </nav>
+  );
+}
+
 export function AdminOrders() {
   const { data, resources, refresh } = useStore();
   const resource = resources.orders;
@@ -102,18 +141,20 @@ export function AdminOrders() {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
+    if (key === "campus") next.delete("building");
+    next.delete("page");
     setParams(next);
   };
-  const patchCampus = (value: string) => {
-    const next = new URLSearchParams(params);
-    if (value) next.set("campus", value);
-    else next.delete("campus");
-    next.delete("building");
-    setParams(next);
-    setPage(1);
-  };
-  const filtered = data.orders.filter(
+  const date = params.get("date");
+  const slot = params.get("slot");
+  const batch = params.get("batch");
+  // Live results are already filtered, ranked and paged. Demo data is local.
+  const serverTotal = resource?.total;
+  const filtered = serverTotal != null ? data.orders : data.orders.filter(
     (o) =>
+      (!date || shanghaiToday(new Date(o.createdAt)) === date) &&
+      (!slot || o.slotId === slot) &&
+      (!batch || o.batchId === batch) &&
       (!status || o.status === status) &&
       (!method || (o.fulfillmentMethod ?? "DELIVERY") === method) &&
       (!campus ||
@@ -123,7 +164,25 @@ export function AdminOrders() {
         .toLowerCase()
         .includes(q.trim().toLowerCase()),
   ).sort((a, b) => adminOrderRank(a) - adminOrderRank(b));
-  const [page, setPage] = useState(1);
+  const total = serverTotal ?? filtered.length;
+  const pages = Math.max(1, Math.ceil(total / ordersPerPage));
+  const requested = orderPage(params);
+  const page = Math.min(requested, pages);
+  const rows = serverTotal != null ? filtered :
+    filtered.slice((page - 1) * ordersPerPage, page * ordersPerPage);
+  const pageParams = (target: number) => {
+    const next = new URLSearchParams(params);
+    if (target === 1) next.delete("page");
+    else next.set("page", String(target));
+    return next;
+  };
+  useEffect(() => {
+    if (ready && requested > pages) {
+      const next = new URLSearchParams(params);
+      next.set("page", String(pages));
+      setParams(next, { replace: true });
+    }
+  }, [ready, requested, pages, params, setParams]);
   return (
     <>
       <PageHeading
@@ -143,19 +202,13 @@ export function AdminOrders() {
               detail: [order.nickname, order.files[0]?.name].filter(Boolean).join(" · "),
               keywords: `${order.phone} ${order.files.map((file) => file.name).join(" ")}`,
             }))}
-            onValueChange={(value) => {
-              patch("q", value);
-              setPage(1);
-            }}
+            onValueChange={(value) => patch("q", value)}
           />
           <select
             aria-label="订单状态"
             className="order-status-filter"
             value={status}
-            onChange={(e) => {
-              patch("status", e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => patch("status", e.target.value)}
           >
             <option value="">全部状态</option>
             {[
@@ -174,10 +227,11 @@ export function AdminOrders() {
               </option>
             ))}
           </select>
-          <select aria-label="领取方式" value={method} onChange={(event) => {
-            patch("fulfillmentMethod", event.target.value);
-            setPage(1);
-          }}>
+          <select
+            aria-label="领取方式"
+            value={method}
+            onChange={(event) => patch("fulfillmentMethod", event.target.value)}
+          >
             <option value="">全部领取方式</option>
             <option value="DELIVERY">配送</option>
             <option value="PICKUP">自取</option>
@@ -185,7 +239,7 @@ export function AdminOrders() {
           <CampusFilter
             campuses={data.campuses}
             value={campus}
-            onChange={patchCampus}
+            onChange={(value) => patch("campus", value)}
           />
           <select
             aria-label="楼栋筛选"
@@ -251,7 +305,7 @@ export function AdminOrders() {
         <div className="panel-heading">
           <h2>
             全部订单{" "}
-            <span className="muted">{ready ? filtered.length : "—"}</span>
+            <span className="muted">{ready ? total : "—"}</span>
           </h2>
           <span className="muted">进行中的优先单置顶 · 其余按下单时间</span>
         </div>
@@ -288,18 +342,7 @@ export function AdminOrders() {
                 </tr>
               )}
               {ready &&
-                filtered
-                  .filter(
-                    (o) =>
-                      (!params.get("date") ||
-                        o.createdAt.startsWith(params.get("date")!)) &&
-                      (!params.get("slot") ||
-                        o.slotId === params.get("slot")) &&
-                      (!params.get("batch") ||
-                        o.batchId === params.get("batch")),
-                  )
-                  .slice((page - 1) * 10, page * 10)
-                  .map((o) => (
+                rows.map((o) => (
                     <tr key={o.id}>
                       <td>
                         <OrderPickupCode pickup={adminPickupOf(o)} href={`${ADMIN}/orders/${o.id}`} subline={formatDisplayTime(o.createdAt)} trailing={o.priority && <Star size={12} className="order-priority-star" aria-hidden="true" />} />
@@ -356,31 +399,12 @@ export function AdminOrders() {
             </tbody>
           </table>
         </div>
-        {ready && !filtered.length && (
+        {ready && !total && (
           <Empty title="没有符合条件的订单" text="调整筛选条件再试试。" />
         )}
-        <div className="pagination">
-          <span>共 {ready ? filtered.length : "—"} 条订单 · 每页 10 条</span>
-          <div>
-            <button
-              className="icon-btn"
-              disabled={!ready || page === 1}
-              onClick={() => setPage((p) => p - 1)}
-              aria-label="上一页"
-            >
-              <ChevronLeft size={16} />
-            </button>
-            <b>{page}</b>
-            <button
-              className="icon-btn"
-              disabled={!ready || page * 10 >= filtered.length}
-              onClick={() => setPage((p) => p + 1)}
-              aria-label="下一页"
-            >
-              <ChevronRight size={16} />
-            </button>
-          </div>
-        </div>
+        {ready && total > 0 && (
+          <OrderPagination total={total} page={page} pages={pages} go={(target) => setParams(pageParams(target))} />
+        )}
       </Panel>
     </>
   );

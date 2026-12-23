@@ -16147,6 +16147,9 @@ export interface operations {
                 building?: string | null;
                 slot?: string | null;
                 batch?: string | null;
+                campus?: string | null;
+                date?: string | null;
+                page?: number | null;
                 fulfillmentMethod?: ("DELIVERY" | "PICKUP") | null;
                 cursor?: string | null;
                 limit?: number;

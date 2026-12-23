@@ -40,6 +40,7 @@ export function progressValue(loaded: number, total?: number) {
   return Math.max(0, Math.min(100, (loaded / total!) * 100));
 }
 export type ResourceSnapshot = {
+  total?: number;
   key: string;
   loading: boolean;
   hasData: boolean;

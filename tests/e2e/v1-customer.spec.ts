@@ -2984,3 +2984,86 @@ test("address review uses the delivery execution and shows feedback at the curre
   await expect(dialog).toBeVisible();
   await expect(modalAlert).toHaveCount(0);
 });
+
+test("rescheduled delivery emphasizes the effective time and keeps history collapsed", async ({ page }, info) => {
+  await installApi(page, {
+    order: orderFixture({
+      arrangement: {
+        effective: { name: "12.24周四午间配送", campusName: "崇明校区", date: "2026-12-24", start: "09:30", end: "09:50" },
+        originalConfirmation: { name: "12.25周五午间配送", campusName: "崇明校区", date: "2026-12-25", start: "12:15", end: "12:35" },
+      },
+    }),
+  });
+  await page.goto(appUrl("/u/orders/ORD-1"));
+  const panel = page.locator(".order-delivery-window");
+  const current = panel.getByText("09:30–09:50", { exact: true });
+  const history = panel.getByText("原确认时段", { exact: true });
+  const old = panel.getByText(/12:15–12:35/);
+  await expect(current).toBeVisible();
+  await expect(history).toBeVisible();
+  await expect(old).toBeHidden();
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    expect((await history.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await panel.screenshot({ path: info.outputPath(`rescheduled-${width}.png`), scale: "css" });
+    await history.click();
+    await expect(old).toBeVisible();
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    expect(await current.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(
+      await old.evaluate(el => parseFloat(getComputedStyle(el).fontSize)),
+    );
+    if (width === 320 || width === 1440)
+      await panel.screenshot({ path: info.outputPath(`slot-history-${width}.png`), scale: "css" });
+    await history.click();
+    await expect(old).toBeHidden();
+  }
+});
+
+test("admin order pagination uses the full filtered count and jumps beyond the first 50", async ({ page }, info) => {
+  await installApi(page, { admin: true });
+  await page.route("**/api/v1/admin/config", route => route.fulfill({ json: envelope(publicConfig) }));
+  await page.route("**/api/v1/admin/orders{,?*}", route => {
+    const params = new URL(route.request().url()).searchParams;
+    const total = params.has("building") ? 12 : 193;
+    const size = Number(params.get("limit") || 50);
+    const offset = (Number(params.get("page") || 1) - 1) * size;
+    const items = Array.from({ length: Math.min(total - offset, size) }, (_, i) =>
+      orderFixture({ id: "o" + (offset + i), nickname: "同学" + (offset + i + 1) }));
+    return route.fulfill({ json: envelope({ total, items }) });
+  });
+  await page.goto(appUrl("/manage/orders"));
+  const pager = page.getByRole("navigation", { name: "订单分页" });
+  const jump = (n: number) => pager.getByRole("button", { name: `第 ${n} 页`, exact: true });
+  await expect(pager).toContainText("共 20 页");
+  await expect(pager.getByRole("button", { name: "上一页" })).toBeDisabled();
+  await expect(jump(1)).toHaveAttribute("aria-current", "page");
+  await expect(pager).toContainText("…");
+  await jump(20).click();
+  await expect(page.locator("tbody tr")).toHaveCount(3);
+  await expect(page.locator("tbody")).toContainText("同学193");
+  await expect(pager.getByRole("button", { name: "下一页" })).toBeDisabled();
+  await page.goto(appUrl("/manage/orders?page=10"));
+  await expect(jump(10)).toHaveAttribute("aria-current", "page");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(jump(1)).toBeVisible();
+    await expect(jump(20)).toBeVisible();
+    expect(await pager.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return document.documentElement.scrollWidth <= innerWidth + 1 &&
+        el.scrollWidth <= el.clientWidth + 1 && [...el.querySelectorAll("button")].every(button => {
+          const rect = button.getBoundingClientRect();
+          return rect.width >= 44 && rect.height >= 44 && rect.left >= box.left - 1 && rect.right <= box.right + 1;
+        });
+    })).toBe(true);
+    await pager.screenshot({ path: info.outputPath(`order-pages-${width}.png`), scale: "css" });
+  }
+  await page.getByLabel("楼栋筛选").selectOption("B1");
+  await expect(pager).toContainText("共 2 页");
+  await expect(jump(1)).toHaveAttribute("aria-current", "page");
+  await expect(pager).not.toContainText("…");
+  await jump(2).click();
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator("tbody")).toContainText("同学12");
+});

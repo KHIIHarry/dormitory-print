@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import secrets
 from typing import Literal
 
@@ -824,9 +825,11 @@ def _list_query(db,actor,admin=False):
              Order.principal_id.in_(guest_principals))))
 
 
-def _order_list(db,actor,admin=False,cursor=None,limit=50,**filters):
+def _order_list(db,actor,admin=False,cursor=None,limit=50,page=None,**filters):
     query=_list_query(db,actor,admin)
-    for name,column in (('status',Order.status),('building',Order.location_id),('slot',Order.requested_slot_id),
+    # The numbered list filters by the slot shown on the order. Keep legacy cursor queries unchanged.
+    slot_column = func.coalesce(Order.confirmed_slot_id, Order.requested_slot_id) if page is not None else Order.requested_slot_id
+    for name,column in (('status',Order.status),('building',Order.location_id),('slot',slot_column),
                         ('fulfillment_method',Order.fulfillment_method)):
         if filters.get(name):query=query.where(column==filters[name])
     if q:=filters.get('q'):
@@ -841,6 +844,17 @@ def _order_list(db,actor,admin=False,cursor=None,limit=50,**filters):
                                 Order.nickname.ilike(pattern), filename_matches))
     if filters.get('batch'):
         query=query.where(Order.id.in_(select(DeliveryAssignment.order_id).where(DeliveryAssignment.batch_id==filters['batch'],DeliveryAssignment.active.is_(True))))
+    if campus := filters.get('campus'):
+        query = query.where(Order.location_id.in_(select(Location.id).where(Location.campus_id == campus)))
+    if day := filters.get('created_on'):
+        start = datetime.combine(day, datetime.min.time(), tzinfo=ZoneInfo('Asia/Shanghai'))
+        query = query.where(Order.created_at >= start, Order.created_at < start + timedelta(days=1))
+    total = None
+    if page is not None:
+        if cursor:
+            raise DomainError('VALIDATION_ERROR', '页码与游标不能同时使用', 422)
+        total = db.scalar(query.with_only_columns(func.count(Order.id)))
+        query = query.offset((page - 1) * limit)
     rank = admin_order_rank_sql() if admin else None
     if cursor:
         anchor_id = cursor
@@ -873,7 +887,7 @@ def _order_list(db,actor,admin=False,cursor=None,limit=50,**filters):
     if len(rows) > limit:
         anchor = rows[limit - 1]
         next_cursor = f'{admin_order_rank(anchor)}:{anchor.id}' if admin else anchor.id
-    return {'items': items, 'nextCursor': next_cursor}
+    return {'items': items, 'nextCursor': next_cursor, 'total': total}
 
 
 def require_order_admin(actor):
@@ -905,9 +919,12 @@ def customer_order(order_id:str,db=Depends(get_db),actor:Actor=Depends(actor_dep
 
 @router.get('/admin/orders',response_model=Envelope[OrderList])
 def admin_orders(q:str|None=None,status:str|None=None,building:str|None=None,slot:str|None=None,batch:str|None=None,
+    campus:str|None=None, created_on:date|None=Query(default=None,alias='date'),
+    page:int|None=Query(default=None,ge=1,le=2147483647),
     fulfillment_method:FulfillmentMethod|None=Query(default=None,alias='fulfillmentMethod'),cursor:str|None=None,limit:int=Query(default=50,ge=1,le=100),db=Depends(get_db),actor:Actor=Depends(actor_dep)):
     require_order_admin(actor)
-    return ok(_order_list(db,actor,True,cursor,limit,q=q,status=status,building=building,slot=slot,batch=batch,
+    return ok(_order_list(db,actor,True,cursor,limit,page=page,campus=campus,created_on=created_on,
+                          q=q,status=status,building=building,slot=slot,batch=batch,
                           fulfillment_method=fulfillment_method))
 
 

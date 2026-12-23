@@ -1,3 +1,4 @@
+import { orderListQuery } from "./order-pagination";
 import { ADMIN } from "./api";
 import { adminResources, adminNavAllowed } from "../admin/resources";
 import { courierBatchFilters } from "./courier-batch-filters";
@@ -18,7 +19,7 @@ export function planResources(
       config: "/admin/config",
       orders: orderId
         ? `/admin/orders/${orderId}`
-        : "/admin/orders" + (path === `${ADMIN}/orders` ? search : ""),
+        : "/admin/orders" + (path.replace(/\/$/, "") === `${ADMIN}/orders` ? orderListQuery(search) : ""),
       batches: "/admin/batches",
       staff: "/admin/staff",
       exceptions: "/admin/exceptions",
