@@ -431,9 +431,15 @@ async function boot(page: Page, state: CourierState) {
           if (options.audio !== false || !facing || typeof facing !== "object" || !("ideal" in facing) || facing.ideal !== "environment")
             throw new Error("Expected rear camera without audio");
           const canvas = document.createElement("canvas");
-          canvas.width = 540;
-          canvas.height = 960;
+          const direction = document.body.dataset.cameraDirection;
+          const landscape = direction === "native";
+          canvas.width = landscape ? 960 : 540;
+          canvas.height = landscape ? 540 : 960;
           const ctx = canvas.getContext("2d")!;
+          if (landscape) {
+            ctx.translate(0, 540);
+            ctx.rotate(-Math.PI / 2);
+          }
           const stream = canvas.captureStream(12);
           const track = stream.getVideoTracks()[0];
           tracks.push(track);
@@ -445,6 +451,11 @@ async function boot(page: Page, state: CourierState) {
           ctx.fillRect(0, 0, 540, 960);
           ctx.save();
           ctx.translate(270, 480);
+          // On a sideways phone the packet is sideways in a raw portrait feed.
+          if (direction) {
+            ctx.rotate(direction === "right" || direction === "manual" ? -Math.PI / 2 : Math.PI / 2);
+            ctx.scale(0.8, 0.8);
+          }
           ctx.rotate(-0.08);
           ctx.shadowColor = "#24140d88";
           ctx.shadowBlur = 24;
@@ -1469,5 +1480,67 @@ test("courier queues keep unfinished priority batches and orders above completed
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
     await page.screenshot({ path: info.outputPath(`courier-priority-orders-${width}.png`) });
+  }
+});
+
+test("landscape delivery photos rotate the uploaded JPEG in both directions and allow manual correction", async ({ page }, info) => {
+  await boot(page, initialState());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(appUrl("/courier/orders/ORD-1/proof"));
+  const camera = page.getByRole("dialog", { name: "现场拍照" });
+  const shutter = camera.getByRole("button", { name: "拍摄", exact: true });
+  // WebKit's network inspector omits multipart file bytes. Read the actual
+  // File at the XHR boundary and still send the original form unchanged.
+  await page.evaluate(() => {
+    const files: File[] = [];
+    Object.defineProperty(window, "proofUploads", { value: files });
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function(body) {
+      if (body instanceof FormData && body.get("purpose") === "DELIVERY_PROOF")
+        files.push(body.get("file") as File);
+      return send.call(this, body);
+    };
+  });
+  const uploadCount = () => page.evaluate(() => (window as any).proofUploads.length);
+  for (const direction of ["right", "left", "manual", "screen", "native"]) {
+    await page.evaluate(value => { document.body.dataset.cameraDirection = value; }, direction);
+    if (direction === "screen") {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.evaluate(() => Object.defineProperty(screen, "orientation", {
+        configurable: true, value: { angle: 90, type: "landscape-primary" },
+      }));
+    }
+    await page.getByRole("button", { name: /^(现场拍照|继续拍照)$/ }).click();
+    await expect(shutter).toBeEnabled();
+    if (direction === "left" || direction === "right") {
+      await page.evaluate(gamma => {
+        window.dispatchEvent(Object.assign(new Event("deviceorientation"), { beta: 0, gamma }));
+      }, direction === "right" ? 75 : -75);
+    }
+    await shutter.click();
+    const canvas = camera.locator("canvas");
+    if (direction === "manual") {
+      await expect(canvas).toHaveAttribute("width", "540");
+      await camera.getByRole("button", { name: "向右旋转照片" }).click();
+    }
+    await expect(canvas).toHaveAttribute("width", "960");
+    await expect(canvas).toHaveAttribute("height", "540");
+    await camera.screenshot({ path: info.outputPath(`review-${direction}.png`), scale: "css" });
+    const count = await uploadCount();
+    await camera.getByRole("button", { name: "使用照片" }).click();
+    await expect.poll(uploadCount).toBe(count + 1);
+    const result = await page.evaluate(async index => {
+      const photo = new Image();
+      photo.src = URL.createObjectURL((window as any).proofUploads[index]);
+      await photo.decode();
+      URL.revokeObjectURL(photo.src);
+      const sample = document.createElement("canvas").getContext("2d")!;
+      sample.drawImage(photo, 0, 0, 100, 100);
+      // The simulated desk fades from light at the top left to dark at the bottom right.
+      return { width: photo.naturalWidth, height: photo.naturalHeight,
+        contrast: sample.getImageData(95, 4, 1, 1).data[0] - sample.getImageData(4, 95, 1, 1).data[0] };
+    }, count);
+    expect([result.width, result.height]).toEqual([960, 540]);
+    expect(result.contrast * (direction === "right" || direction === "manual" ? 1 : -1)).toBeGreaterThan(35);
   }
 });

@@ -3,6 +3,7 @@ from datetime import datetime
 from hashlib import sha256
 from io import BytesIO
 
+import pytest
 from PIL import Image
 from sqlalchemy import select
 
@@ -15,9 +16,9 @@ from tests.test_media import upload
 APP_MODULES = ["delivery", "production", "auth", "growth", "mail", "media", "maintenance"]
 
 
-def _capture(db, client, assignment, **extra):
+def _capture(db, client, assignment, size=(720, 1280), **extra):
     raw = BytesIO()
-    Image.new('RGB', (720, 1280), '#f8f6f3').save(raw, format='JPEG', comment=b'private camera data')
+    Image.new('RGB', size, '#f8f6f3').save(raw, format='JPEG', comment=b'private camera data')
     response = upload(client, raw.getvalue(), 'delivery-123.jpg', 'image/jpeg',
                       purpose='DELIVERY_PROOF', deliveryAssignmentId=assignment.id, **extra)
     assert response.status_code == 200, response.text
@@ -65,15 +66,16 @@ def test_offline_capture_time_is_sealed_and_bound_to_retries(
     assert client.get(url).status_code == 409
 
 
+@pytest.mark.parametrize('size', [(720, 1280), (1280, 720)])
 def test_private_watermark_and_file_authentication(
-        db, api, admin_client, client_factory, staff_factory, account_factory):
+        db, api, admin_client, client_factory, staff_factory, account_factory, size):
     courier = make_courier(staff_factory)
     client = _staff_client(client_factory, db, courier)
     owner = account_factory()
     order = make_ready_order(db)
     order.principal_id, order.owner_account_id = owner.principal_id, owner.id
     _, (assignment,) = _batch(db, api, admin_client, courier, [order], building_name='图书馆南门')
-    photo, raw = _capture(db, client, assignment)
+    photo, raw = _capture(db, client, assignment, size=size)
     url = f'/api/v1/assets/{photo.id}/content'
     assert client.get(url).content == raw
     body = _proof_body(order, assignment, photo)
@@ -88,9 +90,9 @@ def test_private_watermark_and_file_authentication(
     assert result.headers['etag'] == f'"{sha256(result.content).hexdigest()}"'
     assert 'private camera data' not in str(result.content)
     image = Image.open(BytesIO(result.content))
-    assert image.size == (720, 1280)
+    assert image.size == size
     assert min(image.getpixel((100, 100))) > 220
-    assert max(image.getpixel((10, 1276))) < 160
+    assert max(image.getpixel((10, image.height - 4))) < 160
     from app.delivery_watermark import verify_export
     receipt = verify_export(result.content)
     assert receipt and receipt in result.headers['x-delivery-receipt']

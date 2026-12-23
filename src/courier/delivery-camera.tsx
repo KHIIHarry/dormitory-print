@@ -5,7 +5,8 @@ import {
   type CSSProperties,
   type PointerEvent,
 } from "react";
-import { Camera, Check, Grid3X3, RotateCcw, Zap, ZapOff } from "lucide-react";
+import { Camera, Check, Grid3X3, RotateCcw, RotateCw, Zap, ZapOff } from "lucide-react";
+import { drawPhoto, viewfinderTurn, watchDeviceTurn, type QuarterTurn } from "./camera-orientation";
 import { cameraLens, initialLens } from "./camera-lens";
 import { Button, Modal, Notice } from "../components/ui";
 
@@ -38,6 +39,9 @@ export function DeliveryCamera({
   const [lens, setLens] = useState(initialLens);
   const controls = useRef<ReturnType<typeof cameraLens> | null>(null);
   const [ratio, setRatio] = useState(9 / 16);
+  const tilt = useRef<QuarterTurn>(0);
+  const [screenTurn, setScreenTurn] = useState<QuarterTurn>(0);
+  const turn = stage === "live" && ratio < 1 ? screenTurn : 0;
   const [grid, setGrid] = useState(false);
   const touches = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ distance: number; zoom: number } | null>(null);
@@ -80,10 +84,11 @@ export function DeliveryCamera({
       Math.hypot(event.clientX - touch.x, event.clientY - touch.y) < 8
     ) {
       const rect = event.currentTarget.getBoundingClientRect();
-      controls.current?.focusAt({
-        x: (event.clientX - rect.left) / rect.width,
-        y: (event.clientY - rect.top) / rect.height,
-      });
+      const x = (event.clientX - rect.left) / rect.width;
+      const y = (event.clientY - rect.top) / rect.height;
+      controls.current?.focusAt(
+        turn === 90 ? { x: y, y: 1 - x } : turn === -90 ? { x: 1 - y, y: x } : { x, y },
+      );
     }
     touches.current.delete(event.pointerId);
     if (!touches.current.size) pinch.current = null;
@@ -133,6 +138,13 @@ export function DeliveryCamera({
     const controller = new AbortController();
     session.current = controller;
     const { signal } = controller;
+    tilt.current = 0;
+    void watchDeviceTurn(signal, (value) => { tilt.current = value; });
+    const syncScreen = () => setScreenTurn(viewfinderTurn());
+    syncScreen();
+    window.addEventListener("resize", syncScreen, { signal });
+    window.addEventListener("orientationchange", syncScreen, { signal });
+    screen.orientation?.addEventListener?.("change", syncScreen, { signal });
     setStage("opening");
     try {
       const source = await navigator.mediaDevices.getUserMedia({
@@ -191,12 +203,10 @@ export function DeliveryCamera({
   function capture() {
     const source = video.current;
     const frame = canvas.current;
-    const context = frame?.getContext("2d");
     const track = stream?.getVideoTracks()[0];
     if (
       !source ||
       !frame ||
-      !context ||
       source.readyState < 2 ||
       source.paused ||
       !source.videoWidth ||
@@ -205,26 +215,12 @@ export function DeliveryCamera({
       track.muted
     )
       return fail("相机画面已中断，请重新拍摄。");
-    const scale = Math.min(
-      1,
-      1920 / Math.max(source.videoWidth, source.videoHeight),
-    );
-    frame.width = Math.round(source.videoWidth * scale);
-    frame.height = Math.round(source.videoHeight * scale);
     try {
-      const width = source.videoWidth / lens.crop;
-      const height = source.videoHeight / lens.crop;
-      context.drawImage(
-        source,
-        (source.videoWidth - width) / 2,
-        (source.videoHeight - height) / 2,
-        width,
-        height,
-        0,
-        0,
-        frame.width,
-        frame.height,
-      );
+      // Some browsers rotate the stream already. Never turn a landscape frame twice.
+      const rotation = source.videoWidth < source.videoHeight
+        ? viewfinderTurn() || tilt.current
+        : 0;
+      drawPhoto(frame, source, rotation, lens.crop);
       setRatio(frame.width / frame.height);
       shotTime.current = Date.now();
       session.current?.abort();
@@ -232,6 +228,19 @@ export function DeliveryCamera({
       setStage("review");
     } catch {
       fail("未能拍摄照片，请重新拍摄。");
+    }
+  }
+
+  function rotatePhoto() {
+    const frame = canvas.current;
+    if (!frame || stage !== "review") return;
+    try {
+      const copy = document.createElement("canvas");
+      drawPhoto(copy, frame, 90);
+      drawPhoto(frame, copy, 0);
+      setRatio(frame.width / frame.height);
+    } catch {
+      fail("未能旋转照片，请重新拍摄。");
     }
   }
 
@@ -287,6 +296,18 @@ export function DeliveryCamera({
             </div>
           ) : (
             <>
+              {review && (
+                <div className="camera-tools">
+                  <button
+                    type="button"
+                    aria-label="向右旋转照片"
+                    disabled={stage === "saving"}
+                    onClick={rotatePhoto}
+                  >
+                    <RotateCw size={21} />
+                  </button>
+                </div>
+              )}
               {live && (
                 <div className="camera-tools">
                   {lens.hasTorch && (
@@ -312,7 +333,13 @@ export function DeliveryCamera({
               <div className="delivery-viewfinder">
                 <div
                   className="camera-frame"
-                  style={{ "--ratio": ratio } as CSSProperties}
+                  style={{
+                    "--ratio": ratio,
+                    ...(turn && {
+                      width: "min(100cqh, 100cqw * var(--ratio))",
+                      transform: `rotate(${turn}deg)`,
+                    }),
+                  } as CSSProperties}
                   onPointerDown={startGesture}
                   onPointerMove={moveGesture}
                   onPointerUp={endGesture}
