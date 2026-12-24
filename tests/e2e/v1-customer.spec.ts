@@ -3115,6 +3115,11 @@ test("staff permissions use one email, locked super admin and scoped dual roles"
   await page.getByRole("button",{name:"编辑员工权限：陈老师"}).click();
   await expect(dialog).toContainText(root.accountEmail);
   await expect(dialog).not.toContainText("工作账号");
+  const name = dialog.getByLabel("姓名", {exact:true});
+  await expect(name).toHaveValue(root.name);
+  await expect(name).not.toBeEditable();
+  const phoneColor = await dialog.getByLabel("手机号").evaluate(el => getComputedStyle(el).backgroundColor);
+  expect(await name.evaluate(el => getComputedStyle(el).backgroundColor)).not.toEqual(phoneColor);
   await expect(check("超级管理员")).toBeChecked();
   await expect(check("管理员")).toHaveCount(0);
   await expect(dialog.locator('input[type="checkbox"]:enabled, input[type="checkbox"]:not(:checked), select:enabled')).toHaveCount(0);
@@ -3163,6 +3168,8 @@ test("staff permissions use one email, locked super admin and scoped dual roles"
   await page.getByRole("button",{name:"授予员工权限"}).click();
   await dialog.getByRole("combobox").fill("li123");
   await dialog.getByRole("option").click();
+  await expect(name).toHaveValue("李同学");
+  await expect(name).not.toBeEditable();
   await expect(dialog.getByText("授予权限",{exact:true})).toBeDisabled();
   await check("配送员").check();
   await check("管理员").check();
@@ -3175,12 +3182,14 @@ test("staff permissions use one email, locked super admin and scoped dual roles"
   expect(writes[1]).not.toHaveProperty("username");
   await page.getByRole("button",{name:"编辑员工权限：陈老师"}).click();
   await expect(dialog.getByText("保存更改")).toBeDisabled();
-  await dialog.getByLabel("姓名").fill("陈老师改名");
+  expect(writes[0]).not.toHaveProperty("name");
+  expect(writes[1]).not.toHaveProperty("name");
+  await dialog.getByLabel("手机号").fill("13800000001");
   await dialog.getByText("保存更改").click();
-  await dialog.getByRole("textbox").fill("更正员工姓名");
+  await dialog.getByRole("textbox").fill("更正手机号");
   await dialog.getByText("确认操作").click();
   await expect(dialog).toHaveCount(0);
-  expect(writes[2]).toEqual({name:"陈老师改名",phone:"",reason:"更正员工姓名",expectedVersion:5});
+  expect(writes[2]).toEqual({phone:"13800000001",reason:"更正手机号",expectedVersion:5});
   await page.route("**/api/v1/auth/me", route => route.fulfill({json:envelope(employee)}));
   await page.goto(appUrl("/u/account"));
   const portal = page.locator(".staff-portal");

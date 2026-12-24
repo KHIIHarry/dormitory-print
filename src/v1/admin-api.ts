@@ -969,9 +969,8 @@ export type StaffGrantInput = {
 /**
  * Grant employee rights to an existing verified customer account.
  *
- * The backend identifies the account only by `accountId`. Name and
- * phone are display metadata; email and passwords are never accepted here
- * because the customer account owns the credentials.
+ * The customer account owns its nickname and credentials. Staff updates
+ * can only change the contact phone and employee grant.
  */
 export type StaffUpdateTarget = {
   id: string;
@@ -984,7 +983,7 @@ export type StaffUpdateTarget = {
 export type StaffUpdateInput = {
   actorId: string;
   target: StaffUpdateTarget;
-  name: string;
+  name?: string;
   username?: string;
   capabilities?: string[];
   phone: string;
@@ -1001,10 +1000,8 @@ export function staffUpdatePayload(input: StaffUpdateInput) {
   if (!reason) throw new Error("请填写变更原因");
   if (!Number.isSafeInteger(input.target.version) || input.target.version < 1)
     throw new Error("员工记录版本无效，请刷新后重试");
-  const name = input.name.trim();
-  if (!name) throw new Error("请填写姓名");
   const body: Record<string, unknown> = {
-    name, phone: input.phone.trim(), reason, expectedVersion: input.target.version,
+    phone: input.phone.trim(), reason, expectedVersion: input.target.version,
   };
   if (input.actorId === input.target.id || input.target.isSuperAdmin) return body;
   body.enabled = input.enabled;
@@ -1053,11 +1050,9 @@ export function staffGrantPayload(input: StaffGrantInput) {
     (!Number.isInteger(discountLevel) || discountLevel < 1 || discountLevel > 6)
   )
     throw new Error("员工折扣等级只能是 1 到 6");
-  const name = input.name?.trim();
   const phone = (input.phone || "").trim();
   return {
     accountId,
-    ...(name ? { name } : {}),
     phone,
     role,
     capabilities,

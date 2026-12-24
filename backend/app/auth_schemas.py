@@ -288,11 +288,8 @@ class GrantableAccountList(DTO):
 class StaffCreateInput(DTO):
     """Grant an existing verified customer account employee rights.
 
-    ``name``/``username``/``phone`` are optional internal metadata only.  The
-    public workspace display name always comes from the linked account nickname;
-    ``name`` is the employee/HR name used by staff administration and payroll.
-    None of these fields is ever used to find or bind an account; that is always
-    ``accountId``.
+    Bind only by accountId. The linked profile supplies the nickname.
+    The legacy name field is accepted for compatibility and ignored.
     """
 
     account_id: str = Field(min_length=1, max_length=64)

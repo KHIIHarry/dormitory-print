@@ -8,6 +8,10 @@ from auth_helpers import configure_slot, ensure_test_campus
 
 @pytest.fixture
 def ready_preparation(db):
+    return make_ready_preparation(db)
+
+
+def make_ready_preparation(db):
     from app.config import get_config
     principal=Principal()
     db.add(principal);db.flush()
@@ -261,3 +265,81 @@ def test_admin_numbered_pages_count_filtered_orders_and_keep_cursor_mode(
     assert read(page=1, slot=slot.id)['total'] == 1
     assert read(page=1, slot=rows[0].requested_slot_id)['total'] == 0
     assert admin_client.get('/api/v1/admin/orders?page=2&cursor=abc').status_code == 422
+
+
+@pytest.mark.parametrize("existing", ["", "自己设置的昵称"])
+def test_first_registered_order_sets_only_an_empty_nickname(db, ready_preparation, existing):
+    from app.commerce import OrderSubmit, submit_order
+    from auth_helpers import make_account
+
+    account = make_account(db, display_name=existing)
+    version = account.version
+    for index, nickname in enumerate(('  小林同学  ', '第二单昵称')):
+        actor, prep, _, _, body = ready_preparation if index == 0 else make_ready_preparation(db)
+        actor.account_id = account.id
+        actor.principal_id = prep.principal_id = account.principal_id
+        prep.checkout_account_id = account.id
+        quote = db.get(Quote, prep.quote_id)
+        quote.checkout_account_id = account.id
+        quote.data = {**quote.data, 'checkoutAccountId': account.id}
+        db.commit()
+        if index == 0:
+            with pytest.raises(DomainError):
+                submit_order(db, actor, OrderSubmit.model_validate({**body, 'previewAcks': []}))
+            assert account.display_name == existing
+        body['contact']['wechatNickname'] = nickname
+        order = submit_order(db, actor, OrderSubmit.model_validate(body))
+        db.commit()
+        db.refresh(account)
+        assert order.nickname == nickname.strip()
+        assert account.display_name == (existing or '小林同学')
+        assert account.version == version + (0 if existing else 1)
+
+
+def test_guest_quote_after_login_does_not_set_account_nickname(db, ready_preparation):
+    from app.commerce import OrderSubmit, submit_order
+    from auth_helpers import make_account
+
+    actor, _, _, _, body = ready_preparation
+    account = make_account(db, display_name='')
+    actor.account_id = account.id
+    db.commit()
+    order = submit_order(db, actor, OrderSubmit.model_validate(body))
+    db.commit()
+    db.refresh(account)
+    assert order.checkout_account_id is None
+    assert account.display_name == ''
+
+
+def test_backfill_only_uses_first_registered_checkout_for_blank_accounts(db):
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from auth_helpers import make_account, make_order
+
+    customer = make_account(db, display_name='')
+    named = make_account(db, display_name='保留昵称')
+    guest_owner = make_account(db, display_name='')
+    for index, (account, nickname, registered) in enumerate((
+        (customer, '游客补领', False), (customer, '  首次下单  ', True),
+        (customer, '第二次下单', True), (named, '订单联系人', True),
+        (guest_owner, '游客订单', False),
+    )):
+        order = make_order(db, account.principal_id)
+        order.checkout_account_id = account.id if registered else None
+        order.nickname = nickname
+        order.created_at = utcnow() + timedelta(minutes=index)
+    db.flush()
+    version = customer.version
+    path = Path(__file__).parents[1] / 'alembic/versions/b246b7791ca0_first_checkout_nickname.py'
+    spec = spec_from_file_location('first_checkout_nickname', path)
+    migration = module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    with Operations.context(MigrationContext.configure(db.connection())):
+        migration.upgrade()
+        migration.upgrade()
+    db.expire_all()
+    assert (customer.display_name, customer.version) == ('首次下单', version + 1)
+    assert named.display_name == '保留昵称'
+    assert guest_owner.display_name == ''

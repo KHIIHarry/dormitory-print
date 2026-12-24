@@ -1460,7 +1460,7 @@ def _customer_view(db, account: Account, actor: Actor | None = None) -> Customer
     }
     return CustomerRecord(
         id=account.id, email=account.email, emailMasked=_mask_email(account.email),
-        displayName=account.display_name or '未命名客户', verified=bool(account.verified_at),
+        displayName=account.display_name or '未设置昵称', verified=bool(account.verified_at),
         status=status, version=account.version,
         notificationPreferences=notification,
         verificationDeadline=verification_deadline(account),

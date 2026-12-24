@@ -97,13 +97,16 @@ try {
   await expect(page).toHaveURL(/\/u\/orders\/[^/]+\/contact$/, { timeout: 30000 });
   await expect(page.getByRole('heading', { name: '订单提交成功！', exact: true })).toBeVisible({ timeout: 30000 });
   await page.screenshot({ path: 'docs/qa/live-checkout/checkout-success.png', fullPage: true });
+  const successUrl = page.url();
+  await page.goto(base + '/u/account');
+  await expect(page.getByLabel('显示昵称', { exact: true })).toHaveValue('真实浏览器验收同学');
   console.log('REAL_CHECKOUT_PASS ' + JSON.stringify({
     orderId: order.id,
     quoteId: order.currentQuoteId,
     totalCents: order.totalCents,
     status: order.status,
     checkoutAccountId: order.checkoutAccountId,
-    url: page.url(),
+    url: successUrl,
   }));
 } catch (error) {
   mkdirSync('docs/qa/live-checkout', { recursive: true });

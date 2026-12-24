@@ -934,6 +934,7 @@ function ReviewContent() {
           body: {
             preparationId: preparingId.current,
             orderId,
+            wechatNickname: name,
             quoteId: quote.id,
             expectedVersion: prepVersion.current,
           },
@@ -1072,6 +1073,11 @@ function ReviewContent() {
         delete next[signature];
         return next;
       });
+      if (!original && accountAdopted && !identity.customer.account?.displayName) {
+        // A refresh failure must never be reported as an order submission failure.
+        void identity.refreshCustomer().catch(() => {});
+        if (identity.staff) void identity.refreshStaff();
+      }
       nav(`/u/orders/${order.id}/contact`);
     } catch (e) {
       if (

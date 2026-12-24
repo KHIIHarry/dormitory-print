@@ -252,6 +252,7 @@ describe("后台 V1 实接口对齐", () => {
       discountLevel: 3,
       reason: "新增前台管理员",
     });
+    expect(body).not.toHaveProperty("name");
     expect(body).toMatchObject({
       accountId: "acc-1",
       role: "ADMIN",
@@ -336,6 +337,7 @@ describe("后台 V1 实接口对齐", () => {
       isSuperAdmin: false,
       reason: "调整资料",
     });
+    expect(body).not.toHaveProperty("name");
     expect(body).toMatchObject({
       expectedVersion: 4,
       role: "ADMIN",

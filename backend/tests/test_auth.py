@@ -499,10 +499,12 @@ def test_courier_grant_is_account_based_and_has_no_staff_password(client, db):
 
     created = api(admin_client, '/admin/staff', {
         'accountId': courier_account.id, 'role': 'COURIER', 'reason': '新增配送员',
+        'name': '旧客户端的姓名',
     })
     assert created.status_code == 200, created.text
     courier_row = next(row for row in created.json()['data']['staff']
                        if row['accountId'] == courier_account.id)
+    assert courier_row['name'] == '配送员甲'
     assert courier_row['role'] == 'COURIER'
     assert courier_row['isSuperAdmin'] is False
     assert 'password' not in courier_row and 'passwordHash' not in courier_row
@@ -527,6 +529,7 @@ def test_courier_grant_is_account_based_and_has_no_staff_password(client, db):
 
     db.expire_all()
     stored = db.get(Staff, courier_row['id'])
+    assert stored.name == '配送员甲'
     assert stored.account_id == courier_account.id
     assert stored.password_hash == ''
     assert stored.must_change_password is False
@@ -698,7 +701,7 @@ def test_customer_nickname_is_the_staff_display_name(client, db):
 
     FINAL N05 links every employee to one customer account.  The account
     nickname is the display name shown in 员工入口 / 管理端 / 配送端; Staff.name
-    stays as the internal employee name for administration and payroll.
+    stays as the internal employee name for payroll.
     """
     staff = make_admin(db, name='管理员')
     db.commit()
@@ -718,6 +721,14 @@ def test_customer_nickname_is_the_staff_display_name(client, db):
     me = api(client, '/auth/me', method='GET')
     assert me.status_code == 200, me.text
     assert me.json()['data']['name'] == 'Harry'
+    directory = api(client, '/admin/staff', method='GET').json()['data']['items']
+    row = next(item for item in directory if item['id'] == staff.id)
+    assert row['name'] == 'Harry'
+    denied = api(client, '/admin/staff/' + staff.id, {
+        'expectedVersion': row['version'], 'name': '其他姓名', 'reason': '尝试改名',
+    }, method='PATCH')
+    assert denied.status_code == 422
+    assert denied.json()['error']['code'] == 'STAFF_NAME_MANAGED_BY_ACCOUNT'
 
     db.expire_all()
     assert db.get(Staff, staff.id).name == '管理员'

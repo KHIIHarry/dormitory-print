@@ -99,6 +99,14 @@
   font-size: 16px;
   min-height: 44px;
 }
+.staff-dialog .staff-fields .field input[readonly] {
+  background: #f7f5f2;
+  color: var(--ink);
+  font-weight: 500;
+}
+.staff-dialog .staff-fields .field input[readonly]:not(:focus) {
+  border-color: transparent;
+}
 .staff-options {
   gap: 6px;
 }

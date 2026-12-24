@@ -559,7 +559,7 @@ export function AdminOrderAccess({ order }: { order: Order }) {
                   options={candidates.map((customer) => ({
                     key: customer.id,
                     value: customer.email,
-                    label: customer.displayName || "未命名客户",
+                    label: customer.displayName || "未设置昵称",
                     detail: customer.email,
                     keywords: customer.id,
                   }))}
@@ -574,7 +574,7 @@ export function AdminOrderAccess({ order }: { order: Order }) {
                 {target && (
                   <div className="order-owner-result" role="status">
                     <strong>
-                      {target.displayName || "未命名客户"} · 已验证
+                      {target.displayName || "未设置昵称"} · 已验证
                     </strong>
                     <span>{target.email}</span>
                   </div>

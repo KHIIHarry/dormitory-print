@@ -952,7 +952,7 @@ export async function demoRequest(
       ...structuredClone(account),
       id: uid(),
       emailMasked: registration.email.replace(/^(.).*(@.*)$/, "$1***$2"),
-      displayName: "新同学",
+      displayName: "",
       version: 1,
     };
     db.account = next;
@@ -1271,6 +1271,13 @@ export async function demoRequest(
       coupon.version++;
     }
     let accessToken: string | undefined;
+    if (!original && quote.checkoutAccountId && body.wechatNickname) {
+      const customer = requireAccount();
+      if (!customer.displayName.trim()) {
+        customer.displayName = body.wechatNickname.trim().slice(0, 40);
+        customer.version++;
+      }
+    }
     if (!original && !quote.checkoutAccountId) {
       accessToken = await createGuestLink(body.orderId);
     }

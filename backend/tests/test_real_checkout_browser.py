@@ -103,7 +103,7 @@ def test_real_checkout_upload_ready_and_submit(
 
     base.seed_config(db)
     account = account_factory(
-        email='live-checkout@example.test', display_name='真实浏览器验收客户'
+        email='live-checkout@example.test', display_name=''
     )
     campus = base.ensure_test_campus(db)
     now = utcnow()
@@ -204,6 +204,7 @@ def test_real_checkout_upload_ready_and_submit(
         order = db.get(Order, evidence['orderId'])
         assert order is not None, evidence
         assert order.checkout_account_id == account.id
+        assert account.display_name == order.nickname == '真实浏览器验收同学'
         assert order.principal_id == account.principal_id
         assert order.status == 'PENDING_CONFIRMATION'
         assert order.cash_received_cents == 0

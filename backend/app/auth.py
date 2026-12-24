@@ -20,6 +20,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import load_only
 
 from .auth_schemas import (
     CustomerGuestAccessView,
@@ -641,20 +642,11 @@ def _customer_session(account: Account | None, *, recovered: bool = False,
     )
 
 
-def _staff_display_name(db, staff: Staff) -> str:
-    """Public staff display name: the linked customer account nickname.
-
-    FINAL N05 keeps one identity per person.  ``Staff.name`` is the internal
-    employee name used by staff administration and payroll snapshots; it is
-    only a fallback for historical standalone rows without an account nickname.
-    """
-    if staff.account_id:
-        account = db.get(Account, staff.account_id)
-        if account is not None and account.deleted_at is None:
-            nickname = (account.display_name or '').strip()
-            if nickname:
-                return nickname
-    return (staff.name or '').strip()
+def _staff_display_name(staff: Staff, account: Account | None) -> str:
+    """Only unlinked legacy staff use the internal payroll name."""
+    if account is None:
+        return staff.name
+    return account.display_name.strip() or '未设置昵称'
 
 
 def _staff_session_view(db, staff: Staff) -> StaffSessionView:
@@ -665,7 +657,7 @@ def _staff_session_view(db, staff: Staff) -> StaffSessionView:
         discount_level=staff.discount_level,
         id=staff.id,
         role=staff.role,  # type: ignore[arg-type]
-        name=_staff_display_name(db, staff),
+        name=_staff_display_name(staff, account),
         username=staff.username,
         email_masked=mask_email(account.email if account else staff.email),
         email_verified=bool(account.verified_at if account else staff.email_verified),
@@ -713,7 +705,8 @@ def _staff_allowed_actions(actor: Actor, staff: Staff) -> list[str]:
 
 
 def _staff_view(staff: Staff, last_login: datetime | None, actor: Actor,
-                account_email: str | None) -> StaffView:
+                account: Account | None) -> StaffView:
+    account_email = account.email if account else None
     return StaffView(
         account_email=account_email,
         id=staff.id,
@@ -721,11 +714,11 @@ def _staff_view(staff: Staff, last_login: datetime | None, actor: Actor,
         is_super_admin=bool(staff.is_super_admin),
         discount_level=staff.discount_level,
         version=staff.version,
-        name=staff.name,
+        name=_staff_display_name(staff, account),
         username=staff.username,
         phone=staff.phone or '',
         email_masked=mask_email(account_email or staff.email),
-        email_verified=bool(staff.email_verified),
+        email_verified=bool(account.verified_at if account else staff.email_verified),
         role=staff.role,  # type: ignore[arg-type]
         enabled=bool(staff.enabled) and _staff_status(staff) != 'DISABLED',
         status=_staff_status(staff),  # type: ignore[arg-type]
@@ -737,12 +730,13 @@ def _staff_view(staff: Staff, last_login: datetime | None, actor: Actor,
 
 
 def _staff_list(db, actor: Actor) -> StaffList:
-    rows = list(db.scalars(select(Staff).order_by(Staff.created_at.asc())))
-    # Historical standalone STAFF sessions are not an identity or a login source.
-    account_ids = [row.account_id for row in rows if row.account_id]
-    account_emails = dict(db.execute(
-        select(Account.id, Account.email).where(Account.id.in_(account_ids))
-    ).all()) if account_ids else {}
+    rows = db.execute(
+        select(Staff, Account)
+        .outerjoin(Account, Staff.account_id == Account.id)
+        .options(load_only(Account.email, Account.display_name, Account.verified_at))
+        .order_by(Staff.created_at.asc())
+    ).all()
+    account_ids = [row.account_id for row, _ in rows if row.account_id]
     account_logins = dict(db.execute(
         select(AuthSession.account_id, func.max(AuthSession.created_at))
         .where(AuthSession.kind == 'CUSTOMER', AuthSession.account_id.in_(account_ids))
@@ -753,9 +747,9 @@ def _staff_list(db, actor: Actor) -> StaffList:
             row,
             account_logins.get(row.account_id) if row.account_id else None,
             actor,
-            account_emails.get(row.account_id),
+            account,
         )
-        for row in rows
+        for row, account in rows
     ]
     return StaffList(items=views, staff=views)
 
@@ -2123,7 +2117,7 @@ def admin_staff_create(payload: StaffCreateInput, db=Depends(get_db), actor=Depe
         advisory_lock(db, 'staff-super-admin-singleton')
         demoted_super_ids = _demote_super_admins(
             db, keep_staff_id=None, actor=actor, reason=payload.reason)
-    name = payload.name or account.display_name or email.split('@')[0]
+    name = account.display_name.strip() or '员工'
     staff = Staff(
         account_id=account.id,
         is_super_admin=is_super_admin,
@@ -2268,7 +2262,10 @@ def admin_staff_update(staff_id: str, payload: StaffUpdateInput, db=Depends(get_
         staff.username = username
         sensitive = True
     if payload.name is not None:
-        staff.name = payload.name
+        if account is None:
+            staff.name = payload.name
+        elif payload.name not in (staff.name, _staff_display_name(staff, account)):
+            raise DomainError('STAFF_NAME_MANAGED_BY_ACCOUNT', '请在用户端修改显示昵称', 422)
     if payload.phone is not None:
         staff.phone = payload.phone
     if payload.role is not None and payload.role != staff.role:

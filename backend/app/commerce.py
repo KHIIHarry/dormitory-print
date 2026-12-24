@@ -774,7 +774,7 @@ def require_order_account(db, actor):
 
 def submit_order(db,actor,payload):
     require_customer(actor)
-    require_order_account(db, actor)
+    account = require_order_account(db, actor)
     prep,quote,artifacts,location,slot,admitted_at,pickup=_current_ready(db,actor,payload)
     from .delivery_plan import booking_slot_snapshot
     if db.scalar(select(Order.id).where(Order.preparation_id==prep.id)):
@@ -800,6 +800,11 @@ def submit_order(db,actor,payload):
     from .growth import reserve_coupon
     reserve_coupon(db,order,quote)
     _activate(db,order,prep,quote,artifacts)
+    # The account lock above serializes concurrent first checkouts. A guest
+    # quote can still be submitted after sign-in and must not set the profile.
+    if account and order.checkout_account_id == account.id and not account.display_name.strip():
+        account.display_name = order.nickname[:40].rstrip()
+        touch(account)
     if not order.owner_account_id:
         from .auth import issue_order_grant
         issue_order_grant(db, order, actor)

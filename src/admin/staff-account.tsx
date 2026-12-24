@@ -127,7 +127,6 @@ export function StaffAccountPage({ courier = false }: { courier?: boolean }) {
 
 type StaffDraft = {
   target: Staff | StaffGrantableAccount;
-  name: string;
   phone: string;
   admin: boolean;
   courier: boolean;
@@ -140,6 +139,12 @@ function isEmployee(target: StaffDraft["target"]): target is Staff {
   return "role" in target;
 }
 
+function staffNickname(target: StaffDraft["target"]) {
+  return (
+    (isEmployee(target) ? target.name : target.displayName) || "未设置昵称"
+  );
+}
+
 function accountLabel(target: StaffDraft["target"]) {
   if (!isEmployee(target)) return target.emailMasked;
   return target.accountEmail || target.emailMasked || "未绑定邮箱";
@@ -149,7 +154,6 @@ function draftFrom(target: StaffDraft["target"]): StaffDraft {
   if (!isEmployee(target))
     return {
       target,
-      name: target.displayName || "",
       phone: "",
       admin: false,
       courier: false,
@@ -160,7 +164,6 @@ function draftFrom(target: StaffDraft["target"]): StaffDraft {
   const caps = target.isSuperAdmin ? ["*"] : (target.capabilities ?? []);
   return {
     target,
-    name: target.name,
     phone: target.phone || "",
     admin: target.role === "ADMIN",
     courier: target.role === "COURIER" || caps.includes("courier.execute"),
@@ -216,11 +219,9 @@ function StaffFields({
       <div className="staff-fields">
         <Field label="姓名">
           <input
-            value={draft.name}
-            maxLength={120}
-            required={employee}
-            placeholder={employee ? undefined : "默认使用客户昵称"}
-            onChange={(e) => change({ ...draft, name: e.target.value })}
+            readOnly
+            value={staffNickname(target)}
+            title={staffNickname(target)}
           />
         </Field>
         <Field label="手机号">
@@ -378,11 +379,7 @@ export function StaffManagementPage() {
     (!row.isSuperAdmin || row.id === staff?.id);
   const viewOnly = !!employee && !canEdit(employee);
   const unchangedProfile =
-    self &&
-    employee &&
-    draft &&
-    draft.name.trim() === employee.name &&
-    draft.phone.trim() === employee.phone;
+    self && employee && draft && draft.phone.trim() === employee.phone;
   const onSave = async (reason: string) => {
     if (
       !draft ||
@@ -396,7 +393,6 @@ export function StaffManagementPage() {
     const result = await submit.run(
       async () => {
         const details = {
-          name: draft.name,
           phone: draft.phone,
           ...selectedRoles(draft),
           discountLevel: draft.discountLevel
@@ -660,8 +656,7 @@ export function StaffManagementPage() {
                   disabled={
                     disabled ||
                     (!draft.admin && !draft.courier) ||
-                    !!unchangedProfile ||
-                    (!!employee && !draft.name.trim())
+                    !!unchangedProfile
                   }
                 >
                   {employee ? "保存更改" : "授予权限"}
@@ -681,8 +676,8 @@ export function StaffManagementPage() {
           contentAsNotice={false}
         >
           <div className="staff-confirm">
-            <strong>{draft.name || accountLabel(draft.target)}</strong>
-            {draft.name && <span>{accountLabel(draft.target)}</span>}
+            <strong>{staffNickname(draft.target)}</strong>
+            <span>{accountLabel(draft.target)}</span>
             <span>
               {staffRoleLabel({
                 ...selectedRoles(draft),
