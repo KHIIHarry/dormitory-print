@@ -8,3 +8,76 @@
   width: min(100%, 240px);
   border-radius: 12px;
 }
+
+/* Keep the code and note visible in the first column of the scrollable table. */
+.order-pickup-code:has(.order-note-tag) {
+  grid-template-columns: 44px minmax(max-content, 1fr);
+}
+
+.order-pickup-line:has(.order-note-tag) {
+  flex-wrap: wrap;
+  max-inline-size: 195px;
+  column-gap: 7px;
+}
+
+.order-pickup-line:has(.order-note-tag) strong,
+.order-note-tag {
+  line-height: 19.5px;
+}
+
+.order-note-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-inline: 6px;
+  border-radius: 5px;
+  background: var(--cream);
+  color: #936041;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+
+.order-detail-heading h1,
+.admin-detail-banner > b {
+  overflow-wrap: anywhere;
+}
+
+.order-customer-note {
+  min-width: 0;
+  margin-bottom: 16px;
+  padding: 17px 21px;
+  border: 1px solid #eac1a2;
+  border-radius: 16px;
+  background: #fff4e9;
+}
+
+.order-customer-note h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 6px;
+  color: #89431d;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+
+.order-customer-note p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.65;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .order-customer-note {
+    padding: 14px 16px;
+  }
+}

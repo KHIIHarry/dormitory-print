@@ -1377,7 +1377,7 @@ def test_admin_without_production_capability_is_forbidden(db):
 APP_MODULES = ['commerce', 'production', 'after_sales', 'auth', 'media', 'maintenance']
 
 
-def _seed_checkout(db):
+def _seed_checkout(db, *, customer_note='备注'):
     """Reuse the commerce contract's preparation/artifact/quote snapshot."""
     from app.commerce import OrderSubmit, submit_order
     from app.config import get_config
@@ -1519,7 +1519,7 @@ def _seed_checkout(db):
         'contact': {'wechatNickname': '测试用户', 'phone': '13800000000'},
         'locationId': location.id,
         'slotId': slot.id,
-        'customerNote': '备注',
+        'customerNote': customer_note,
     }
     order = submit_order(
         db,
@@ -2779,7 +2779,11 @@ def test_settlement_creates_private_identification_task_without_changing_order_f
     from app.jobs import run_one
     from app.models import Job
 
-    order, customer_artifact = _seed_checkout(db)
+    order, customer_artifact = _seed_checkout(db, customer_note='两份请分开装袋')
+    order.note = '内部核对信息'
+    db.commit()
+    listing = api(admin_client, '/admin/orders?page=1', method='GET').json()['data']
+    assert listing['items'][0]['customerNote'] == '两份请分开装袋'
     _enable_order_identification(api, admin_client, db)
     paid = _settle_real(api, admin_client, order)
     job = db.query(Job).filter_by(kind='ORDER_IDENTIFICATION', target_id=order.id).one()
@@ -2803,6 +2807,8 @@ def test_settlement_creates_private_identification_task_without_changing_order_f
     with pymupdf.open(stream=pdf.content, filetype='pdf') as document:
         assert len(document) == 1
         assert order.pickup_code in document[0].get_text()
+        assert order.customer_note in document[0].get_text()
+        assert order.note not in document[0].get_text()
         assert '装订方式' in document[0].get_text()
 
     attempt = api(admin_client, f"/admin/print-tasks/{sheet['id']}/attempts", {

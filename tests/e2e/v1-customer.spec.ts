@@ -3227,3 +3227,67 @@ test("staff profile uses shared account security in both workspaces", async ({ p
     }
   }
 });
+
+test("admin customer notes are visible beside the pickup code and above production progress", async ({ page }, info) => {
+  await installApi(page, { admin: true });
+  const customerNote = "请将两份讲义和练习题分别配好装袋，封面朝外，送到楼下后请联系";
+  const first = orderFixture({ customerNote, priority: true, note: "已核对收款" });
+  const second = orderFixture({ id: "ORD-2", pickupCode: "M35HA", customerNote: "  ", note: "仅供内部查看" });
+  const long = orderFixture({ id: "ORD-3", pickupCode: "WWWWWWWWWWWW", priority: true, customerNote: "A".repeat(30), note: "B".repeat(90) });
+  const orders = [first, second, long];
+  await page.route("**/api/v1/admin/config", route => route.fulfill({ json: envelope(publicConfig) }));
+  await page.route("**/api/v1/admin/slots", route => route.fulfill({ json: envelope({ items: [] }) }));
+  await page.route("**/api/v1/admin/orders{,?*}", route => route.fulfill({ json: envelope({ items: orders, total: orders.length }) }));
+  for (const order of orders) {
+    await page.route("**/api/v1/admin/orders/" + order.id, route => route.fulfill({ json: envelope(order) }));
+  }
+  await page.goto(appUrl("/manage/orders"));
+  const tags = page.getByText("有备注", { exact: true });
+  await expect(page.locator("tbody tr")).toHaveCount(3);
+  await expect(tags).toHaveCount(2);
+  await expect(page.locator("tbody")).not.toContainText(customerNote);
+  const widths = [320, 375, 390, 430, 768, 1440];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => document.fonts.ready);
+    expect(await tags.evaluateAll(nodes => nodes.every(tag => {
+      const link = tag.closest("a")!;
+      const code = link.querySelector("strong")!.getBoundingClientRect();
+      const r = tag.getBoundingClientRect();
+      const panel = tag.closest(".panel")!;
+      const edge = panel.getBoundingClientRect().right - parseFloat(getComputedStyle(panel).paddingRight);
+      return Math.abs(r.height - code.height) < 0.5 && r.right <= edge + 1 &&
+        (code.width > 100 || Math.abs(code.y - r.y) < 0.5) &&
+        link.getBoundingClientRect().height >= 44 && document.documentElement.scrollWidth <= innerWidth + 1 && !scrollX;
+    }))).toBe(true);
+    await page.locator(".table-scroll").screenshot({ path: info.outputPath(`note-list-${width}.png`), scale: "css" });
+  }
+  await tags.first().click();
+  const card = page.getByRole("region", { name: "客户备注" });
+  await expect(card).toContainText(customerNote);
+  await expect(page.getByText(customerNote, { exact: true })).toHaveCount(1);
+  await expect(page.locator(".admin-detail-banner")).toContainText("内部备注：已核对收款");
+  await expect(page.locator(".order-customer-identity + section + .admin-detail-banner")).toBeVisible();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await card.evaluate(el => {
+      const r = el.getBoundingClientRect(), css = getComputedStyle(el);
+      const parent = el.parentElement!, outer = parent.getBoundingClientRect(), style = getComputedStyle(parent);
+      const p = el.querySelector("p")!, text = p.getBoundingClientRect();
+      return r.left >= outer.left + parseFloat(style.paddingLeft) - 1 &&
+        r.right <= outer.right - parseFloat(style.paddingRight) + 1 &&
+        text.left >= r.left + parseFloat(css.paddingLeft) - 1 && text.right <= r.right - parseFloat(css.paddingRight) + 1 &&
+        p.scrollWidth <= p.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1 && !scrollX;
+    })).toBe(true);
+    await page.screenshot({ path: info.outputPath(`note-detail-${width}.png`), scale: "css" });
+  }
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto(appUrl("/manage/orders/ORD-3"));
+  await expect(card).toContainText(long.customerNote);
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+    document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await page.screenshot({ path: info.outputPath("note-long-320.png"), scale: "css" });
+  await page.goto(appUrl("/manage/orders/ORD-2"));
+  await expect(page.locator(".admin-detail-banner")).toContainText(second.note);
+  await expect(card).toHaveCount(0);
+});

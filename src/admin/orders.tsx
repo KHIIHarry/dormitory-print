@@ -42,6 +42,7 @@ import {
   RotateCcw,
   Search,
   Star,
+  StickyNote,
   Truck,
 } from "lucide-react";
 import { ADMIN, useStore } from "../lib/store";
@@ -345,7 +346,22 @@ export function AdminOrders() {
                 rows.map((o) => (
                     <tr key={o.id}>
                       <td>
-                        <OrderPickupCode pickup={adminPickupOf(o)} href={`${ADMIN}/orders/${o.id}`} subline={formatDisplayTime(o.createdAt)} trailing={o.priority && <Star size={12} className="order-priority-star" aria-hidden="true" />} />
+                        <OrderPickupCode
+                          pickup={adminPickupOf(o)}
+                          href={`${ADMIN}/orders/${o.id}`}
+                          subline={formatDisplayTime(o.createdAt)}
+                          trailing={
+                            <>
+                              {o.priority && <Star size={12} className="order-priority-star" aria-hidden="true" />}
+                              {o.customerNote?.trim() && (
+                                <span className="order-note-tag">
+                                  <StickyNote size={12} strokeWidth={1.7} aria-hidden="true" />
+                                  有备注
+                                </span>
+                              )}
+                            </>
+                          }
+                        />
                       </td>
                       <td>
                         {o.nickname}
@@ -444,6 +460,7 @@ export function AdminOrderDetail() {
         action={<Link to={`${ADMIN}/orders`}>返回订单列表</Link>}
       />
     );
+  const customerNote = order.customerNote?.trim();
   const receivedCents = order.settlement?.cashReceivedCents;
   const isPickup = order.fulfillmentMethod === "PICKUP";
   const hasActualCash = receivedCents != null;
@@ -729,6 +746,15 @@ export function AdminOrderDetail() {
         }
       />
       <OrderCustomerIdentity order={order} />
+      {customerNote && (
+        <section className="order-customer-note" aria-labelledby="customer-note-heading">
+          <h2 id="customer-note-heading">
+            <StickyNote size={18} strokeWidth={1.7} aria-hidden="true" />
+            客户备注
+          </h2>
+          <p>{customerNote}</p>
+        </section>
+      )}
       <div className="admin-detail-banner">
         {isPickup && <span className="badge purple">自取</span>}
         <Badge status={orderBadgeStatus(order)} />
@@ -742,7 +768,7 @@ export function AdminOrderDetail() {
         <span>
           装袋：{order.packingStatus === "PACKED" ? "已完成" : "待核对"}
         </span>
-        {order.note && <b>备注：{order.note}</b>}
+        {order.note && <b>内部备注：{order.note}</b>}
       </div>
       {!!order.blockers?.length && (
         <Notice type="warning">
@@ -888,12 +914,6 @@ export function AdminOrderDetail() {
                   <dt>微信昵称</dt>
                   <dd>{order.nickname}</dd>
                 </div>
-                {order.customerNote && (
-                  <div>
-                    <dt>订单备注</dt>
-                    <dd className="order-note-text">{order.customerNote}</dd>
-                  </div>
-                )}
                 <div>
                   <dt>手机号</dt>
                   <dd>

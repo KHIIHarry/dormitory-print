@@ -24,7 +24,7 @@ from .production_schemas import PRODUCTION_STATUSES, source_page_number
 
 JOB_KIND = 'ORDER_IDENTIFICATION'
 FILE_NAME = '订单识别页.pdf'
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 3
 UNFINISHED_JOB_STATUSES = ('QUEUED', 'PROCESSING', 'FAILED')
 HEADER = Path(__file__).with_name('resources') / 'identification-header.pdf'
 SCALE = pdf_engine.A4_WIDTH_PT / 794
@@ -34,6 +34,9 @@ ROW_LINE = (0.76, 0.76, 0.76)
 FIRST_TABLE_TOP = 386
 CONTINUATION_TABLE_TOP = 233
 FIRST_TABLE_BOTTOM = 925
+NOTE_SIZE = 19
+NOTE_LINE_HEIGHT = 25
+NOTE_TEXT_X = 133
 CONTINUATION_TABLE_BOTTOM = 1052
 FONT_SIZE = 16.5
 LINE_HEIGHT = 23
@@ -115,16 +118,18 @@ def _wrap_page_range(text, font):
     return lines
 
 
+def _printable(text, font):
+    # Keep unsupported characters distinguishable in the PDF's BMP-only CJK font.
+    return ''.join(
+        character if ord(character) <= 0xffff and unicodedata.category(character) not in ('Cc', 'Cf')
+        and font.has_glyph(ord(character)) else f'U+{ord(character):04X}'
+        for character in text
+    )
+
+
 def _file_rows(files, font):
     for file in files:
-        name = file.name or '文件名未记录'
-        # PDF CJK text uses BMP code points. Keep uncommon characters
-        # distinguishable even when the PDF font has no matching glyph.
-        printable = ''.join(
-            character if ord(character) <= 0xffff and unicodedata.category(character) not in ('Cc', 'Cf')
-            and font.has_glyph(ord(character)) else f'U+{ord(character):04X}'
-            for character in name
-        )
+        printable = _printable(file.name or '文件名未记录', font)
         names = _wrap(printable, font, FONT_SIZE, FILE_COLUMN_WIDTH)
         segmented = len(file.parts) > 1
         first_part = None if segmented else file.parts[0]
@@ -169,9 +174,9 @@ def _split_row(row, capacity):
     )
 
 
-def _paginate(rows):
+def _paginate(rows, first_bottom):
     pages = [[]]
-    y, bottom = FIRST_TABLE_TOP, FIRST_TABLE_BOTTOM
+    y, bottom = FIRST_TABLE_TOP, first_bottom
     for row in rows:
         while row.height > bottom - y:
             # Keep each complete file together when the page already has other rows.
@@ -271,10 +276,18 @@ def _website_qr_frame(page, left, top, size, gap):
             shape.commit()
 
 
-def render_identification(path, pickup_code, files, a4_sheets, photos, website, *, qr_image=None, campus_name='未记录校区'):
+def render_identification(path, pickup_code, files, a4_sheets, photos, website, *,
+                          qr_image=None, campus_name='未记录校区', customer_note=''):
     regular = pymupdf.Font('china-s')
     bold = pymupdf.Font('hebo')
-    pages = _paginate(_file_rows(files, regular))
+    note = ' '.join(customer_note.split())
+    note_lines = _wrap(_printable(note, regular), regular, NOTE_SIZE, 738 - NOTE_TEXT_X) if note else ()
+    # Anchor the last line above the QR divider. Only the first page loses table space.
+    first_bottom = FIRST_TABLE_BOTTOM
+    if note_lines:
+        note_top = 885 - (len(note_lines) - 1) * NOTE_LINE_HEIGHT
+        first_bottom = note_top - 20
+    pages = _paginate(_file_rows(files, regular), first_bottom)
     with pymupdf.open() as pdf, pymupdf.open(HEADER) as header:
         for number, rows in enumerate(pages, start=1):
             page = pdf.new_page(width=pdf_engine.A4_WIDTH_PT, height=pdf_engine.A4_HEIGHT_PT)
@@ -307,9 +320,15 @@ def render_identification(path, pickup_code, files, a4_sheets, photos, website, 
                 put('文件清单', 56, 338, 24)
                 y = FIRST_TABLE_TOP
                 legend_y = 322
+                if note_lines:
+                    page.draw_rect(_rect(56, note_top, 4, 927 - note_top), color=None, fill=INK)
+                    put('备注', 73, note_top + 27, NOTE_SIZE)
+                    for offset, line in enumerate(note_lines):
+                        put(line, NOTE_TEXT_X, note_top + 27 + offset * NOTE_LINE_HEIGHT, NOTE_SIZE)
                 _rule(page, 56, 945, 738, 945, width=1.35)
                 campus_text = '配送地点：' + ' '.join(campus_name.split())
-                campus_lines = _wrap(campus_text, regular, 15, 549)
+                # On multi-page orders the page number sits between the campus and QR frame.
+                campus_lines = _wrap(campus_text, regular, 15, 480 if len(pages) > 1 else 549)
                 # Extra-long campus names move the whole text block upward.
                 footer_shift = max(0, len(campus_lines) - 2) * 20
                 heading_y, heading_size = 1012 - footer_shift, 25
@@ -372,7 +391,7 @@ def render_identification(path, pickup_code, files, a4_sheets, photos, website, 
                 y += row.height
                 _rule(page, 56, y, 738, y, ROW_LINE, .85)
             if len(pages) > 1:
-                put(f'{number} / {len(pages)}', 738, 1090, 15, align='right')
+                put(f'{number} / {len(pages)}', 595 if number == 1 else 738, 1090, 15, align='right')
             writer.write_text(page, color=INK)
             if not label_writer.text_rect.is_empty:
                 label_writer.write_text(page, color=SEGMENT_LABEL_INK)
@@ -550,7 +569,8 @@ def process_identification(db, job):
         path = Path(tmp) / FILE_NAME
         website = job.data['website'] if qr_image is None else ''
         pages = render_identification(path, order.pickup_code, files, sheets, photos,
-                                      website, qr_image=qr_image, campus_name=campus_name)
+                                      website, qr_image=qr_image, campus_name=campus_name,
+                                      customer_note=order.customer_note)
         sha = pdf_engine.sha256_file(path)
         asset_id = new_id() if task else job.id
         key = _artifact_key(asset_id, sha)

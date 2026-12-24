@@ -1078,3 +1078,51 @@ def test_identification_pdf_moves_wrapped_page_range_with_its_specs(tmp_path):
         last = next(i for i, line in enumerate(lines) if line.endswith('419页'))
         flattened = ''.join(line for line in lines[first:last + 1] if ',' in line)
         assert flattened == f'第{pages}页'
+
+
+@pytest.mark.parametrize('note', ['', ' \n ', '请将两份讲义和练习题分别配好装袋，封面朝外，送到楼下后请联系'])
+def test_identification_customer_note_only_reserves_space_on_first_page(tmp_path, note):
+    from app.order_identification import IdentificationFile, IdentificationPart, SCALE, render_identification
+
+    files = [IdentificationFile(f'第{i:02d}章.pdf', (IdentificationPart('', '2', 'BW', 'DUPLEX'),), 'CORNER')
+             for i in range(1, 13)]
+    target = tmp_path / 'order-note.pdf'
+    assert render_identification(target, 'A7K2P', files, 96, 0, 'https://print.example.test/',
+                                 customer_note=note) == 2
+    with pymupdf.open(target) as pdf:
+        first, second = pdf
+        assert '备注' not in second.get_text()
+        assert first.search_for('1 / 2')[0].x1 < 620 * SCALE
+        assert second.search_for('2 / 2')
+        assert first.get_text().count('.pdf') == (10 if note.strip() else 11)
+        assert all(sum(page.get_text().count(file.name) for page in pdf) == 1 for file in files)
+        if not note.strip():
+            assert '备注' not in first.get_text()
+            return
+        label, = first.search_for('备注')
+        text, = first.search_for(note)
+        assert first.search_for(files[9].name)[0].y1 < label.y0
+        assert label.x1 < text.x0 and text.x1 <= 738 * SCALE
+        assert text.y1 < 945 * SCALE < first.search_for('下次打印')[0].y0
+
+
+def test_identification_escaped_note_and_long_campus_clear_table_and_page_number(tmp_path):
+    from app.order_identification import IdentificationFile, IdentificationPart, SCALE, render_identification
+
+    campus = '教学科研园区' * 20
+    parts = tuple(IdentificationPart(str(i), '1', 'BW', 'SINGLE') for i in range(1, 31))
+    target = tmp_path / 'wrapped-note.pdf'
+    render_identification(target, 'ABCDE', [IdentificationFile('讲义.pdf', parts, 'SIDE')],
+                          30, 0, 'https://print.example.test/', campus_name=campus,
+                          customer_note='分开装袋\n' + '📚' * 12)
+    with pymupdf.open(target) as pdf:
+        first = pdf[0]
+        label, = first.search_for('备注')
+        assert first.search_for('分开装袋')
+        assert first.get_text().replace('\n', '').count('U+1F4DA') == 12
+        assert all(rect.y1 < label.y0 for rect in first.search_for('单面'))
+        assert first.search_for('下次打印')[0].y0 > 945 * SCALE
+        footer = first.get_textbox(pymupdf.Rect(54 * SCALE, 947 * SCALE, 540 * SCALE, 1105 * SCALE))
+        assert '配送地点：' + campus in footer.replace('\n', '')
+        assert first.search_for('1 / 2')[0].x0 > 540 * SCALE
+        assert '备注' not in pdf[1].get_text()
