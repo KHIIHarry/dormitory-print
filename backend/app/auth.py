@@ -1569,6 +1569,19 @@ def admin_guest_access(order_id: str, db=Depends(get_db), actor=Depends(actor_de
 def admin_open_guest_access(order_id: str, db=Depends(get_db), actor=Depends(actor_dep)):
     _require_link_admin(actor)
     order = _guest_order(db, order_id, for_update=True)
+    return _open_guest_access(db, actor, order)
+
+
+@router.get('/customer/orders/{order_id}/guest-access/open', response_model=Envelope[GuestAccessOpenView])
+def customer_open_guest_access(order_id: str, request: Request, db=Depends(get_db), actor=Depends(actor_dep)):
+    """Recover the current link only for the active original checkout device."""
+    order = _guest_order(db, order_id, for_update=True)
+    if not _session_active(_original_guest_session(db, request, order)):
+        raise DomainError('NOT_FOUND', '订单不存在或不可访问', 404)
+    return _open_guest_access(db, actor, order)
+
+
+def _open_guest_access(db, actor: Actor, order: Order):
     _require_guest_order(order)
     grant = current_guest_grant(db, order.id)
     if grant is None:

@@ -47,6 +47,7 @@ import {
   DeviceTask,
   LOCATION_FAILURE_CODES,
   applyConfirmedOrder,
+  assignmentIdFor,
   approvedLocationException,
   canAdminDeliver,
   locationLimits,
@@ -284,7 +285,7 @@ function courierBuildingName(order: Order, buildings: Building[]) {
 
 export function CourierBatch() {
   const { id } = useParams();
-  const { data, role, refresh, toast } = useStore();
+  const { data, role, refresh, toast, setData } = useStore();
   const { staff } = useIdentity();
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
@@ -402,7 +403,25 @@ export function CourierBatch() {
             role={role || "COURIER"}
             limits={locationLimits(data.config)}
             onClose={() => setProofBuilding(null)}
-            onConfirmed={refresh}
+            onConfirmed={(delivered) => {
+              const updates = new Map(delivered.map((row) => [row.id, row]));
+              setData((state) => ({
+                ...state,
+                orders: state.orders.map((row) => {
+                  const next = updates.get(row.id);
+                  return next &&
+                    row.version <= next.version &&
+                    assignmentIdFor(row) === assignmentIdFor(next)
+                    ? { ...row, ...next }
+                    : row;
+                }),
+              }));
+              setProofBuilding(null);
+              toast(`已确认送达 ${delivered.length} 单`);
+              void refresh().catch(() =>
+                toast("已送达，请刷新批次查看最新进度", "warning"),
+              );
+            }}
           />
         </div>
       )}

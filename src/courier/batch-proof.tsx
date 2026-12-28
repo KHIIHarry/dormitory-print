@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Field, Notice, Panel } from "../components/ui";
 import { useIdentity } from "../growth/identity";
-import { DEMO, isUncertainSubmission, mutation, request } from "../lib/api";
-import type { Position, Role } from "../lib/types";
+import {
+  ApiError,
+  DEMO,
+  isUncertainSubmission,
+  mutation,
+  request,
+} from "../lib/api";
+import type { Order, Position, Role } from "../lib/types";
 import {
   DeviceTask,
   LOCATION_FAILURE_CODES,
@@ -20,7 +26,7 @@ import {
 import { DeliveryPhotoPicker, useDeliveryPhotos } from "./delivery-photos";
 import "./batch-proof.css";
 
-type BatchDetail = { batch: CourierBatchView; orders: DeliveryOrderView[] };
+type BatchDetail = { batch: CourierBatchView; orders: Order[] };
 
 type BatchProofProps = {
   batchId: string;
@@ -29,7 +35,7 @@ type BatchProofProps = {
   role: Role;
   limits: LocationLimits;
   onClose: () => void;
-  onConfirmed: () => void | Promise<void>;
+  onConfirmed: (delivered: Order[]) => void;
 };
 
 /**
@@ -61,7 +67,6 @@ export function BatchProof({
   const [adminReason, setAdminReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
-  const [success, setSuccess] = useState("");
   const { staff } = useIdentity();
   const adminCapable = canAdminDeliver(role, staff?.capabilities);
   const submitTask = useRef(new DeviceTask());
@@ -92,7 +97,7 @@ export function BatchProof({
   }, [load]);
 
   const orders = (detail?.orders || []).filter(
-    (order) => order.locationId === buildingId,
+    (order) => order.locationId === buildingId && order.status !== "DELIVERED",
   );
   const blockersFor = (order: DeliveryOrderView) =>
     batchOrderBlockers(order, batchId, buildingId);
@@ -111,7 +116,7 @@ export function BatchProof({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eligibleKey, loading]);
 
-  const chosen = selected || [];
+  const chosen = selected ?? eligibleIds;
   const selectedOrders = orders.filter(
     (order) => chosen.includes(order.id) && !blockersFor(order).length,
   );
@@ -136,7 +141,7 @@ export function BatchProof({
 
   const toggle = (orderId: string, checked: boolean) =>
     setSelected((current) => {
-      const base = current || [];
+      const base = current ?? eligibleIds;
       return checked
         ? Array.from(new Set([...base, orderId]))
         : base.filter((id) => id !== orderId);
@@ -175,7 +180,6 @@ export function BatchProof({
   const submit = async () => {
     if (busy || photoDraft.pending) return;
     setErrors([]);
-    setSuccess("");
     setBusy(true);
     let fresh: BatchDetail;
     try {
@@ -199,9 +203,34 @@ export function BatchProof({
       setErrors(["该批次已重新安排，请重新填写本次送达凭证"]);
       return;
     }
+    // The write may already have committed (e.g. another tab or a lost
+    // response). Match every selected assignment, never the order ID alone.
+    const assignments = new Map(
+      selectedOrders.map((row) => [row.id, assignmentIdFor(row)]),
+    );
+    const confirmedRows = (rows: Order[]) => {
+      if (!assignments.size || assignments.size !== chosen.length) return null;
+      const delivered = rows.filter(
+        (row) =>
+          row.status === "DELIVERED" &&
+          row.batchId === batchId &&
+          assignments.get(row.id) === assignmentIdFor(row),
+      );
+      return new Set(delivered.map((row) => row.id)).size === assignments.size
+        ? delivered
+        : null;
+    };
+    const completed = confirmedRows(fresh.orders);
+    if (completed) {
+      photoDraft.clear();
+      setBusy(false);
+      onConfirmed(completed);
+      return;
+    }
     const freshOrders = fresh.orders.filter(
       (order) =>
         order.locationId === buildingId &&
+        assignments.get(order.id) === assignmentIdFor(order) &&
         batchOrderBlockers(order, batchId, buildingId).length === 0,
     );
     const { payload, errors: validation } = buildBatchProofPayload({
@@ -231,51 +260,65 @@ export function BatchProof({
       setBusy(false);
       return;
     }
+    let delivered: Order[] | null = null;
     try {
-      await mutation(batchProofPath(batchId), payload);
-      let refreshed = false;
-      try {
-        await load();
-        refreshed = true;
-      } catch {
-        /* the 2xx response is authoritative; status will be re-fetched later */
-      }
-      if (!submitTask.current.current(token)) return;
-      setSuccess(
-        refreshed
-          ? "服务端已确认本楼栋批量送达，订单状态已更新"
-          : "服务端已确认批量送达，状态刷新失败，请返回后重新加载",
+      const result = await mutation<{ batchId: string; orders: Order[] }>(
+        batchProofPath(batchId),
+        payload,
       );
-      setSelected([]);
-      photoDraft.clear();
-      setSkipPhoto(false);
-      setPhotoReason("");
-      setNote("");
-      await onConfirmed();
+      if (result?.batchId === batchId && Array.isArray(result.orders))
+        delivered = confirmedRows(result.orders);
+      if (!delivered)
+        throw new ApiError("INVALID_RESPONSE", "送达结果待核实", 200);
     } catch (error) {
       if (!submitTask.current.current(token)) return;
       const uncertain = isUncertainSubmission(error);
-      const issues = [submissionErrorText(error)];
-      if (uncertain)
-        issues.push("网络中断，提交结果未知；未重复提交，请核对订单实际状态");
-      else issues.push("本次批量提交未生效，所有订单保持原状态");
+      let latest: BatchDetail | undefined;
       try {
-        await load();
-        issues.push("已重新获取订单状态，请核对后再决定是否提交");
+        latest = await load();
+        if (latest.batch.id === batchId)
+          delivered = confirmedRows(latest.orders);
       } catch {
-        issues.push("状态刷新失败，请返回批次页重新加载");
+        // A failed read cannot establish whether the write was committed.
       }
-      setErrors(issues);
+      if (!delivered && submitTask.current.current(token)) {
+        const issues = [submissionErrorText(error)];
+        if (uncertain) issues.push("提交结果待核实，请刷新确认，避免重复提交");
+        else if (
+          latest &&
+          payload.items.every((item) =>
+            latest.orders.some(
+              (row) =>
+                row.id === item.orderId &&
+                assignmentIdFor(row) === item.deliveryAssignmentId &&
+                row.version === item.expectedVersion &&
+                row.status === "DELIVERING",
+            ),
+          )
+        )
+          issues.push("本次批量提交未生效，所有订单保持原状态");
+        else
+          issues.push(
+            latest ? "订单状态已变化，请重新核对" : "请刷新核对订单状态",
+          );
+        setErrors(issues);
+      }
     } finally {
-      submitTask.current.finish(token);
-      setBusy(false);
+      if (submitTask.current.finish(token)) {
+        setBusy(false);
+        if (delivered) {
+          photoDraft.clear();
+          onConfirmed(delivered);
+        }
+      }
     }
   };
 
   return (
     <Panel className="batch-proof" title={`${buildingName} · 批量送达`}>
       <p className="batch-proof-hint">
-        勾选同一批次、同一楼栋的订单，现场拍摄 1–5 张共享交付照片。所有订单核对通过后一起确认送达。
+        勾选同一批次、同一楼栋的订单，现场拍摄 1–5
+        张共享交付照片。所有订单核对通过后一起确认送达。
       </p>
       {loading ? (
         <p className="batch-proof-muted">正在获取最新订单状态…</p>
@@ -302,6 +345,11 @@ export function BatchProof({
       {!loading && !loadError && !orders.length ? (
         <p className="batch-proof-muted">本楼栋暂无可交付订单。</p>
       ) : null}
+      {!orders.length && errors.length > 0 && (
+        <Notice type="warning" reveal>
+          {errors.join("。")}
+        </Notice>
+      )}
       {orders.length ? (
         <>
           <ul className="batch-proof-orders">
@@ -473,7 +521,6 @@ export function BatchProof({
               </ul>
             </Notice>
           ) : null}
-          {success ? <Notice>{success}</Notice> : null}
           <div className="button-row batch-proof-actions">
             <Button
               onClick={() => void submit()}

@@ -11,6 +11,7 @@ import { useIdentity } from "../growth/identity";
 import { canOrderAction, effectiveOrderAccess } from "../growth/order-security";
 import {
   guestAccessPath,
+  guestOrderLink,
   ownsAccountOrder,
   type CustomerGuestAccess,
 } from "./guest-order-policy";
@@ -19,7 +20,7 @@ import { PickupLocationPanel } from "./pickup-location";
 import { growthRequest } from "../growth/client";
 import { DocPreview } from "../components/doc-preview";
 import type { PrintFile } from "../lib/types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Link,
   useNavigate,
@@ -120,45 +121,61 @@ function OrderContactCopy({
       : "请核对线下付款",
     "",
   ];
+  const website =
+    data.config.officialWebsiteUrl ||
+    new URL("/u/", window.location.origin).href;
   const guestMessage = (link?: string) =>
     [
       ...orderLines,
       "游客订单",
-      ...(link ? [`订单访问链接：${link}`] : []),
+      link ? `订单访问链接：${link}` : `网站访问链接：${website}`,
     ].join("\n");
+  // CopyButton also uses text on failed preparation. Never fall back to an
+  // unverified private link when the status request fails.
   const text = accountOrder
     ? [
         ...orderLines,
         "用户账号订单",
         "请登录账号查看订单详情",
-        `网站访问链接：${data.config.officialWebsiteUrl || new URL("/u/", window.location.origin).href}`,
+        `网站访问链接：${website}`,
       ].join("\n")
-    : guestMessage(guestLink);
-  const prepareGuestMessage =
-    !accountOrder && guestLink
-      ? async () => {
-          const access = await growthRequest<CustomerGuestAccess>(
-            guestAccessPath(order.id),
-          );
-          const saved = savedAccessLinks[order.id];
-          const valid =
-            access.status === "ACTIVE" &&
-            Number.isInteger(access.version) &&
-            access.version >= 1 &&
-            !!saved &&
-            saved.url === guestLink &&
-            (saved.version === undefined || saved.version === access.version) &&
-            !!access.expiresAt &&
-            Number.isFinite(Date.parse(access.serverNow)) &&
-            Date.parse(access.expiresAt) > Date.parse(access.serverNow);
-          return guestMessage(valid ? guestLink : undefined);
-        }
-      : undefined;
+    : guestMessage();
+  const prepareGuestMessage = async () => {
+    const path = guestAccessPath(order.id);
+    if (guestLink) {
+      const access = await growthRequest<CustomerGuestAccess>(path);
+      const saved = savedAccessLinks[order.id];
+      if (
+        access.status !== "ACTIVE" ||
+        !access.expiresAt ||
+        !Number.isInteger(access.version) ||
+        access.version < 1 ||
+        !(Date.parse(access.expiresAt) > Date.parse(access.serverNow))
+      )
+        return text;
+      if (
+        saved?.url === guestLink &&
+        (saved.version === undefined || saved.version === access.version)
+      )
+        return guestMessage(guestLink);
+    }
+    // A new tab may still own the checkout cookie but have no sessionStorage.
+    // Only the original guest device may recover the current, unexpired link.
+    if (order.accessKind !== "GUEST_OWNER" && !DEMO) return text;
+    const current = await growthRequest<{
+      orderId: string;
+      accessToken: string;
+    }>(`${path}/open`);
+    if (current.orderId !== order.id || !current.accessToken) return text;
+    return guestMessage(
+      guestOrderLink(window.location.origin, order.id, current.accessToken),
+    );
+  };
   return (
     <CopyButton
       key={accountOrder ? "account" : guestLink ? "guest-link" : "guest"}
       text={text}
-      prepareText={prepareGuestMessage}
+      prepareText={accountOrder ? undefined : prepareGuestMessage}
       label="复制联系文案"
       iconOnly
       disabled={accountOrder && !DEMO && !config?.hasData && !config?.error}
@@ -183,6 +200,21 @@ export function OrderList() {
   const listedOrders = data.orders.filter(
     (order) => order.accessKind !== "ORDER_GRANT",
   );
+  const statusTabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const strip = statusTabs.current;
+    const active = strip?.querySelector("button.active");
+    if (!strip || !active) return;
+    const reveal = () => {
+      const tab = active.getBoundingClientRect();
+      const bounds = strip.getBoundingClientRect();
+      if (tab.left < bounds.left || tab.right > bounds.right)
+        strip.scrollLeft += tab.left - bounds.left - (bounds.width - tab.width) / 2;
+    };
+    reveal();
+    window.addEventListener("resize", reveal);
+    return () => window.removeEventListener("resize", reveal);
+  }, [status, listedOrders.length]);
   const orders = listedOrders.filter(
     (o) =>
       (!status || displayOrderStatus(o) === status) &&
@@ -208,10 +240,11 @@ export function OrderList() {
         }
       />
       <div className="order-list-toolbar">
-        <div className="tabs">
+        <div className="tabs" ref={statusTabs} role="group" aria-label="订单状态">
           {statusFilters.map(([label, s]) => (
             <button
               key={s}
+              aria-pressed={s === status}
               className={s === status ? "active" : ""}
               onClick={() => setParams(s ? { status: s } : {})}
             >

@@ -70,6 +70,8 @@ type CourierState = {
   publicationWithdrawnAt?: string;
   orders: Record<string, unknown>[];
   batchProofStatus: number;
+  loseBatchResponse?: boolean;
+  rejectRefresh?: boolean;
   singleProofStatus: number;
   batches?: Record<string, unknown>[];
   batchUnavailable?: boolean;
@@ -302,6 +304,9 @@ async function installApi(page: Page, state: CourierState) {
         (item) => (!date || item.date === date) && (!status || item.status === status),
       ) });
     }
+    if (path === "/courier/batches/batch-1" && method === "GET" &&
+        state.rejectRefresh && state.orders.every(order => order.status === "DELIVERED"))
+      return json(route, {code:"REFRESH_FAILED",message:"批次暂时无法刷新"}, 503);
     if (path === "/courier/batches/batch-1" && method === "GET")
       return state.batchUnavailable ? json(route, { code: "NOT_FOUND", message: "批次不存在或不可访问" }, 404) : json(route, {
         batch: batch(state),
@@ -359,6 +364,7 @@ async function installApi(page: Page, state: CourierState) {
         },
         allowedActions: [],
       }));
+      if (state.loseBatchResponse) return route.abort("failed");
       return json(route, {
         batchId: "batch-1",
         proofs: state.orders.map((order) => ({
@@ -930,6 +936,85 @@ test("closing during authorization releases a late camera stream and unsupported
   expect(state.calls.some((call) => call.path === "/assets")).toBe(false);
 });
 
+test("a confirmed batch survives a failed background refresh", async ({
+  page,
+}) => {
+  const state = initialState();
+  state.rejectRefresh = true;
+  await boot(page, state);
+  await page.getByRole("button", { name: "批量送达本楼栋" }).click();
+  await page.getByText("本次无法拍照，填写免拍照原因").click();
+  await page.getByLabel("免拍照原因（必填，客户可见）").fill("已当面交付");
+  await page.getByRole("button", { name: "获取当前位置" }).click();
+  await page.getByRole("button", { name: "确认批量送达（2 单）" }).click();
+  await expect(page.getByText("批次暂时无法刷新")).toBeVisible();
+  await expect(
+    page.locator(".courier-order").filter({ hasText: "已送达" }),
+  ).toHaveCount(2);
+  await expect(page.locator(".batch-proof")).toHaveCount(0);
+});
+
+test("a batch already delivered before submit needs no second write", async ({
+  page,
+}) => {
+  const state = initialState();
+  await boot(page, state);
+  await page.getByRole("button", { name: "批量送达本楼栋" }).click();
+  const submit = page.getByRole("button", { name: "确认批量送达（2 单）" });
+  await expect(submit).toBeEnabled();
+  state.orders = [
+    courierOrder("ORD-1", "asg-1", "DELIVERED"),
+    courierOrder("ORD-2", "asg-2", "DELIVERED"),
+  ];
+  await submit.click();
+  await expect(
+    page.locator(".courier-order").filter({ hasText: "已送达" }),
+  ).toHaveCount(2);
+  await expect(page.locator(".batch-proof")).toHaveCount(0);
+  expect(
+    state.calls.some((c) => c.path.endsWith("/delivery-proofs/batch")),
+  ).toBe(false);
+});
+
+for (const lost of [false, true]) {
+  test(`batch proof resolves delivered rows without false blockers (lost reply: ${lost})`, async ({
+    page,
+  }, info) => {
+    const state = initialState();
+    state.loseBatchResponse = lost;
+    await boot(page, state);
+    await page.getByRole("button", { name: "批量送达本楼栋" }).click();
+    await page.getByText("本次无法拍照，填写免拍照原因").click();
+    await page.getByLabel("免拍照原因（必填，客户可见）").fill("已当面交付");
+    await page.getByRole("button", { name: "获取当前位置" }).click();
+    await page.getByRole("button", { name: "确认批量送达（2 单）" }).click();
+    await expect(
+      page.locator(".courier-order").filter({ hasText: "已送达" }),
+    ).toHaveCount(2);
+    await expect(page.locator(".batch-proof")).toHaveCount(0);
+    await expect(
+      page.getByText(/尚未开始配送|整批未提交|提交结果未知/),
+    ).toHaveCount(0);
+    expect(
+      state.calls.filter((c) => c.path.endsWith("/delivery-proofs/batch")),
+    ).toHaveLength(1);
+    if (!lost) {
+      for (const width of [320, 375, 390, 430, 768, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth + 1,
+          ),
+        ).toBeTruthy();
+        await page.screenshot({
+          path: info.outputPath(`delivered-${width}.png`),
+          scale: "css",
+        });
+      }
+    }
+  });
+}
+
 test("submits five shared photos in one atomic batch request with per-order assignment ids", async ({
   page,
 }) => {
@@ -956,7 +1041,7 @@ test("submits five shared photos in one atomic batch request with per-order assi
 
   await page.getByRole("button", { name: "确认批量送达（2 单）" }).click();
   await expect(
-    page.getByText("服务端已确认本楼栋批量送达，订单状态已更新"),
+    page.getByText("已确认送达 2 单"),
   ).toBeVisible();
 
   const proofs = state.calls.filter(
@@ -1106,7 +1191,7 @@ test("batch approval comes from the server, never from a self-asserted checkbox"
   await expect(page.getByAltText("批量交付照片预览")).toBeVisible();
   await page.getByRole("button", { name: "确认批量送达（1 单）" }).click();
   await expect(
-    page.getByText("服务端已确认本楼栋批量送达，订单状态已更新"),
+    page.getByText("已确认送达 1 单"),
   ).toBeVisible();
 
   const proofs = state.calls.filter(

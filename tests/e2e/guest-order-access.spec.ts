@@ -141,7 +141,7 @@ test("guest contact copy includes only the current link and switches after accou
     (window as any).guestFixture.guestAccessVersion = 2;
   });
   await copy.click();
-  await expect.poll(copied).toMatch(/\n\n游客订单$/);
+  await expect.poll(copied).toMatch(/\n\n游客订单\n网站访问链接：https?:\/\/[^#]+$/);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page.getByRole("button", { name: "复制专属链接" })).toHaveCount(
     0,

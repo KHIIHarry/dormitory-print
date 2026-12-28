@@ -439,6 +439,13 @@ const readScopes = ["ORDER_VIEW", "FINAL_PDF_PREVIEW", "DELIVERY_PROOF_VIEW"];
 function currentGuestLink(orderId: string) {
   return db.links.find(link => link.orderId === orderId && !link.revokedAt);
 }
+function openGuestLink(orderId: string) {
+  const link = currentGuestLink(orderId);
+  if (!link || !validLink(link.id)) fail("游客订单链接已到期", "ORDER_GRANT_EXPIRED", 410);
+  const credential = [...db.tokens.values()].find(value => value.grantId === link!.id);
+  if (!credential) fail("请重置链接", "GUEST_LINK_RESET_REQUIRED", 409);
+  return { orderId, accessToken: credential!.token };
+}
 function guestAccessView(orderId: string) {
   const root = currentGuestLink(orderId) || [...db.links].reverse().find(link => link.orderId === orderId);
   const order = db.orders.get(orderId);
@@ -1329,11 +1336,7 @@ export async function demoRequest(
     if (order.ownerAccountId) fail("订单已关联账号", "ORDER_ALREADY_OWNED", 409);
     if (!write && adminGuest[3] !== "open") return guestAccessView(orderId);
     if (adminGuest[3] === "open") {
-      const link = currentGuestLink(orderId);
-      if (!link || !validLink(link.id)) fail("游客订单链接已到期", "ORDER_GRANT_EXPIRED", 410);
-      const credential = [...db.tokens.values()].find(value => value.grantId === link!.id);
-      if (!credential) fail("请重置链接", "GUEST_LINK_RESET_REQUIRED", 409);
-      return { orderId, accessToken: credential!.token };
+      return openGuestLink(orderId);
     }
     if (body.expectedVersion !== (db.guestVersions.get(orderId) ?? 1)) fail("链接状态已变化", "VERSION_CONFLICT", 409);
     if (typeof body.reason !== "string" || !body.reason.trim()) fail("请填写原因");
@@ -1353,10 +1356,15 @@ export async function demoRequest(
     closeGuestAccess(orderId);
     return adminGuest[2] === "guest-owner" ? { orderId, ownerAccountId: order.ownerAccountId } : guestAccessView(orderId);
   }
-  const guestOrder = path.match(/^\/customer\/orders\/([^/]+)\/(guest-access|claim)$/);
+  const guestOrder = path.match(/^\/customer\/orders\/([^/]+)\/(guest-access(?:\/open)?|claim)$/);
   if (guestOrder) {
     const orderId = guestOrder[1];
     const order = db.orders.get(orderId) || fail("订单不存在", "NOT_FOUND", 404);
+    if (guestOrder[2] === "guest-access/open") {
+      if (order.ownerAccountId || order.ownerPrincipalId !== db.guestPrincipalId)
+        fail("订单不存在或不可访问", "NOT_FOUND", 404);
+      return openGuestLink(orderId);
+    }
     if (guestOrder[2] === "guest-access") {
       if (order!.ownerPrincipalId !== db.guestPrincipalId && db.access?.orderId !== orderId)
         fail("订单不存在或不可访问", "NOT_FOUND", 404);

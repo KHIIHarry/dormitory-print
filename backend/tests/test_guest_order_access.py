@@ -91,6 +91,7 @@ def test_exact_guest_link_expiry(db, app, admin_client, monkeypatch):
     assert expired.status_code == 410, expired.text
     assert expired.json()['error']['code'] == 'ORDER_GRANT_EXPIRED'
     view = api(guest, f'/customer/orders/{order.id}/guest-access', method='GET').json()['data']
+    assert api(guest, f'/customer/orders/{order.id}/guest-access/open', method='GET').status_code == 410
     assert view['status'] == 'EXPIRED'
     assert view['canClaimOnDevice'] is False
 
@@ -111,6 +112,7 @@ def test_claim_keeps_other_guest_order_and_checkout_snapshot(db, app, admin_clie
     assert claimed.json()['data'] == {'orderId': order.id, 'ownerAccountId': account.id}
     assert api(guest, f'/customer/orders/{order.id}/claim', {'confirm': True}).status_code == 200
     db.expire_all()
+    assert api(guest, f'/customer/orders/{order.id}/guest-access/open', method='GET').status_code == 409
     assert db.get(Order, order.id).owner_account_id == account.id
     assert db.get(Order, order.id).checkout_account_id is None
     assert db.get(Order, other.id).owner_account_id is None
@@ -370,3 +372,27 @@ def test_link_view_does_not_add_order_to_account_list(db, app, admin_client, cus
     listing = original.get('/api/v1/customer/orders')
     assert [item['id'] for item in listing.json()['data']['items']] == [order.id]
     assert db.scalar(select(func.count()).select_from(AccessGrant)) == grant_count
+
+
+@pytest.mark.parametrize('note', ['', '请放在一楼取件架'])
+def test_original_guest_recovers_current_link_only_while_authorized(db, app, admin_client, note):
+    from app.auth import issue_order_grant
+    guest, order = guest_order(db, app)
+    order.customer_note = note
+    _, token = issue_order_grant(db, order, order.principal_id)
+    db.commit()
+    path = f'/customer/orders/{order.id}/guest-access/open'
+    response = api(guest, path, method='GET')
+    assert response.status_code == 200, response.text
+    assert response.json()['data'] == {'orderId': order.id, 'accessToken': token}
+    assert 'accessToken' not in api(guest, path[:-5], method='GET').json()['data']
+    other = new_client(app)
+    assert api(other, path, method='GET').status_code == 404
+    assert exchange(other, order, token).status_code == 200
+    assert api(other, path, method='GET').status_code == 404
+    assert reset(admin_client, order).status_code == 200
+    renewed = api(guest, path, method='GET').json()['data']['accessToken']
+    assert renewed == open_token(admin_client, order) != token
+    assert api(admin_client, f'/admin/orders/{order.id}/guest-access/close', {
+        'expectedVersion': 2, 'reason': '关闭链接'}).status_code == 200
+    assert api(guest, path, method='GET').status_code == 410

@@ -39978,6 +39978,56 @@
         "summary": "Customer Guest Access"
       }
     },
+    "/customer/orders/{order_id}/guest-access/open": {
+      "get": {
+        "description": "Recover the current link only for the active original checkout device.",
+        "operationId": "customer_open_guest_access_api_v1_customer_orders__order_id__guest_access_open_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_GuestAccessOpenView_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Customer Open Guest Access"
+      }
+    },
     "/customer/referrals": {
       "get": {
         "operationId": "customer_referrals_api_v1_customer_referrals_get",

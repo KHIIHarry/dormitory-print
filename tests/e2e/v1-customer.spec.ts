@@ -869,6 +869,49 @@ const guestOrderFixture = () =>
     allowedActions: ["ORDER_VIEW"],
   });
 
+for (const customerNote of ["", "请放在一楼取件架"]) {
+  test(`contact copy recovers an active guest link in a new tab (note: ${!!customerNote})`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            (window as any).guestCopiedText = text;
+          },
+        },
+      });
+    });
+    await installApi(page, {
+      guest: true,
+      order: { ...guestOrderFixture(), customerNote },
+    });
+    const token = "t".repeat(64);
+    await page.route(
+      "**/api/v1/customer/orders/ORD-1/guest-access/open",
+      (route) =>
+        route.fulfill({
+          json: {
+            data: { orderId: "ORD-1", accessToken: token },
+            requestId: "copy",
+          },
+        }),
+    );
+    await page.goto(appUrl("/u/orders/ORD-1/contact"));
+    await page.getByRole("button", { name: "复制联系文案" }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as any).guestCopiedText))
+      .toContain(
+        `订单访问链接：${new URL(page.url()).origin}/u/order-link?orderId=ORD-1#token=${token}`,
+      );
+    if (customerNote)
+      expect(
+        await page.evaluate(() => (window as any).guestCopiedText),
+      ).not.toContain(customerNote);
+  });
+}
+
 test("a guest link saved at exchange survives reload and is copied with its token", async ({
   page,
 }) => {
@@ -998,7 +1041,7 @@ test("a reset guest link is not copied and the guest label stays", async ({
     .not.toContain("订单访问链接");
   expect(
     await page.evaluate(() => (window as any).guestCopiedText as string),
-  ).toMatch(/\n\n游客订单$/);
+  ).toMatch(/\n\n游客订单\n网站访问链接：https?:\/\/[^#]+$/);
 });
 
 test("a newly issued link after reset can be copied with its own version", async ({
@@ -3290,4 +3333,60 @@ test("admin customer notes are visible beside the pickup code and above producti
   await page.goto(appUrl("/manage/orders/ORD-2"));
   await expect(page.locator(".admin-detail-banner")).toContainText(second.note);
   await expect(card).toHaveCount(0);
+});
+
+test("customer order tabs fit the label and count and keep the selected status visible", async ({
+  page,
+}, info) => {
+  await installApi(page);
+  let count = 0;
+  await page.route("**/api/v1/customer/orders", (route) =>
+    route.fulfill({
+      json: envelope({
+        items: Array.from({ length: count }, (_, i) =>
+          orderFixture({ id: "order-" + i, files: [] }),
+        ),
+      }),
+    }),
+  );
+  const toolbar = page.locator(".order-list-toolbar");
+  const tabs = toolbar.locator(".tabs");
+  for (count of [0, 100]) {
+    await page.goto(appUrl("/u/orders"));
+    await expect(tabs.locator("b")).toHaveText(String(count));
+    for (const width of [320, 375, 390, 430, 768, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      const metrics = await tabs.evaluate((el) => {
+        const buttons = [...el.querySelectorAll("button")];
+        const first = buttons[0].getBoundingClientRect();
+        const badge = el.querySelector("b")!.getBoundingClientRect();
+        const second = buttons[1].getBoundingClientRect();
+        return {
+          fits: buttons.every(
+            (button) =>
+              button.scrollWidth <= button.clientWidth + 1 &&
+              button.offsetWidth >= 44 &&
+              button.offsetHeight >= 44,
+          ),
+          inside: badge.right <= first.right + 1 && badge.left > first.left,
+          gap: second.left - badge.right,
+          pageOverflow: document.documentElement.scrollWidth - innerWidth,
+        };
+      });
+      expect(metrics, width + "px").toMatchObject({ fits: true, inside: true });
+      expect(metrics.gap).toBeGreaterThanOrEqual(8);
+      expect(metrics.pageOverflow).toBeLessThanOrEqual(1);
+      await toolbar.screenshot({
+        path: info.outputPath(`order-tabs-${count}-${width}.png`),
+        scale: "css",
+      });
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(appUrl("/u/orders?status=PICKED_UP"));
+  const last = tabs.getByRole("button", { name: "已领取" });
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await tabs.getByRole("button", { name: "待确认" }).click();
+  await expect(tabs.locator(".active")).toHaveText("待确认");
+  await expect(tabs.locator(".active")).toBeInViewport({ ratio: 1 });
 });
