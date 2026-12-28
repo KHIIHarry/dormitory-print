@@ -547,8 +547,29 @@ def _delivery_work_rank(assignment: DeliveryAssignment, order: Order) -> int:
     return work_rank(finished, order_priority(order))
 
 
-def _batch_work_rank(batch: dict) -> int:
-    return work_rank(batch['status'] in FINISHED_BATCH_STATUSES, batch['hasPriorityOrders'])
+def _finish_time(value: str | None, fallback: datetime) -> datetime:
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            if parsed.tzinfo is not None:
+                return parsed
+        except ValueError:
+            pass
+    return fallback
+
+
+def _delivery_work_key(assignment: DeliveryAssignment, order: Order) -> tuple[int, float]:
+    rank = _delivery_work_rank(assignment, order)
+    if rank != 2:
+        return rank, 0
+    delivered_at = (assignment.data or {}).get('deliveredAt') or (order.data or {}).get('deliveredAt')
+    return rank, -_finish_time(delivered_at, assignment.updated_at).timestamp()
+
+
+def _batch_work_key(batch: dict) -> tuple[int, float]:
+    finished = batch['status'] in FINISHED_BATCH_STATUSES
+    rank = work_rank(finished, batch['hasPriorityOrders'])
+    return rank, -datetime.fromisoformat(batch['completedAt']).timestamp() if finished else 0
 
 
 def _batch_view(db, batch: DeliveryBatch, *, courier_tasks: list[tuple[DeliveryAssignment, Order]] | None = None) -> dict:
@@ -615,6 +636,9 @@ def _batch_view(db, batch: DeliveryBatch, *, courier_tasks: list[tuple[DeliveryA
         'time': to_shanghai_window(batch.starts_at, batch.ends_at),
         'startsAt': batch.starts_at.isoformat(),
         'endsAt': batch.ends_at.isoformat(),
+        # Exception resolution and rework can close a batch without a final proof.
+        'completedAt': (_finish_time(data.get('completedAt') or data.get('endedAt'), batch.updated_at).isoformat()
+                        if batch.status in FINISHED_BATCH_STATUSES else None),
         'slotId': slot_id,
         'slotName': slot_name,
         'campusId': batch.campus_id,
@@ -1671,7 +1695,7 @@ def admin_batches(status: str | None = None, courier_id: str | None = None,
     if date:
         batches = [batch for batch in batches if to_shanghai_date(batch.starts_at) == date]
     views = [_batch_view(db, batch) for batch in batches]
-    return ok({'items': sorted(views, key=_batch_work_rank)})
+    return ok({'items': sorted(views, key=_batch_work_key)})
 
 
 @router.get('/admin/batches/{batch_id}', response_model=Envelope[BatchView])
@@ -3069,7 +3093,7 @@ def courier_batches(date: date_type | None = None, status: CourierBatchStatus | 
     for batch, assignment, order in db.execute(query.order_by(DeliveryBatch.starts_at, DeliveryBatch.id, Order.id)):
         batches.setdefault(batch.id, (batch, []))[1].append((assignment, order))
     views = [_batch_view(db, batch, courier_tasks=tasks) for batch, tasks in batches.values()]
-    return ok({'items': sorted(views, key=_batch_work_rank)})
+    return ok({'items': sorted(views, key=_batch_work_key)})
 
 
 @router.get('/courier/batches/{batch_id}', response_model=Envelope[CourierBatchDetailView],
@@ -3081,7 +3105,7 @@ def courier_batch(batch_id: str, db=Depends(get_db), actor: Actor = Depends(acto
         raise DomainError('NOT_FOUND', '批次不存在或不可访问', 404)
     batch = rows[0][0]
     tasks = [(assignment, order) for _, assignment, order in rows]
-    tasks.sort(key=lambda item: _delivery_work_rank(*item))
+    tasks.sort(key=lambda item: _delivery_work_key(*item))
     return ok({'batch': _batch_view(db, batch, courier_tasks=tasks),
                'orders': [delivery_order_view(db, order, actor, assignment=assignment)
                           for assignment, order in tasks]})

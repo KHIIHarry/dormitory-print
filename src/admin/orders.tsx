@@ -45,7 +45,7 @@ import {
   StickyNote,
   Truck,
 } from "lucide-react";
-import { ADMIN, useStore } from "../lib/store";
+import { ADMIN, DEMO, useStore } from "../lib/store";
 import { money } from "../lib/api";
 import {
   campusOfOrder,
@@ -785,7 +785,7 @@ export function AdminOrderDetail() {
             title="打印文件与任务"
             files={order.files}
             action={
-              <Link className="text-link" to={`${ADMIN}/print?order=${id}`}>
+              <Link className="text-link" to={`${ADMIN}/print?order=${encodeURIComponent(order.id)}`}>
                 去打印中心
                 <ArrowRight size={15} />
               </Link>
@@ -814,7 +814,9 @@ export function AdminOrderDetail() {
                     </div>
                     <Link
                       className="text-link"
-                      to={`${ADMIN}/print/${f.id}?segment=${s.id}`}
+                      to={DEMO
+                        ? `${ADMIN}/print/${f.id}?segment=${s.id}`
+                        : `${ADMIN}/print/${encodeURIComponent(s.id)}`}
                     >
                       查看任务
                       <ChevronRight size={14} />

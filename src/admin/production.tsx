@@ -1151,6 +1151,10 @@ function ServerPrintCenter() {
   const { data, toast, resources } = useStore();
   const [params] = useSearchParams();
   const selectedOrderId = params.get("order");
+  // Scroll once when the requested card mounts, without moving it up the work queue.
+  const revealOrder = useCallback((button: HTMLButtonElement | null) => {
+    button?.scrollIntoView({ block: "center" });
+  }, []);
   const [opened, setOpened] = useState(
     () => new Set(selectedOrderId ? [selectedOrderId] : []),
   );
@@ -1426,6 +1430,7 @@ function ServerPrintCenter() {
                 type="button"
                 aria-label={`${order.code} ${expanded ? "收起" : "展开"}打印任务`}
                 className="print-order-toggle"
+                ref={order.id === selectedOrderId ? revealOrder : undefined}
                 aria-expanded={expanded}
                 onClick={() => {
                   setOpened((current) => {
@@ -1574,7 +1579,10 @@ function preparePrintPdfNavigation() {
 }
 
 function ServerPrintTask() {
-  const { id } = useParams();
+  const { id: pathId } = useParams();
+  const [params] = useSearchParams();
+  // Older order detail links carried the task ID in ?segment= and the file ID in the path.
+  const id = params.get("segment") || pathId;
   const { data: storeData, refresh, toast } = useStore();
   const taskState = useRemote<PrintTaskView>(
     id ? `/admin/print-tasks/${encodeURIComponent(id)}` : null,
@@ -1648,7 +1656,15 @@ function ServerPrintTask() {
       </Panel>
     );
   if (taskState.error)
-    return <ResourceState loading={false} error={taskState.error} reload={taskState.reload} />;
+    return (
+      <>
+        <Link className="back-link print-task-back-link" to={`${ADMIN}/print`}>
+          <ArrowLeft size={16} />
+          返回打印中心
+        </Link>
+        <ResourceState loading={false} error={taskState.error} reload={taskState.reload} />
+      </>
+    );
   if (!task)
     return (
       <Empty

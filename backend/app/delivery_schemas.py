@@ -781,6 +781,7 @@ class SlotSealResultView(DTO):
 
 class BatchView(DTO):
     id: str
+    completed_at: datetime | None = None
     name: str
     date: str
     time: str

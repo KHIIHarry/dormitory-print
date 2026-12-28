@@ -1,4 +1,4 @@
-import { batchWorkRank, deliveryOrderWorkRank } from "../lib/work-queue";
+import { compareDeliveryBatches, compareDeliveryOrders, deliveryOrderWorkRank } from "../lib/work-queue";
 import { formatDisplayTime } from "../lib/display-format";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -109,7 +109,7 @@ export function CourierHome() {
           hasCourierTasks(batch) &&
           batch.date === date &&
           (!status || batch.status === status),
-      ).sort((a, b) => batchWorkRank(a, data.orders) - batchWorkRank(b, data.orders))
+      ).sort(compareDeliveryBatches(data.orders))
     : [];
   const orderCount = batches.reduce(
     (total, batch) => total + batch.orderIds.length,
@@ -305,13 +305,17 @@ export function CourierBatch() {
   const adminCapable = canAdminDeliver(role, staff?.capabilities);
   const mayDeliver = role !== "ADMIN" || adminCapable;
   const orders = data.orders.filter((o) => batch.orderIds.includes(o.id))
-    .sort((a, b) => deliveryOrderWorkRank(a) - deliveryOrderWorkRank(b));
+    .sort(compareDeliveryOrders);
   const groups = new Map<string, { buildingId: string; orders: Order[]; showProof: boolean }>();
   const activeBuildings = new Set<string>();
+  let lastFinishedGroup = "";
   for (const order of orders) {
     const rank = deliveryOrderWorkRank(order);
     const buildingId = order.locationId;
-    const key = `${rank}:${buildingId}`;
+    // Only merge adjacent historical rows so revisiting a building preserves chronology.
+    if (rank === 2 && groups.get(lastFinishedGroup)?.buildingId !== buildingId)
+      lastFinishedGroup = `finished:${order.id}`;
+    const key = rank === 2 ? lastFinishedGroup : `${rank}:${buildingId}`;
     const existing = groups.get(key);
     if (existing) {
       existing.orders.push(order);

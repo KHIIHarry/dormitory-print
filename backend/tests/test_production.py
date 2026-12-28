@@ -1685,6 +1685,12 @@ def test_multiple_segment_tasks_for_one_file_aggregate_print_status(db):
     )
     db.add(extra_task)
     db.commit()
+    with pytest.raises(DomainError) as ambiguous:
+        production.get_print_task(same_file.id, db=db, actor=seed.actor)
+    assert (ambiguous.value.status, ambiguous.value.code) == (409, 'AMBIGUOUS_PRINT_TASK')
+    for task in (seed.tasks[0], extra_task):
+        detail = production.get_print_task(task.id, db=db, actor=seed.actor)['data']
+        assert (detail['fileId'], detail['id']) == (same_file.id, task.id)
     _attempt_and_complete(db, seed, seed.tasks[0])
     order = _fresh(db, seed.order)
     view = production.order_production_view(db, order)

@@ -65,7 +65,7 @@ type Call = {
 
 type CourierState = {
   calls: Call[];
-  batchStatus: "PUBLISHED" | "DELIVERING";
+  batchStatus: "PUBLISHED" | "DELIVERING" | "COMPLETED";
   batchVersion: number;
   publicationWithdrawnAt?: string;
   orders: Record<string, unknown>[];
@@ -1627,5 +1627,37 @@ test("landscape delivery photos rotate the uploaded JPEG in both directions and 
     }, count);
     expect([result.width, result.height]).toEqual([960, 540]);
     expect(result.contrast * (direction === "right" || direction === "manual" ? 1 : -1)).toBeGreaterThan(35);
+  }
+});
+
+test("配送历史按实际结束时间倒序，跨楼栋不打乱先后", async ({ page }, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-30T16:30:00Z"));
+  const state = initialState("DELIVERING");
+  state.batchStatus = "COMPLETED";
+  state.batchOrderIds = ["ORD-1", "ORD-2", "ORD-3"];
+  const current = { ...batch(state), date: "2026-10-31" };
+  state.batches = [
+    { ...current, id: "older", name: "先结束批次", completedAt: "2026-10-31T00:10:00+08:00" },
+    { ...current, name: "刚结束批次", completedAt: "2026-10-30T16:20:00Z" },
+  ];
+  state.orders = [1, 2, 3].map((n) => {
+    const order = courierOrder("ORD-" + n, "asg-" + n, "DELIVERED", {
+      pickupCode: "END0" + n, locationId: n === 2 ? "B2" : "B1",
+      locationName: n === 2 ? "知行苑 2 栋" : "知行苑 1 栋",
+    });
+    order.assignment.deliveredAt = "2026-10-31T00:1" + n + ":00+08:00";
+    return order;
+  });
+  await installApi(page, state);
+  await page.goto(appUrl("/courier/"));
+  const links = page.locator('a[href^="/courier/batches/"]');
+  await expect(links.first()).toContainText("刚结束批次");
+  await links.first().click();
+  await expect(page.locator("a.courier-order")).toHaveText([/END03/, /END02/, /END01/]);
+  await expect(page.getByRole("button", { name: "批量送达本楼栋" })).toHaveCount(0);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    await page.screenshot({ path: info.outputPath("delivery-history-" + width + ".png") });
   }
 });

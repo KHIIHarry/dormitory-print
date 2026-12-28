@@ -1,5 +1,5 @@
 import { hasCourierRole } from "../lib/staff-roles";
-import { batchWorkRank, deliveryOrderWorkRank } from "../lib/work-queue";
+import { compareDeliveryBatches, compareDeliveryOrders } from "../lib/work-queue";
 import { OrderPickupCode, adminPickupOf } from "./order-pickup-code";
 import { formatDisplayTime } from "../lib/display-format";
 import { slotBlockParts } from "../v1/customer";
@@ -166,7 +166,7 @@ export function Batches() {
         (batch.campusId
           ? batch.campusId === campus
           : batchCampuses(batch).some((item) => item.id === campus))),
-  ).sort((a, b) => batchWorkRank(a, data.orders) - batchWorkRank(b, data.orders));
+  ).sort(compareDeliveryBatches(data.orders));
   return (
     <>
       <PageHeading
@@ -767,7 +767,7 @@ export function BatchDetail() {
       : [];
   const orders = Array.from(loadedOrders.values())
     .filter((order) => batch.orderIds.includes(order.id))
-    .sort((a, b) => deliveryOrderWorkRank(a) - deliveryOrderWorkRank(b));
+    .sort(compareDeliveryOrders);
   const batchCampusList = campusesOfBatch(
     data.campuses,
     data.buildings,

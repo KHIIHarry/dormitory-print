@@ -177,6 +177,7 @@ export type Order = {
     version: number;
     addressReview?: boolean;
     locationChangedAt?: string | null;
+    deliveredAt?: string | null;
   } | null;
   locationExceptionApproval?: {
     id: string;
@@ -268,6 +269,8 @@ export type Batch = {
   status: string;
   orderIds: string[];
   deliveredCount?: number;
+  completedAt?: string | null;
+  updatedAt?: string;
   hasPriorityOrders?: boolean;
   allowedActions?: string[];
   publishedAutomatically?: boolean;

@@ -190,3 +190,38 @@ def test_delivery_priorities_follow_only_unfinished_orders_in_each_batch(
         ]
     detail = api(assigned, f'/courier/batches/{rushed.id}', method='GET')
     assert detail.json()['data']['orders'][0]['priority'] is True
+
+
+def test_delivery_history_uses_actual_completion_not_schedule_or_order_id(
+        db, api, admin_client, client_factory, staff_factory):
+    from tests.test_delivery import default_delivery_start
+
+    courier = make_courier(staff_factory)
+    assigned = courier_client(client_factory, db, courier)
+    starts = default_delivery_start()
+    batches = []
+    for offset in range(3):
+        scheduled = starts + timedelta(hours=offset)
+        orders = sorted([make_ready_order(db, delivery_starts_at=scheduled) for _ in range(2)],
+                        key=lambda order: order.id)
+        view = create_batch_fixed(api, admin_client, courier, scheduled)
+        add_orders(api, admin_client, view, [order.id for order in orders])
+        db.expire_all()
+        batch = db.get(DeliveryBatch, view['id'])
+        batch.status = 'COMPLETED'
+        completed = starts + timedelta(hours=(4, 6, 5)[offset])
+        batch.data = {**batch.data, 'completedAt': completed.isoformat()}
+        for index, order in enumerate(orders):
+            order.status = 'DELIVERED'
+            assignment = db.scalar(select(DeliveryAssignment).where(DeliveryAssignment.order_id == order.id))
+            assignment.status = 'DELIVERED'
+            assignment.data = {**assignment.data, 'deliveredAt': (completed - timedelta(minutes=1-index)).isoformat()}
+        db.commit()
+        batches.append(batch.id)
+
+    for client, path in ((assigned, '/courier/batches'), (admin_client, '/admin/batches')):
+        rows = items(api, client, path + '?status=COMPLETED')
+        assert [row['id'] for row in rows] == [batches[1], batches[2], batches[0]]
+        assert datetime.fromisoformat(rows[0]['completedAt']) == starts + timedelta(hours=6)
+    detail = api(assigned, f'/courier/batches/{batches[2]}', method='GET').json()['data']
+    assert [row['id'] for row in detail['orders']] == [orders[1].id, orders[0].id]

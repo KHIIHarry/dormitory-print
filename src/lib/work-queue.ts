@@ -27,3 +27,24 @@ export function batchWorkRank(batch: Batch, orders: readonly Order[]) {
     ),
   );
 }
+
+function finishTime(value?: string | null) {
+  return value ? Date.parse(value) || 0 : 0;
+}
+
+export function compareDeliveryOrders(a: Order, b: Order) {
+  const rank = deliveryOrderWorkRank(a);
+  return rank - deliveryOrderWorkRank(b) || (rank === 2
+    ? finishTime(b.assignment?.deliveredAt ?? b.proof?.deliveredAt) -
+      finishTime(a.assignment?.deliveredAt ?? a.proof?.deliveredAt)
+    : 0);
+}
+
+export function compareDeliveryBatches(orders: readonly Order[]) {
+  return (a: Batch, b: Batch) => {
+    const rank = batchWorkRank(a, orders);
+    return rank - batchWorkRank(b, orders) || (rank === 2
+      ? finishTime(b.completedAt ?? b.updatedAt) - finishTime(a.completedAt ?? a.updatedAt)
+      : 0);
+  };
+}

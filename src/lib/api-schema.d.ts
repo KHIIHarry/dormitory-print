@@ -4975,6 +4975,8 @@ export interface components {
             campusId?: string | null;
             /** Campusname */
             campusName?: string | null;
+            /** Completedat */
+            completedAt?: string | null;
             /** Courierid */
             courierId?: string | null;
             /** Couriername */

@@ -14,7 +14,7 @@ export function errorText(error: unknown): string {
   if (!error) return "";
   const item = error as { status?: number; code?: string; message?: string };
   if (item.status === 409)
-    return "配置已被其他管理员修改（409）。请重新加载最新版本后再提交。";
+    return item.message || "数据已变化，请重新加载后再试。";
   if (item.status === 403) return "权限不足（403），请联系有相应权限的管理员。";
   if (item.status === 429)
     return "操作过于频繁（429），请按服务端冷却时间稍后重试。";

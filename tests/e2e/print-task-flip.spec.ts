@@ -910,3 +910,64 @@ test("客户详情的文件说明对齐，长配送名称可换行且时间完�
     }
   }
 });
+
+test("订单详情打开打印中心及分段任务，旧链接保留分段选择", async ({ page }, info) => {
+  const { config, orders, buildings } = createDemo();
+  const order = { ...orders[1], priority: false };
+  const file = order.files[0];
+  file.segments = ["1-7", "8-14"].map((range, index) => ({
+    ...file.segments[0], range, id: "segment-" + index,
+  }));
+  const tasks = file.segments.map((segment) => ({
+    ...segment, orderId: order.id, orderStatus: order.status, orderVersion: 1,
+    pickupCode: order.pickupCode, fileId: file.id, fileName: file.name,
+    kind: "DOCUMENT", status: "PENDING", active: true, pages: 7, sheetCount: 4,
+    pageRange: segment.range, sheetCatalog: [], reprints: [], artifactId: "pdf",
+  }));
+  const queue = [...Array.from({ length: 10 }, (_, n) => ({
+    ...tasks[0], id: "task-" + n, orderId: "other-" + n, pickupCode: "OTH" + n,
+  })), ...tasks];
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText("Segment preview");
+  const bytes = Buffer.from(await pdf.save());
+  const conflict = "该文件包含多个打印任务，请指定任务编号";
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname.slice("/api/v1".length);
+    if (path.startsWith("/assets/"))
+      return route.fulfill({ contentType: "application/pdf", body: bytes });
+    if (path === "/admin/print-tasks/" + file.id)
+      return route.fulfill({ status: 409, json: { error: { code: "AMBIGUOUS_PRINT_TASK", message: conflict } } });
+    const data = path === "/auth/me" ? { id: "admin", role: "ADMIN", capabilities: ["*"], emailVerified: true }
+      : path.endsWith("/config") ? config
+      : path === "/public/map" ? { items: buildings }
+      : path === "/admin/orders" ? { items: [order] }
+      : path === "/admin/orders/" + order.id ? order
+      : path === "/admin/print-tasks" ? { tasks: queue, counts: {} }
+      : tasks.find((task) => path === "/admin/print-tasks/" + task.id) ?? { items: [] };
+    return route.fulfill({ json: { data } });
+  });
+  const detail = baseURL + "/manage/orders/" + order.id;
+  await page.goto(detail);
+  await page.getByRole("link", { name: "去打印中心" }).click();
+  await expect(page.locator(".print-task-card")).toHaveCount(2);
+  await expect(page.locator(".print-order-toggle[aria-expanded=true]")).toBeInViewport();
+  await page.goto(detail);
+  await page.getByRole("button", { name: "展开打印文件与任务" }).click();
+  await page.getByRole("link", { name: "查看任务" }).nth(1).click();
+  const back = page.getByRole("link", { name: "返回打印中心" });
+  await expect(back).toBeVisible();
+  await expect(page.locator(".admin-content")).toContainText("segment-1");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    await page.screenshot({ path: info.outputPath("print-segment-" + width + ".png") });
+  }
+  const legacy = baseURL + "/manage/print/" + file.id;
+  await page.goto(legacy + "?segment=segment-0");
+  await expect(back).toBeVisible();
+  await expect(page.locator(".admin-content")).toContainText("segment-0");
+  await page.goto(legacy);
+  await expect(page.getByRole("alert")).toContainText(conflict);
+  await back.click();
+  await expect(page.locator(".print-order-toggle")).toHaveCount(queue.length - 1);
+});
