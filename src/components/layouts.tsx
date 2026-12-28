@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { request } from "../lib/api";
 import { AccountMenu } from "./account-menu";
 import { ResourceOutlet } from "./resource-outlet";
 import { MOTION, usePresence } from "./presence";
@@ -188,8 +190,31 @@ export function StaffGuard({ courier = false }: { courier?: boolean }) {
         replace
       />
     );
+  if (!courier && !DEMO && staff.isSuperAdmin && staff.setupRequired && !staff.mustChangePassword)
+    return <SetupGate />;
   return <Outlet />;
 }
+
+function SetupGate() {
+  const { generation } = useIdentity();
+  const { pathname, search } = useLocation();
+  const progress = useQuery({
+    queryKey: ["setup-progress", generation],
+    queryFn: () => request<{completed: boolean; deferred: boolean}>("/admin/setup/progress"),
+    gcTime: 0,
+    retry: false,
+  });
+  const from = new URLSearchParams(search).get("setup");
+  if (progress.isPending) return <Loading label="正在读取设置进度" />;
+  if (progress.isError)
+    return <ErrorState message={progress.error.message} retry={() => void progress.refetch()} />;
+  if ((from === "pickup" || from === "review") &&
+      [ADMIN + "/slots", ADMIN + "/map"].includes(pathname))
+    return <Outlet />;
+  if (!progress.data.completed && !progress.data.deferred) return <Navigate to={ADMIN+"/setup"} replace />;
+  return <Outlet />;
+}
+
 export function AdminLayout() {
   const { role, toast, loading, error, refresh } = useStore();
   const { staff, logoutCustomer } = useIdentity();
@@ -274,6 +299,13 @@ export function AdminLayout() {
     await logoutCustomer().catch(() => {});
     navigate(`${ADMIN}/login`, { replace: true });
   };
+  const from = new URLSearchParams(loc.search).get("setup");
+  if (staff?.isSuperAdmin && (from === "pickup" || from === "review") &&
+      [ADMIN + "/slots", ADMIN + "/map"].includes(loc.pathname))
+    return <main className="admin-content">
+      <Link className="btn secondary" to={ADMIN+"/setup/pickup"+(from==="review"?"?review=1":"")}>返回领取方式</Link>
+      <ResourceOutlet />
+    </main>;
   return (
     <div className="admin-app">
       <Network />
@@ -310,6 +342,11 @@ export function AdminLayout() {
                 <span>{adminHome.label}</span>
               </NavLink>
             )}
+          {!DEMO && staff?.isSuperAdmin && (
+            <NavLink to={ADMIN + "/setup/review"} className="admin-nav-home">
+              <ShieldCheck size={18} /><span>营业检查</span>
+            </NavLink>
+          )}
           {groups.map((group) => {
             const expanded = openGroup === group.id;
             const Icon = group.icon;

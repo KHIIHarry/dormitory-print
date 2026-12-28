@@ -22,7 +22,7 @@ test('local Docker entrypoint renders an isolated full stack and preserves crede
     const original = readFileSync(envFile, 'utf8');
     assert.equal(statSync(envFile).mode & 0o777, 0o600);
     assert.equal(config.name, 'dormprint-local');
-    for (const name of ['api', 'file-worker', 'business-worker', 'beat', 'migrate', 'init-admin', 'doctor']) {
+    for (const name of ['api', 'file-worker', 'business-worker', 'beat', 'migrate', 'issue-code', 'init-admin', 'doctor']) {
       const app = config.services[name];
       assert.equal(app.image, 'dormprint-api:local');
       assert.equal(app.environment.DORMPRINT_ENVIRONMENT, 'development');
@@ -31,6 +31,8 @@ test('local Docker entrypoint renders an isolated full stack and preserves crede
       assert.ok(app.environment.DORMPRINT_SECRET_KEY.length >= 32);
       assert.ok(!app.ports?.length);
     }
+    assert.equal(config.services['issue-code'].logging.driver, 'none');
+    assert.equal(config.services['issue-code'].tty, true);
     const proxy = config.services.proxy;
     assert.equal(proxy.image, 'dormprint-web:local');
     assert.equal(proxy.ports[0].host_ip, '127.0.0.1');

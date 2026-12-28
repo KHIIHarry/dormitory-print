@@ -1,3 +1,4 @@
+import { printDefaults, closedMessage } from "../lib/print-options";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -83,13 +84,15 @@ const FILE_ACCEPT = [
 ].join(",");
 
 export function UploadPage() {
-  const { draft, setDraft, data, toast } = useStore();
+  const { draft, setDraft, data, toast, resources } = useStore();
   const identity = useIdentity();
   const [sessionReady, setSessionReady] = useState(DEMO);
   const uploadReady = identity.customerReady && sessionReady;
   const nav = useNavigate();
   const [params] = useSearchParams();
-  const photo = params.get("type") === "photo";
+  const photoAvailable = data.config.prices.photo != null &&
+    data.config.photoEnabled !== false && data.config.photoCalibrated !== false;
+  const photo = params.get("type") === "photo" && photoAvailable;
   const android = /Android/i.test(navigator.userAgent);
   const androidWechat = android && /MicroMessenger/i.test(navigator.userAgent);
   const androidStandalone =
@@ -256,6 +259,7 @@ export function UploadPage() {
         next = selectImagePrintMedium(file, medium);
       }
       checkIdentity();
+      if (medium === "A4") Object.assign(next.segments[0], printDefaults(data.config.prices, 1, true));
       next.a4UploadAttempt = undefined;
       next.uploadPhase = next.status === "READY" ? "READY" : "PROCESSING";
       next.uploadVersion = (file.uploadVersion || 0) + 1;
@@ -535,9 +539,7 @@ export function UploadPage() {
               {
                 id: crypto.randomUUID(),
                 range: pages === 1 ? "1" : `1-${pages}`,
-                colorMode: "BW",
-                sides: "DUPLEX",
-                flip: "LONG_EDGE",
+                ...printDefaults(data.config.prices, pages),
                 copies: 1,
               },
             ],
@@ -629,9 +631,7 @@ export function UploadPage() {
                     {
                       id: crypto.randomUUID(),
                       range: `1-${asset.pages}`,
-                      colorMode: "BW",
-                      sides: "DUPLEX",
-                      flip: "LONG_EDGE",
+                      ...printDefaults(data.config.prices, asset.pages),
                       copies: 1,
                     },
                   ]
@@ -935,9 +935,7 @@ export function UploadPage() {
                       {
                         id: crypto.randomUUID(),
                         range: `1-${asset.pages}`,
-                        colorMode: "BW",
-                        sides: "DUPLEX",
-                        flip: "LONG_EDGE",
+                        ...printDefaults(data.config.prices, asset.pages),
                         copies: 1,
                       },
                     ]
@@ -974,6 +972,9 @@ export function UploadPage() {
       </Link>
       <PageHeading title="新建打印订单" />
       <Steps step={0} />
+      {resources?.config?.error ? (
+        <Notice type="error">营业状态暂时无法读取，请检查网络后刷新。</Notice>
+      ) : uploadReady && !data.config.serviceEnabled && <Notice>{closedMessage(data.config)}</Notice>}
       <div className="flow-grid">
         <Panel className="upload-panel">
           <div
@@ -986,7 +987,7 @@ export function UploadPage() {
             onDrop={(e) => {
               e.preventDefault();
               setDrag(false);
-              beginUpload(Array.from(e.dataTransfer.files));
+              if (data.config.serviceEnabled && uploadReady) beginUpload(Array.from(e.dataTransfer.files));
             }}
           >
             <span className="upload-folder">
@@ -1195,7 +1196,7 @@ export function UploadPage() {
                 每单最多 {data.config.maxFiles} 个文件，单个不超过{" "}
                 {data.config.maxMb} MB。
               </li>
-              <li>图片可选 A4 纸或 5 寸照片纸。</li>
+              <li>{photoAvailable ? "图片可选 A4 纸或 5 寸照片纸。" : "图片可以排成一页 A4 打印。"}</li>
               <li>加密文件请先解密。</li>
             </ul>
           </Panel>
@@ -1248,8 +1249,7 @@ export function UploadPage() {
                     {choiceFile.imagePrintMedium === "A4" ? " · 当前纸张" : ""}
                   </strong>
                   <small>
-                    完整保留图片，等比居中排成一页 A4。可设置黑白 /
-                    彩色、单双面和份数。
+                    完整保留图片，等比居中排成一页 A4。可选择已开放的颜色和打印份数。
                   </small>
                   <em>按 A4 打印价目计费</em>
                 </span>
@@ -1259,7 +1259,7 @@ export function UploadPage() {
                 type="button"
                 className="image-medium-option"
                 aria-label="使用 5 寸照片纸打印"
-                disabled={choiceBusy || choiceFile.imagePrintMedium === "PHOTO"}
+                disabled={choiceBusy || choiceFile.imagePrintMedium === "PHOTO" || !photoAvailable}
                 onClick={() => void chooseMedium(choiceFile, "PHOTO")}
               >
                 <span className="image-medium-icon">
@@ -1275,7 +1275,7 @@ export function UploadPage() {
                   <small>
                     使用照片纸，可调整方向、裁剪和四边留白，适合相片与证件照。
                   </small>
-                  <em>按照片张数计费</em>
+                  <em>{photoAvailable ? "按照片张数计费" : "暂未开放"}</em>
                 </span>
                 <ArrowRight size={18} />
               </button>

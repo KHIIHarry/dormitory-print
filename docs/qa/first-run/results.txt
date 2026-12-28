@@ -1,0 +1,114 @@
+DormPrint 2026-12-28 | 本机隔离测试输出摘录
+只提取摘要和非敏感标识，不含原始请求体、密钥、Cookie 或浏览器跟踪。不同轮次有交叉，不相加。
+
+--- 原生 PostgreSQL 17 核心回归（4 个依赖 Docker 的文件另跑，浏览器与代理跳过项另跑） ---
+1139 passed, 10 skipped, 6 warnings in 390.48s (0:06:30)
+
+--- PostgreSQL 16 容器，清理、协调锁、回收站和加密备份恢复 ---
+96 passed, 1 warning in 60.16s (0:01:00)
+
+--- 真实代理检查 ---
+7 passed, 1 warning in 2.59s
+
+--- 部署、媒体、生产、代理、初始化和迁移复核（与核心套件有重叠） ---
+162 passed, 1 warning in 76.75s (0:01:16)
+
+--- 最后的初始化与迁移回归，含筹备期三类素材上传与访问权限 ---
+22 passed, 6 warnings in 11.39s
+
+--- 统一登录、游客订单、收银与交付、财务及售后真实浏览器验收 ---
+7 passed, 1 warning in 100.23s (0:01:40)
+
+--- npm test ---
+Test Files  76 passed (76)
+Tests  440 passed (440)
+Duration  5.77s (transform 4.51s, setup 0ms, import 10.29s, tests 7.94s, environment 4ms)
+
+--- npm run build ---
+✓ built in 2.82s
+
+--- npm run test:e2e:setup ---
+guest/admin Y99Y4 60 cents
+SETUP_PASS chromium single 6/6 duplex 4/8 +2 blank backs
+guest/admin JCKV7 60 cents
+SETUP_PASS webkit single 6/6 duplex 4/8 +2 blank backs
+CLI_PASS first
+CLI_PASS resume
+3 passed, 6 warnings in 100.67s (0:01:40)
+
+--- node --test tests/deploy/local-docker.test.mjs ---
+# pass 1
+# fail 0
+
+--- node --test tests/deploy/local-docker.smoke.mjs（隔离端口和 /desk） ---
+# pass 1
+# fail 0
+
+--- 本机 Docker 首次部署，真实 worker 处理 ---
+guest/admin 2KV32 60 cents
+SETUP_PASS chromium single 6/6 duplex 4/8 +2 blank backs
+Docker logs checked
+
+--- 本机 Docker 重新构建与启动 ---
+"database": "READY",
+"migration": "ed2612100001",
+"storage": "READY",
+"office": "AVAILABLE",
+"gray": "AVAILABLE",
+"redis": "READY"
+管理工作区 http://localhost:18468/desk/
+
+--- 生产 Compose 模拟，独立项目和镜像标签，未连接生产环境 ---
+Container dpstagingjbotyz-postgres-1 Healthy
+Container dpstagingjbotyz-redis-1 Healthy
+Container dpstagingjbotyz-api-1 Healthy
+Container dpstagingjbotyz-proxy-1 Healthy
+Container dpstagingjbotyz-beat-1 Healthy
+Container dpstagingjbotyz-file-worker-1 Healthy
+Container dpstagingjbotyz-business-worker-1 Healthy
+首次设置入口 https://print.example.test/manage/setup
+受控终端取码或重签：docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps issue-code
+
+--- 自签名 TLS overlay 本机验收 ---
+HTTPS setup: reissue, claim, replay, logs, setup-status PASS
+
+--- npm run test:e2e:mobile-ui -- --workers=6 --retries=1 ---
+2 flaky
+[chromium] › tests/e2e/admin-reports.spec.ts:215:1 › operating reports filter and drill with independently toggleable chart shapes
+[chromium] › tests/e2e/v1-courier.spec.ts:518:1 › a published order moves to the updated building and shows the change
+430 passed (3.1m)
+
+--- 四条间歇失败用例，2 个引擎，各连续跑 3 次，未开启重试 ---
+✓   2 [chromium] › tests/e2e/admin-reports.spec.ts:215:1 › operating reports filter and drill with independently toggleable chart shapes (2.8s)
+✓   1 [chromium] › tests/e2e/admin-reports.spec.ts:215:1 › operating reports filter and drill with independently toggleable chart shapes (4.2s)
+✓   3 [chromium] › tests/e2e/admin-reports.spec.ts:215:1 › operating reports filter and drill with independently toggleable chart shapes (2.3s)
+✓   4 [chromium] › tests/e2e/v1-courier.spec.ts:518:1 › a published order moves to the updated building and shows the change (2.4s)
+✓   5 [chromium] › tests/e2e/v1-courier.spec.ts:518:1 › a published order moves to the updated building and shows the change (2.3s)
+✓   6 [chromium] › tests/e2e/v1-courier.spec.ts:933:1 › submits five shared photos in one atomic batch request with per-order assignment ids (2.0s)
+✓   7 [chromium] › tests/e2e/v1-courier.spec.ts:933:1 › submits five shared photos in one atomic batch request with per-order assignment ids (1.9s)
+✓   8 [chromium] › tests/e2e/v1-courier.spec.ts:1037:1 › a refused batch keeps every field and never falls back to single proofs (1.4s)
+✓   9 [chromium] › tests/e2e/v1-courier.spec.ts:1037:1 › a refused batch keeps every field and never falls back to single proofs (1.4s)
+✓  10 [chromium] › tests/e2e/v1-courier.spec.ts:518:1 › a published order moves to the updated building and shows the change (2.3s)
+✓  12 [chromium] › tests/e2e/v1-courier.spec.ts:933:1 › submits five shared photos in one atomic batch request with per-order assignment ids (2.0s)
+✓  11 [webkit] › tests/e2e/admin-reports.spec.ts:215:1 › operating reports filter and drill with independently toggleable chart shapes (3.8s)
+✓  13 [chromium] › tests/e2e/v1-courier.spec.ts:1037:1 › a refused batch keeps every field and never falls back to single proofs (1.4s)
+✓  14 [webkit] › tests/e2e/admin-reports.spec.ts:215:1 › operating reports filter and drill with independently toggleable chart shapes (3.1s)
+✓  15 [webkit] › tests/e2e/admin-reports.spec.ts:215:1 › operating reports filter and drill with independently toggleable chart shapes (3.1s)
+✓  16 [webkit] › tests/e2e/v1-courier.spec.ts:518:1 › a published order moves to the updated building and shows the change (2.3s)
+✓  17 [webkit] › tests/e2e/v1-courier.spec.ts:518:1 › a published order moves to the updated building and shows the change (2.2s)
+✓  18 [webkit] › tests/e2e/v1-courier.spec.ts:933:1 › submits five shared photos in one atomic batch request with per-order assignment ids (2.0s)
+✓  19 [webkit] › tests/e2e/v1-courier.spec.ts:933:1 › submits five shared photos in one atomic batch request with per-order assignment ids (2.0s)
+✓  20 [webkit] › tests/e2e/v1-courier.spec.ts:1037:1 › a refused batch keeps every field and never falls back to single proofs (1.5s)
+✓  21 [webkit] › tests/e2e/v1-courier.spec.ts:1037:1 › a refused batch keeps every field and never falls back to single proofs (1.4s)
+✓  22 [webkit] › tests/e2e/v1-courier.spec.ts:518:1 › a published order moves to the updated building and shows the change (2.3s)
+✓  23 [webkit] › tests/e2e/v1-courier.spec.ts:933:1 › submits five shared photos in one atomic batch request with per-order assignment ids (2.1s)
+✓  24 [webkit] › tests/e2e/v1-courier.spec.ts:1037:1 › a refused batch keeps every field and never falls back to single proofs (1.4s)
+24 passed (40.4s)
+
+合并订单与配送修复后的回归检查（基于 f8dd8fd，隔离 PostgreSQL）
+ Test Files  76 passed (76)
+      Tests  440 passed (440)
+   Duration  5.27s (transform 3.54s, setup 0ms, import 8.55s, tests 7.12s, environment 4ms)
+✓ built in 2.66s
+pytest -q tests/test_setup.py tests/test_setup_migration.py tests/test_guest_order_access.py tests/test_live_delivery_contact.py (DORMPRINT_RUN_BROWSER_TESTS=1)
+55 passed, 6 warnings in 27.39s

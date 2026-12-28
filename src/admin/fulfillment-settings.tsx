@@ -88,7 +88,7 @@ function SettingsSwitch({
   );
 }
 
-function PickupPhoto({
+export function PickupPhoto({
   disabled,
   pickup,
   onChange,

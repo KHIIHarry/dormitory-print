@@ -39,6 +39,7 @@ try {
   );
   await page.getByRole("button", { name: "登录", exact: true }).click();
   expect((await login).status()).toBe(200);
+  await expect(page).toHaveURL(base + "/u/account");
   await page.goto(base + "/manage/finance");
   await expect(
     page.getByRole("heading", { name: "耗材与收支", exact: true }),

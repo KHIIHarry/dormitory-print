@@ -65,7 +65,8 @@ restic 在 backup/forget/prune 过程中会在仓库内创建加密 lock object�
 ```bash
 docker compose -f deploy/compose.yaml --env-file deploy/.env logs backup | grep -E 'RESTIC_(LOCK|UNLOCK)'
 docker compose -f deploy/compose.yaml --env-file deploy/.env run --rm backup restic list locks
-docker compose -f deploy/compose.yaml --env-file deploy/.env run --rm backup restic cat lock <lock-id>
+read -r -p '请输入上一步列出的锁 ID ' lock_id
+docker compose -f deploy/compose.yaml --env-file deploy/.env run --rm backup restic cat lock "$lock_id"
 ```
 
 人工恢复也只运行 `restic unlock`（不加 `--remove-all`）。若仍显示锁住，先确认没有正在运行的 backup/forget 进程，并核对 lock 的 `time`/`hostname`/`pid`；不要为了让本次任务通过而强制删除活跃锁。锁清理后重新运行 daily 备份，确认 `BACKUP_OK` 且 `restic snapshots` 的保留结果符合 2.1。
@@ -253,6 +254,10 @@ export DORMPRINT_SECRET_KEY=...             # 独立恢复的主密钥
 8. 写 `last-restore.json`，打印 `RESTORE_OK`。
 
 ### 5.3 恢复后全量撤权（脚本自动执行，SQL 也可审计）
+
+**首次部署凭证也在撤权范围内。** 切换流量前必须执行本版本的 `deploy/backup/post_restore.sql`。即便快照拍摄于首次签发之后、认领之前，脚本也会关闭网页认领、清空摘要与有效期并递增进度版本。旧快照没有安装表时，后续完整迁移按旧库处理。只执行裸 `pg_restore` 会绕过撤权流程，不能直接上线。
+
+核验独立恢复目标、主密钥和权限清单后，先完成迁移。运行 `setup-status` 应只显示管理入口。确无在职超管时，由受控终端按[部署手册 4.2](DEPLOYMENT.md)使用 `init-admin`，选用未占用的工作用户名及已核验的邮箱。已绑定员工的账号不能直接复用，已有普通账号需已验证且密码相符。核验业务数据、暂停项、领取方式和历史订单后，再逐项恢复授权和流量。不要删除安装记录或通过重新签发激活码处理灾备。
 
 `post_restore.sql` 的真实内容包含：
 

@@ -651,7 +651,11 @@ def _staff_display_name(staff: Staff, account: Account | None) -> str:
 
 def _staff_session_view(db, staff: Staff) -> StaffSessionView:
     account = db.get(Account, staff.account_id) if staff.account_id else None
+    from .models import Installation
+    installation = db.get(Installation, 1) if staff.is_super_admin else None
     return StaffSessionView(
+        setup_required=bool(installation and installation.fresh
+                            and not installation.completed and not installation.deferred),
         account_id=staff.account_id or '',
         is_super_admin=bool(staff.is_super_admin),
         discount_level=staff.discount_level,
@@ -2420,6 +2424,8 @@ def create_initial_admin(db, username: str, password: str, name: str = '管理�
             '生产初始化必须提供客户账号邮箱，由该账号持有超级管理员权限',
             422,
         )
+    from .models import Installation
+    installation = db.get(Installation, 1, with_for_update=True)
     email = normalize_email(email)
     advisory_lock(db, 'customer-register:' + email)
     advisory_lock(db, 'staff-username:' + username)
@@ -2495,6 +2501,11 @@ def create_initial_admin(db, username: str, password: str, name: str = '管理�
     )
     db.add(staff)
     db.flush()
+    if installation and not installation.claimed:
+        installation.claimed = True
+        installation.code_hash = installation.expires_at = None
+        installation.failures = 0
+        installation.version += 1
     audit(db, 'system', 'INITIAL_ADMIN_CREATED', 'staff', staff.id,
           data={'accountId': account.id, 'isSuperAdmin': True})
     return staff

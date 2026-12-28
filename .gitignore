@@ -32,7 +32,8 @@ deploy/.env
 *.bak
 
 # Generated acceptance data, screenshots, traces and local agent output.
-/docs/qa/
+/docs/qa/*
+!/docs/qa/first-run/
 /output/
 /.superpowers/
 

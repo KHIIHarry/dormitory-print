@@ -360,6 +360,18 @@
             "title": "Maxpixels",
             "type": "integer"
           },
+          "nextDeliveryOpenAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextdeliveryopenat"
+          },
           "officialWebsiteUrl": {
             "title": "Officialwebsiteurl",
             "type": "string"
@@ -416,6 +428,27 @@
             "title": "Serviceenabled",
             "type": "boolean"
           },
+          "serviceName": {
+            "title": "Servicename",
+            "type": "string"
+          },
+          "serviceState": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PREPARING",
+                  "OPEN",
+                  "PAUSED",
+                  "NO_SLOTS"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Servicestate"
+          },
           "unpaidTimeoutMinutes": {
             "anyOf": [
               {
@@ -467,6 +500,7 @@
           "wechat",
           "phone",
           "qrUrl",
+          "serviceName",
           "displayName",
           "guide",
           "announcement",
@@ -4650,6 +4684,41 @@
         "title": "ChargeView",
         "type": "object"
       },
+      "Check": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PASS",
+              "BLOCK",
+              "WARN",
+              "UNKNOWN"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "label",
+          "status",
+          "message"
+        ],
+        "title": "Check",
+        "type": "object"
+      },
       "ChecklistItemDTO": {
         "additionalProperties": false,
         "properties": {
@@ -4729,6 +4798,62 @@
           "solution"
         ],
         "title": "ChoiceInput",
+        "type": "object"
+      },
+      "Claim": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string",
+            "writeOnly": true
+          },
+          "confirmPassword": {
+            "maxLength": 128,
+            "title": "Confirmpassword",
+            "type": "string",
+            "writeOnly": true
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "username": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "email",
+          "password",
+          "confirmPassword",
+          "code"
+        ],
+        "title": "Claim",
+        "type": "object"
+      },
+      "ClaimStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "claimable": {
+            "title": "Claimable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "claimable"
+        ],
+        "title": "ClaimStatus",
         "type": "object"
       },
       "ConfigFeatures": {
@@ -4964,6 +5089,18 @@
             ],
             "title": "Qrurl"
           },
+          "serviceName": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Servicename"
+          },
           "version": {
             "title": "Version",
             "type": "integer"
@@ -5041,6 +5178,18 @@
             ],
             "title": "Qrurl"
           },
+          "serviceName": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Servicename"
+          },
           "wechat": {
             "anyOf": [
               {
@@ -5058,6 +5207,34 @@
           "expectedVersion"
         ],
         "title": "ContactPatch",
+        "type": "object"
+      },
+      "ContactStep": {
+        "additionalProperties": false,
+        "properties": {
+          "announcement": {
+            "$ref": "#/components/schemas/AnnouncementPatch"
+          },
+          "contact": {
+            "$ref": "#/components/schemas/ContactPatch"
+          },
+          "expectedVersion": {
+            "title": "Expectedversion",
+            "type": "integer"
+          },
+          "step": {
+            "const": "contact",
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "step",
+          "contact",
+          "announcement"
+        ],
+        "title": "ContactStep",
         "type": "object"
       },
       "CorrectionInput": {
@@ -7904,6 +8081,24 @@
         "title": "Envelope[ChargeView]",
         "type": "object"
       },
+      "Envelope_ClaimStatus_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ClaimStatus"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[ClaimStatus]",
+        "type": "object"
+      },
       "Envelope_ContactConfigView_": {
         "additionalProperties": false,
         "properties": {
@@ -8966,6 +9161,24 @@
         "title": "Envelope[ProductionStartDTO]",
         "type": "object"
       },
+      "Envelope_Progress_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Progress"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[Progress]",
+        "type": "object"
+      },
       "Envelope_PromotionRecords_": {
         "additionalProperties": false,
         "properties": {
@@ -9252,6 +9465,24 @@
           "requestId"
         ],
         "title": "Envelope[SettlementDTO]",
+        "type": "object"
+      },
+      "Envelope_SetupView_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SetupView"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[SetupView]",
         "type": "object"
       },
       "Envelope_SlotImportPreview_": {
@@ -11390,6 +11621,26 @@
           }
         },
         "title": "MailResult",
+        "type": "object"
+      },
+      "MailStep": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedVersion": {
+            "title": "Expectedversion",
+            "type": "integer"
+          },
+          "step": {
+            "const": "mail",
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "step"
+        ],
+        "title": "MailStep",
         "type": "object"
       },
       "MailTemplateDTO": {
@@ -13874,6 +14125,34 @@
         "title": "PickupLocationView",
         "type": "object"
       },
+      "PickupStep": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedVersion": {
+            "title": "Expectedversion",
+            "type": "integer"
+          },
+          "fulfillment": {
+            "$ref": "#/components/schemas/FulfillmentPatch"
+          },
+          "prices": {
+            "$ref": "#/components/schemas/PricePatch"
+          },
+          "step": {
+            "const": "pickup",
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "step",
+          "fulfillment",
+          "prices"
+        ],
+        "title": "PickupStep",
+        "type": "object"
+      },
       "PolicyCatalogDTO": {
         "additionalProperties": false,
         "properties": {
@@ -14843,6 +15122,34 @@
         "title": "PricesConfigView",
         "type": "object"
       },
+      "PricesStep": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedVersion": {
+            "title": "Expectedversion",
+            "type": "integer"
+          },
+          "prices": {
+            "$ref": "#/components/schemas/PricePatch"
+          },
+          "services": {
+            "$ref": "#/components/schemas/ServicesPatch"
+          },
+          "step": {
+            "const": "prices",
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "step",
+          "prices",
+          "services"
+        ],
+        "title": "PricesStep",
+        "type": "object"
+      },
       "PricesView": {
         "additionalProperties": false,
         "properties": {
@@ -15459,6 +15766,38 @@
         "title": "ProfileInput",
         "type": "object"
       },
+      "Progress": {
+        "additionalProperties": false,
+        "properties": {
+          "completed": {
+            "title": "Completed",
+            "type": "boolean"
+          },
+          "deferred": {
+            "title": "Deferred",
+            "type": "boolean"
+          },
+          "saved": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Saved",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "completed",
+          "deferred",
+          "saved"
+        ],
+        "title": "Progress",
+        "type": "object"
+      },
       "PromotionExportCreate": {
         "additionalProperties": false,
         "properties": {
@@ -16041,6 +16380,18 @@
             "title": "Maxpixels",
             "type": "integer"
           },
+          "nextDeliveryOpenAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextdeliveryopenat"
+          },
           "officialWebsiteUrl": {
             "title": "Officialwebsiteurl",
             "type": "string"
@@ -16086,6 +16437,27 @@
           "serviceEnabled": {
             "title": "Serviceenabled",
             "type": "boolean"
+          },
+          "serviceName": {
+            "title": "Servicename",
+            "type": "string"
+          },
+          "serviceState": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PREPARING",
+                  "OPEN",
+                  "PAUSED",
+                  "NO_SLOTS"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Servicestate"
           },
           "unpaidTimeoutMinutes": {
             "anyOf": [
@@ -16138,6 +16510,7 @@
           "wechat",
           "phone",
           "qrUrl",
+          "serviceName",
           "displayName",
           "guide",
           "announcement",
@@ -17268,6 +17641,38 @@
         "title": "RevokeResult",
         "type": "object"
       },
+      "RulesStep": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedVersion": {
+            "title": "Expectedversion",
+            "type": "integer"
+          },
+          "photo": {
+            "$ref": "#/components/schemas/PhotoPatch"
+          },
+          "services": {
+            "$ref": "#/components/schemas/ServicesPatch"
+          },
+          "step": {
+            "const": "rules",
+            "title": "Step",
+            "type": "string"
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/WorkflowPatch"
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "step",
+          "workflow",
+          "services",
+          "photo"
+        ],
+        "title": "RulesStep",
+        "type": "object"
+      },
       "SaleOrderMatch": {
         "additionalProperties": false,
         "properties": {
@@ -18326,6 +18731,66 @@
           "confirmedBy"
         ],
         "title": "SettlementView",
+        "type": "object"
+      },
+      "SetupView": {
+        "additionalProperties": false,
+        "properties": {
+          "accepting": {
+            "title": "Accepting",
+            "type": "boolean"
+          },
+          "checkedAt": {
+            "format": "date-time",
+            "title": "Checkedat",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "completed": {
+            "title": "Completed",
+            "type": "boolean"
+          },
+          "deferred": {
+            "title": "Deferred",
+            "type": "boolean"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "saved": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Saved",
+            "type": "array"
+          },
+          "sections": {
+            "$ref": "#/components/schemas/ConfigSectionsView"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "completed",
+          "deferred",
+          "saved",
+          "sections",
+          "accepting",
+          "ready",
+          "checks",
+          "checkedAt"
+        ],
+        "title": "SetupView",
         "type": "object"
       },
       "SheetDTO": {
@@ -19941,6 +20406,17 @@
             "title": "Role",
             "type": "string"
           },
+          "setupRequired": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setuprequired"
+          },
           "username": {
             "title": "Username",
             "type": "string"
@@ -21035,6 +21511,20 @@
           "ok"
         ],
         "title": "ValidationView",
+        "type": "object"
+      },
+      "Version": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedVersion": {
+            "title": "Expectedversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expectedVersion"
+        ],
+        "title": "Version",
         "type": "object"
       },
       "VersionReason": {
@@ -33832,6 +34322,365 @@
         "summary": "Payroll Report"
       }
     },
+    "/admin/setup": {
+      "get": {
+        "operationId": "review_api_v1_admin_setup_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "runtime",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Runtime",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_SetupView_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Review"
+      }
+    },
+    "/admin/setup/defer": {
+      "post": {
+        "operationId": "defer_api_v1_admin_setup_defer_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Version"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Progress_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Defer",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "description": "必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "description": "浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/setup/open": {
+      "post": {
+        "operationId": "open_service_api_v1_admin_setup_open_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Version"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Progress_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Open Service",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "description": "必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "description": "浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/setup/progress": {
+      "get": {
+        "operationId": "resume_api_v1_admin_setup_progress_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Progress_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Resume"
+      }
+    },
+    "/admin/setup/step": {
+      "post": {
+        "operationId": "save_step_api_v1_admin_setup_step_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ContactStep"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PricesStep"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RulesStep"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PickupStep"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MailStep"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Progress_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Save Step",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "description": "必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "description": "浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/admin/slots": {
       "get": {
         "operationId": "admin_slots_api_v1_admin_slots_get",
@@ -42598,6 +43447,122 @@
           }
         },
         "summary": "Public Slots"
+      }
+    },
+    "/setup": {
+      "get": {
+        "operationId": "status_api_v1_setup_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_ClaimStatus_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Status"
+      }
+    },
+    "/setup/claim": {
+      "post": {
+        "operationId": "claim_api_v1_setup_claim_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Claim"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_ClaimStatus_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Claim",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "description": "必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "description": "浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/upload-sessions": {

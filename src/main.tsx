@@ -105,6 +105,7 @@ const Batch = lazy(() =>
 const Slots = lazy(() =>
   import("./admin/logistics").then((m) => ({ default: m.Slots })),
 );
+const SetupPage = lazy(() => import("./admin/setup"));
 const MapPage = lazy(() =>
   import("./admin/operations").then((m) => ({ default: m.MapEditor })),
 );
@@ -336,7 +337,7 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } },
 });
 function CustomerLoginRoute() {
-  const { customer } = useIdentity();
+  const { customer, staffReady } = useIdentity();
   const location = useLocation();
   const navigate = useNavigate();
   const target = safeStaffReturn(
@@ -344,12 +345,12 @@ function CustomerLoginRoute() {
   );
   useEffect(() => {
     if (
-      target &&
+      target && staffReady &&
       customer.authKind === "REGISTERED" &&
       customer.account?.verified
     )
       navigate(target, { replace: true });
-  }, [target, customer.authKind, customer.account?.verified, navigate]);
+  }, [target, staffReady, customer.authKind, customer.account?.verified, navigate]);
   return (
     <Suspense fallback={<Loading />}>
       <AccountLogin />
@@ -419,6 +420,7 @@ function App() {
                 <Route path="invite" element={<Invite />} />
                 <Route path="order-link" element={<OrderLink />} />
               </Route>
+              <Route path={`${ADMIN}/setup/:step?`} element={<SetupPage />} />
               <Route path={`${ADMIN}/login`} element={<Login />} />
               {(["setup", "forgot", "reset", "verify"] as const).map((mode) => (
                 <Route

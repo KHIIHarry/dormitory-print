@@ -6,8 +6,9 @@ COPY index.html tsconfig.json vite.config.ts ./
 COPY scripts/generate-pwa.mjs ./scripts/generate-pwa.mjs
 COPY src ./src
 COPY public ./public
+ARG VITE_ADMIN_BASE_PATH=/manage
 ENV VITE_API_BASE_URL=/api/v1 \
-    VITE_ADMIN_BASE_PATH=/manage \
+    VITE_ADMIN_BASE_PATH=${VITE_ADMIN_BASE_PATH} \
     VITE_DEMO_MODE=false
 RUN npm run build
 

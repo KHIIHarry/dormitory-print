@@ -44,11 +44,11 @@ export function Help() {
   const faqs = [
     [
       "哪些文件可以打印？",
-      "支持 A4 文档、A4 图片与 5 寸照片。优先上传 PDF，Word、PPT 由服务端转换后再确认最终 PDF。加密文件需先解除密码。",
+      "建议优先上传 PDF，其他格式和纸张以当前开放的服务为准。请先解除文件密码，再上传并核对最终 PDF。",
     ],
     [
       "图片可以用 A4 纸打印吗？",
-      "可以。上传图片后选择 A4 纸或5寸照片纸。A4 纸会完整保留图片，等比居中排成一页，可继续设置黑白/彩色、单双面和份数；选择照片纸则进入照片裁剪与留白设置。",
+      "可以。选择 A4 纸会完整保留图片，等比居中排成一页。若开放 5 寸照片纸，也可以选择照片纸并设置裁剪与留白。",
     ],
     [
       "双面怎么计费？",
@@ -159,7 +159,8 @@ export function Help() {
                   text={data.config.wechat}
                   label="复制管理员微信号"
                 />
-              ) : (
+              ) : data.config.phone ? <p>联系电话：{data.config.phone}</p>
+              : data.config.qrUrl ? <img width="140" src={data.config.qrUrl} alt="微信二维码" /> : (
                 <Notice>
                   管理员联系方式尚未配置，请通过校园服务渠道联系。
                 </Notice>

@@ -322,6 +322,13 @@ export type AuditItem = {
   reason: string;
 };
 export type Config = {
+  serviceState?: "PREPARING" | "OPEN" | "PAUSED" | "NO_SLOTS" | null;
+  nextDeliveryOpenAt?: string | null;
+  serviceName?: string;
+  displayName?: string;
+  guide?: string;
+  photoEnabled?: boolean;
+  photoCalibrated?: boolean;
   features?: {
     customerEmailAuthAvailable: boolean;
     guestCheckoutEnabled: boolean;

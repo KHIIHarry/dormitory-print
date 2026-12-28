@@ -1,12 +1,10 @@
-> **本轮身份及功能覆盖**：统一普通账号登录，按账号授予管理/配送能力，单PWA从个人页进入工作区；包括员工等级优惠、配送工资、逐笔追加费用及共照批量交付。01—04原Prompt与N/F定版稿为当前范围。旧独立员工登录/三PWA说明不再生效。初始化必须填写基础账号邮箱，不能以用户名猜测邮箱或自动关联已有用户。
-
 # DormPrint V1 生产部署说明
 
-日期：2026-10-30。状态：**部署包已实现，尚未在真实生产服务器上线**。
+所有工作区使用统一账号登录，按授权进入管理端或配送端。首次创建超管需部署者核验邮箱。上线状态以目标服务器的实际验收为准。
 
 ## 0. 事实边界（必须先读）
 
-本轮已交付可配置、可构建、可演练的部署代码，但以下生产事实**尚未提供**，因此不能宣称“已上线”“已商用”或“真实生产目标已达成”：
+正式上线前，部署负责人还需核验下列条件。
 
 - 真实服务器、CPU/内存/磁盘容量与操作系统发行版；
 - 正式域名、DNS 和受信任 TLS 证书；
@@ -57,9 +55,9 @@
 - `DORMPRINT_SECRET_KEY`：至少 32 字符的高熵随机值。用于 `seal/unseal` 主密钥；**独立于数据库和文件备份保存**（见 `docs/BACKUP-RESTORE.md`）。丢失后已加密载荷不可恢复。
 - `POSTGRES_PASSWORD`、`REDIS_PASSWORD`：真实随机值；Compose 不会为数据服务发布端口，也不会使用测试密码。密码建议使用 URL 安全字符，因为数据库/Redis URL 由它们拼接。
 - `DORMPRINT_MAIL_ALLOWED_HOSTS`：真实 SMTP 主机白名单；留空时邮件功能诚实显示不可用，不阻塞已有账号和游客业务。
-- `DORMPRINT_INITIAL_ADMIN_USERNAME`：仅用户名，示例 `admin`。**初始密码没有默认值**，由 `init-admin` 交互输入。
+- `DORMPRINT_INITIAL_ADMIN_USERNAME` 与 `DORMPRINT_INITIAL_ADMIN_EMAIL` 仅供 CLI 备用路径读取。网页创建时直接填写。
 - `DORMPRINT_BIND_ADDRESS` 默认 `127.0.0.1`；在 TLS 终止和防火墙确认前不要改成 `0.0.0.0`。
-- `DORMPRINT_INTERNAL_SUBNET` / `DORMPRINT_PROXY_IP`：私有 Compose 网络子网与 Nginx 固定地址，默认 `172.30.0.0/24` / `172.30.0.2`。API 只信任该地址转发的 `X-Forwarded-For`；两者必须一起修改且代理地址位于子网内，详见 6.3。
+- `DORMPRINT_INTERNAL_SUBNET` / `DORMPRINT_PROXY_IP`：私有 Compose 网络子网与 Nginx 固定地址，默认 `172.30.0.0/24` / `172.30.0.254`。API 只信任该地址转发的 `X-Forwarded-For`；两者必须一起修改且代理地址位于子网内，详见 6.3。
 
 ### 2.3 主密钥与指纹
 
@@ -71,88 +69,84 @@ printf '%s' "$DORMPRINT_SECRET_KEY" | sha256sum
 
 把结果写入 `DORMPRINT_MASTER_KEY_FINGERPRINT`（只保存指纹，不保存密钥）。恢复脚本会用该指纹校验独立恢复的主密钥是否一致。
 
-## 3. 构建前端与镜像
+## 3. 准备生产环境
 
-前端必须构建真实 API 版本，不能使用演示构建：
-
-```bash
-cd /path/to/dormprint
-npm ci --legacy-peer-deps
-npm run build
-```
-
-`dist/` 由 `proxy` 以只读方式挂载。未构建或误用 `build:demo` 时，代理没有可发布的真实壳。
-
-构建后端镜像（Python 3.12 + LibreOffice Writer/Calc/Impress + Ghostscript + Noto CJK + HEIF/PDF 库；pip 只从锁定 `backend/requirements.txt` 安装）：
+以下命令从仓库根目录执行。首次部署先生成配置文件。已有部署直接使用原文件，核对 Compose 项目名、数据卷名、密钥、域名和管理路径。不要把本机 Docker 栈的凭据用于生产。
 
 ```bash
-docker compose -f deploy/compose.yaml --env-file deploy/.env build api file-worker business-worker beat migrate doctor
-```
-
-备份工具镜像：
-
-```bash
-docker compose -f deploy/compose.yaml --env-file deploy/.env build backup
-```
-
-镜像运行时用户固定为 UID 10001。可用以下命令核对（构建完成后）：
-
-```bash
-docker run --rm dormprint-api:prod id
-docker run --rm dormprint-api:prod sh -c 'soffice --version; gs --version; fc-list :lang=zh | head'
-```
-
-在真实服务器首次构建前，先运行预检：
-
-```bash
-DORMPRINT_SECRET_KEY=... DORMPRINT_PUBLIC_ORIGIN=https://... \
-POSTGRES_PASSWORD=... REDIS_PASSWORD=... \
-bash deploy/scripts/preflight.sh
-```
-
-预检只检查部署事实，不打印秘密；缺 `dist/`、弱/缺密钥、非 HTTPS 源会失败。
-
-## 4. 首次启动与数据库初始化
-
-```bash
-cd /path/to/dormprint
-cp deploy/.env.example deploy/.env
+(umask 077 && cp -n deploy/.env.example deploy/.env)
 chmod 600 deploy/.env
-# 填写真实值；至少替换数据库/Redis 密码、SECRET_KEY、PUBLIC_ORIGIN、PUBLIC_HOST
-docker compose -f deploy/compose.yaml --env-file deploy/.env config >/dev/null
 ```
 
-**不要**用 `create_all` 或测试夹具初始化生产数据库。迁移和首次管理员初始化通过已约定的 CLI 完成：
+按第 2 节替换占位值。建议使用独立的 `openssl rand -hex 32` 输出分别设置三项密钥。自定义路径例如 `VITE_ADMIN_BASE_PATH=/desk`，须同时用于前端构建和 Compose。使用以斜杠开头、不带尾斜杠的独立路径，避开 `/u`、`/api`、`/courier` 和静态资源目录。以下命令假设部署者已审核 `deploy/.env`，内容是可供 Bash 读取的简单变量赋值。不要执行来源不明的 env 文件。
 
 ```bash
-# 1) 数据服务、网络和卷
-docker compose -f deploy/compose.yaml --env-file deploy/.env up -d postgres redis
-docker compose -f deploy/compose.yaml --env-file deploy/.env run --rm volume-init
-
-# 2) Alembic 迁移（等价 python -m app.cli migrate）
-docker compose -f deploy/compose.yaml --env-file deploy/.env run --rm migrate
-
-# 3) 首次管理员：交互输入密码，无默认口令
-docker compose -f deploy/compose.yaml --env-file deploy/.env run --rm init-admin
-
-# 4) 依赖/数据库/Redis/Office/Ghostscript 检查（等价 python -m app.cli doctor）
-docker compose -f deploy/compose.yaml --env-file deploy/.env run --rm doctor
-
-# 5) 启动全部服务
-docker compose -f deploy/compose.yaml --env-file deploy/.env up -d
+dp_compose() { docker compose --env-file deploy/.env -f deploy/compose.yaml "$@"; }
+dp_compose config --quiet
+npm ci --legacy-peer-deps
+VITE_ADMIN_BASE_PATH="$(. deploy/.env && printf '%s' "${VITE_ADMIN_BASE_PATH:-/manage}")" VITE_DEMO_MODE=false npm run build
+(set -a && . deploy/.env && bash deploy/scripts/preflight.sh)
+dp_compose build api backup
 ```
 
-`app/cli.py` 由 Codex 维护；`init-admin` 要求 `--username` 和 `--email`（Compose 取 `DORMPRINT_INITIAL_ADMIN_USERNAME`、`DORMPRINT_INITIAL_ADMIN_EMAIL`），显式创建经部署负责人核验的基础客户账号并授予超管，交互读取两次密码，不接受默认密码。`doctor` 输出数据库、迁移版本、Redis、私有卷、LibreOffice/Ghostscript 状态；任何关键项缺失返回非零。
+API、两个 worker、beat 和部署工具共用同一 `dormprint-api:prod` 镜像。构建一次即可。预检仅覆盖环境变量、产物和脚本，发现 SMTP 与备份警告要单独处理。Nginx 以 UID 101 读取 `dist/`、`deploy/nginx/nginx.conf` 和模板，确认这些公开文件可读、目录可遍历。无需放宽密钥和私有目录的权限。
 
-首次启动后核对：
+## 4. 启动与首次设置
+
+### 4.1 启动并读取入口
+
+在上一步的 Bash 会话中执行。首次建库要直接运行完整的 Alembic 迁移，禁止通过测试夹具、`create_all` 或手工插入版本号创建生产库。
 
 ```bash
+dp_compose up -d --wait postgres redis
+dp_compose run --rm --no-deps volume-init
+dp_compose run --rm --no-deps migrate
+dp_compose run --rm --no-deps doctor
+dp_compose up -d --wait api file-worker business-worker beat proxy
+dp_compose up -d backup
+dp_compose run --rm --no-deps doctor python -m app.cli setup-status
+dp_compose ps
 curl -fsS http://127.0.0.1:8080/api/v1/health/live
 curl -fsS http://127.0.0.1:8080/api/v1/health/ready
-docker compose -f deploy/compose.yaml --env-file deploy/.env ps
 ```
 
-`health/live` 只证明进程存活；`health/ready` 需要数据库。真实用户、价格、SMTP 等业务配置由管理员在后台按现有配置界面填写，部署脚本不会写入示例价目、假订单、假联系方式或默认密码。
+端口改过时同步调整 curl。默认使用第 6 节的外层 HTTPS 入口。确认公网证书、域名、API 同源代理、Cookie 和禁止缓存生效后再访问设置页面。备用 TLS overlay 的健康接口从 HTTPS 访问。备份首次成功前单独核对日志和快照，勿将“已启动”视为“备份成功”。
+
+`live` 检查进程，`ready` 检查数据库，`doctor` 显示迁移版本、存储目录、Redis、Office 和 Ghostscript。文件与业务 worker 分别响应 Celery ping，beat 检查 PID。超管的「营业检查」另做数据库查询、临时文件写入、程序路径与 Redis PING 检测。SMTP 仅验证配置，文件处理进程列为未检测。实际转换、出纸和投递须另行验证。
+
+### 4.2 网页创建与 CLI 二选一
+
+**网页路径**。仅当启动末尾显示首次设置入口时，由部署负责人在无录屏、无日志采集的交互终端显式签发。不要使用 `-T`、重定向、管道或 CI。
+
+```bash
+docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps issue-code
+```
+
+打开终端显示的 HTTPS 地址，默认为 `https://你的域名/manage/setup`。选择「开始设置」，在空表单中输入激活码、工作用户名、已核验且实际控制的邮箱和两次密码。激活码仅限本次创建，15 分钟有效，错误累计 8 次需重签。过期、遗失或怀疑泄露时再次执行同一命令，旧码立即失效。禁止将码放在链接、截图、配置文件或工单中。创建时断网可重新打开入口核对，已关闭就用刚才的邮箱和密码登录。若无人执行过创建却发现已关闭，应核查部署实例和审计记录。
+
+**CLI 备用路径**。在 `deploy/.env` 设置 `DORMPRINT_INITIAL_ADMIN_USERNAME`、`DORMPRINT_INITIAL_ADMIN_EMAIL` 后执行。两次交互输入密码。已有在职超管时命令拒绝重复初始化。
+
+```bash
+dp_compose run --rm --no-deps init-admin
+```
+
+两条路径共用统一账号。使用邮箱和密码从 `/u/account` 登录进入管理工作区，CLI 创建会直接跳到营业信息。工作用户名仅用于内部记录。创建完成后网页认领永久关闭，转交、禁用和恢复备份均不会重开。
+
+### 4.3 最小营业条件与恢复接单
+
+1. 填写服务名称、公开展示名称及微信号、有效电话或微信二维码之一。付款指引和公告可选。营业后这些资料对客户可见。
+2. 保留 PDF，至少配置一种 A4 单面。按元输入，按整数分保存，留空表示未开通，填 0 表示免费。双面按实体纸张计价，单页使用同色单面。启用照片纸才要求单价和实机校准，角订、侧订另需每册张数上限，回形针按枚收费。
+3. 确认待付款自动关闭时间，范围为 5 至 10080 分钟。核对上传、份数、边距和识别页设置。检查手动暂停项，开启营业不会替你取消暂停。
+4. 仅自取时关闭配送，填写详细地址即可。配送需要开放选点的校区、启用的楼栋、每单配送费和同校区可预约时段。未来开放、已满或已截单时，配送暂不可用。若同时提供有效自取，仍可接自取单。
+5. 可跳过 SMTP，游客仍可下单，新注册验证与密码找回受限。邮件配置需单独保存，主动点击测试才会发信。优惠、工资和识别页可稍后配置。
+6. 在「检查与完成」逐项修复阻断，确认后点击「开启营业」。选择「暂不开启，进入后台」会保留进度，用户端仍显示筹备中。之后由超管从「营业检查」继续。已开店可在领取方式设置中暂停接单，恢复时检查暂停项、价格和当前时段，再开启接单。若开关已开启但时段过期，补充可用时段后重新检查即可。
+7. 从独立游客窗口上传真实 PDF，核对预览、价格、提取码及后台同笔订单。检查已有订单、售后、交付及备份，再开放外部流量。
+
+### 4.4 已有部署升级
+
+本次 Alembic 版本为 `ed2612100001`，父版本为 `b246b7791ca0`。新增单行安装记录。仅在迁移启动前当前 schema 没有任何关系且一次迁移到新版本时标记新装。已经存在版本表的空库、旧业务库和无法确认来源的实例均关闭网页认领。保留业务配置、旧开关、权限和订单。旧实例直接进入工作区，新增联系方式要求仅作提醒。
+
+在维护窗口阻止外部写入，保留原项目名、卷、环境、主密钥及代码版本。停止旧服务后，按[备份与恢复](BACKUP-RESTORE.md)创建并验证数据库和文件一致的恢复点。核对更早的[游客订单升级说明](incremental/2026-11-18-guest-order-access.md)及[校区配送说明](incremental/2026-11-03-campus-delivery.md)。使用原项目配置执行第 3 节构建与 4.1 节启动，迁移失败保持停写，禁止混跑新旧版本。核对旧开关、历史订单、权限和入口，再恢复访问。无需签发激活码或重新初始化。已有固定代理地址仍按原值使用，若地址冲突须同时核对静态 IP 与 API 信任配置。首次安装与旧库升级均不会自动开店。
 
 ## 5. Worker、队列与隔离
 
@@ -197,15 +191,15 @@ docker compose -f deploy/compose.yaml -f deploy/compose.tls.yaml \
   --env-file deploy/.env up -d
 ```
 
-该模板监听 443、重定向 80 到 HTTPS、启用 HSTS，并且只发布到回环 `127.0.0.1:8443`。是否由主机/防火墙对外开放仍由部署者决定；未提供证书时不启用此 overlay。示例不包含可用的证书或域名，不能据此声称 TLS 已验收。
+容器内 443 提供 HTTPS 和 HSTS，默认发布到回环 `127.0.0.1:8443`。8080 保留健康探针，其余 HTTP 请求重定向至正式域名。证书及私钥应通过受限权限允许容器 UID 101 读取。使用 overlay 时，每次 Compose 操作都带上相同的两个配置文件。是否由主机/防火墙对外开放仍由部署者决定；未提供证书时不启用此 overlay。示例不包含可用的证书或域名，不能据此声称 TLS 已验收。
 
 ### 6.3 客户端 IP 与可信代理边界
 
 登录设备页记录的 IP 来自 API 实际看到的 TCP 对端，而不是客户端可随意提交的头。仓库内的边界是：
 
 1. 容器内 Nginx 对 `/api/` **覆盖**（不追加）`X-Real-IP` 和 `X-Forwarded-For` 为 `$remote_addr`，即它接受的 TCP 对端；客户端自带的 `X-Forwarded-For` 链既不会被保留，也不会到达 API。
-2. API 只信任来自 `DORMPRINT_PROXY_IP` 的转发头。默认 `internal` 网络子网为 `DORMPRINT_INTERNAL_SUBNET=172.30.0.0/24`，`proxy` 固定在 `DORMPRINT_PROXY_IP=172.30.0.2`；两个值必须一起修改，代理地址必须在子网内；修改子网后需重建 `internal` 网络（`docker compose down` 后重新 `up`，会短暂中断）。`api` 不发布端口，只有 `proxy` 发布回环端口。
-3. `deploy/local.sh` 为本地栈导出 `172.31.0.0/24` 与 `172.31.0.2`，与生产默认网段错开；如需在同一主机并行运行两套栈，不要复用同一子网。
+2. API 只信任来自 `DORMPRINT_PROXY_IP` 的转发头。默认 `internal` 网络子网为 `DORMPRINT_INTERNAL_SUBNET=172.30.0.0/24`，`proxy` 固定在 `DORMPRINT_PROXY_IP=172.30.0.254`；两个值必须一起修改，代理地址必须在子网内；修改子网后需重建 `internal` 网络（`docker compose down` 后重新 `up`，会短暂中断）。`api` 不发布端口，只有 `proxy` 发布回环端口。
+3. `deploy/local.sh` 为本地栈导出 `172.31.0.0/24` 与 `172.31.0.254`，与生产默认网段错开；如需在同一主机并行运行两套栈，不要复用同一子网。
 4. 若前面还有一层外部反向代理/负载均衡（主机 Caddy/Nginx、云 LB），容器内 Nginx 看到的 `$remote_addr` 是到它这条 TCP 连接的来源（通常是 Docker 网关或主机地址），因此设备页默认显示该地址，而不是终端用户地址。**不要**让外层代理透传用户可提交的 `X-Forwarded-For`。只有外层代理自己也覆盖/清洗该头、且部署者在**容器内 Nginx** 显式声明可信外层（例如在 `location /api/` 外配置 `set_real_ip_from <外层地址或 CIDR>; real_ip_header X-Forwarded-For; real_ip_recursive on;`）时，容器内 `$remote_addr` 才会被 realip 模块还原为真实客户端并被记录。只能在容器内加入真实可控的代理网段；禁止 `0.0.0.0/0`，也不要信任任意用户提交的头，否则又会变成可伪造。
 5. 仓库默认无法识别部署环境之外的未知代理，也没有为外部代理预置 `set_real_ip_from`。未显式配置上述可信来源时，保持显示最外层 TCP 对端地址是安全选择，不猜测真实用户 IP。
 6. 记录字段上线前的历史会话无法可靠恢复，界面显示“未记录”；新登录才记录浏览器与登录 IP。共享 NAT/公司出口会显示同一个出口 IP，这是网络事实而非伪造。
@@ -240,7 +234,9 @@ API 和 `business-worker` 接入 `egress` 网络，因此 API 的真实 SMTP 连
 
 ## 9. 实际验收与未验收项
 
-已实际执行（2026-10-30，本机）：
+2026-12-28 在隔离项目验证了首次部署、临时 TLS、游客 PDF 首单、CLI 续填和旧库迁移。详见[验收记录](qa/first-run/README.md)。
+
+2026-10-30 已完成以下本机验收。
 
 - `docker compose -f deploy/compose.yaml config`：Compose 渲染成功；缺强制秘密/源时失败关闭；
 - `pytest backend/tests/test_deployment.py backend/tests/test_backup_tools.py`：见本轮报告与下方结果；

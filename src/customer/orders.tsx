@@ -396,8 +396,10 @@ function ContactContent() {
         <span>
           <MessageCircle size={24} />
         </span>
-        <h2>添加管理员微信</h2>
+        <h2>{data.config.displayName || "联系管理员"}</h2>
       </div>
+      {data.config.guide && <p>{data.config.guide}</p>}
+      {data.config.phone && <p>联系电话：{data.config.phone}</p>}
       {data.config.qrUrl ? (
         <>
           <button className="qr-image" onClick={() => setQr(true)}>
@@ -408,7 +410,7 @@ function ContactContent() {
             <Download size={16} />
           </a>
         </>
-      ) : !data.config.wechat ? (
+      ) : !data.config.wechat && !data.config.phone ? (
         <p className="form-hint">管理员微信暂未配置</p>
       ) : null}
       {data.config.wechat && (

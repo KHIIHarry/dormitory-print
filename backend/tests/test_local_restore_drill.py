@@ -1,6 +1,6 @@
 """Bounded local backup/restore drill against the dedicated drill PostgreSQL.
 
-Only ``dormprint-drill-pg`` (127.0.0.1:55433) and the already-built
+Only dedicated ``dormprint-drill-pg[-<random hex>]`` (127.0.0.1:55433) and the already-built
 ``dormprint-backup:prod`` image are used.  Docker named volumes keep the
 restic data, state and private storage isolated and disposable; the deployment
 scripts are bind-mounted read-only from ``deploy/backup`` so the latest code is
@@ -328,7 +328,7 @@ def _volume_sha(volume: str, relative: str) -> str:
 def _container_env(database: str, password: str, restic_password: str,
                    secret_key: str) -> dict[str, str]:
     assert DRILL_PORT != "55432", "drill must never use the shared test PostgreSQL port"
-    assert DRILL_CONTAINER == "dormprint-drill-pg", "only the dedicated drill container is allowed"
+    assert re.fullmatch(r"dormprint-drill-pg(?:-[0-9a-f]{12})?", DRILL_CONTAINER), "only the dedicated drill container is allowed"
     env = os.environ.copy()
     env.update({
         "PGHOST": DRILL_DOCKER_HOST,

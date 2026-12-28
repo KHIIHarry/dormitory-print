@@ -803,3 +803,19 @@ class SupplementaryDispute(Entity, Base):
     status: Mapped[str] = mapped_column(String(24), default='OPEN')
     resolution: Mapped[str] = mapped_column(Text, default='')
     actor_id: Mapped[str] = mapped_column(String(64), default='')
+
+
+class Installation(Base):
+    """Only an empty-schema migration can set fresh. Claiming is irreversible."""
+    __tablename__ = 'installation'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    fresh: Mapped[bool]
+    claimed: Mapped[bool]
+    completed: Mapped[bool]
+    deferred: Mapped[bool] = mapped_column(default=False)
+    version: Mapped[int] = mapped_column(default=1)
+    saved: Mapped[list] = mapped_column(J, default=list)
+    code_hash: Mapped[str | None] = mapped_column(String(64))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(default=0)
+    __table_args__ = (CheckConstraint('id = 1'),)

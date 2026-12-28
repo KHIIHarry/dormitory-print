@@ -147,6 +147,10 @@ def create_app(modules=None):
                         actor=await _database_call(_security_pool,resolve_actor,session,request)
                         scope=actor_key(actor,request,payload)
             if cached:
+                # The capability list can stay unchanged during super-admin transfer.
+                if request.url.path.startswith('/api/v1/admin/setup/'):
+                    from .setup import authorize
+                    await _database_call(_security_pool, authorize, session, actor)
                 data=unseal(cached.encrypted_response)
                 await _database_call(_security_pool,validate_order_replay,session,actor,request,payload,cached,data)
                 response=JSONResponse(data['body'],status_code=cached.status_code)
@@ -221,7 +225,7 @@ def create_app(modules=None):
             raise DomainError('NOT_FOUND','未找到当前身份的操作结果',404)
         return ok({'status':'COMPLETED','statusCode':record.status_code,'result':public_result_reference(record.result_ref)})
 
-    names=modules if modules is not None else ['config','auth','growth','mail','media','commerce','production','delivery','after_sales','exports','maintenance','benefits','payroll','supplementary','finance','notifications','business_reports','payroll_reports']
+    names=modules if modules is not None else ['config','auth','setup','growth','mail','media','commerce','production','delivery','after_sales','exports','maintenance','benefits','payroll','supplementary','finance','notifications','business_reports','payroll_reports']
     for name in names:
         if importlib.util.find_spec('app.'+name):
             module=importlib.import_module('app.'+name)

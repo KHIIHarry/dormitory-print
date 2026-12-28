@@ -113,7 +113,7 @@ def test_env_examples_are_placeholders_only_and_https(monkeypatch):
                  if line.strip() and not line.strip().startswith("#")]
         for line in lines:
             key = line.split("=", 1)[0]
-            assert key.startswith(("DORMPRINT_", "POSTGRES_", "REDIS_", "RESTIC_",
+            assert key == "VITE_ADMIN_BASE_PATH" or key.startswith(("DORMPRINT_", "POSTGRES_", "REDIS_", "RESTIC_",
                                    "AWS_", "BACKUP_", "PG")), (path, key)
         assert "DORMPRINT_SECRET_KEY=" in text
         assert "DORMPRINT_PUBLIC_ORIGIN=https://" in text
@@ -354,3 +354,18 @@ def test_deployment_docs_do_not_claim_unprovided_infrastructure():
     assert "restic" in backup_doc.lower()
     assert "tombstone" in backup_doc.lower() or "墓碑" in backup_doc
     assert "4" in backup_doc and "小时" in backup_doc or "hour" in backup_doc.lower()
+
+
+def test_first_start_probes_and_terminal(compose):
+    services = compose["services"]
+    for name in ("file-worker", "business-worker"):
+        assert "inspect ping" in " ".join(services[name]["healthcheck"]["test"])
+    assert "celerybeat.pid" in " ".join(services["beat"]["healthcheck"]["test"])
+    assert "/etc/nginx/conf.d" in str(services["proxy"]["tmpfs"])
+    output = subprocess.run(["docker", "compose", "-f", str(COMPOSE), "--profile", "tools",
+                             "config", "--format", "json"], env={**os.environ, **COMPOSE_TEST_ENV,
+                             "VITE_ADMIN_BASE_PATH": "/office"}, capture_output=True, check=True)
+    issuer = json.loads(output.stdout)["services"]["issue-code"]
+    assert issuer["logging"]["driver"] == "none"
+    assert issuer["tty"] and issuer["stdin_open"]
+    assert issuer["environment"]["VITE_ADMIN_BASE_PATH"] == "/office"

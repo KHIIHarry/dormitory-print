@@ -2107,6 +2107,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review */
+        get: operations["review_api_v1_admin_setup_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/setup/defer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Defer */
+        post: operations["defer_api_v1_admin_setup_defer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/setup/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open Service */
+        post: operations["open_service_api_v1_admin_setup_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/setup/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resume */
+        get: operations["resume_api_v1_admin_setup_progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/setup/step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Step */
+        post: operations["save_step_api_v1_admin_setup_step_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/slots": {
         parameters: {
             query?: never;
@@ -3954,6 +4039,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status_api_v1_setup_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/setup/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim */
+        post: operations["claim_api_v1_setup_claim_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/upload-sessions": {
         parameters: {
             query?: never;
@@ -4161,6 +4280,8 @@ export interface components {
             maxPages: number;
             /** Maxpixels */
             maxPixels: number;
+            /** Nextdeliveryopenat */
+            nextDeliveryOpenAt?: string | null;
             /** Officialwebsiteurl */
             officialWebsiteUrl: string;
             /** Orderwebsiteurl */
@@ -4184,6 +4305,10 @@ export interface components {
             sections?: components["schemas"]["ConfigSectionsView"] | null;
             /** Serviceenabled */
             serviceEnabled: boolean;
+            /** Servicename */
+            serviceName: string;
+            /** Servicestate */
+            serviceState?: ("PREPARING" | "OPEN" | "PAUSED" | "NO_SLOTS") | null;
             /** Unpaidtimeoutminutes */
             unpaidTimeoutMinutes: number | null;
             /** Version */
@@ -5624,6 +5749,20 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** Check */
+        Check: {
+            /** Label */
+            label: string;
+            /** Message */
+            message: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "PASS" | "BLOCK" | "WARN" | "UNKNOWN";
+            /** Step */
+            step: string;
+        };
         /** ChecklistItemDTO */
         ChecklistItemDTO: {
             /**
@@ -5672,6 +5811,24 @@ export interface components {
              * @enum {string}
              */
             solution: "REFUND" | "REPRINT";
+        };
+        /** Claim */
+        Claim: {
+            /** Code */
+            code: string;
+            /** Confirmpassword */
+            confirmPassword: string;
+            /** Email */
+            email: string;
+            /** Password */
+            password: string;
+            /** Username */
+            username: string;
+        };
+        /** ClaimStatus */
+        ClaimStatus: {
+            /** Claimable */
+            claimable: boolean;
         };
         /** ConfigFeatures */
         ConfigFeatures: {
@@ -5756,6 +5913,8 @@ export interface components {
             phone?: string | null;
             /** Qrurl */
             qrUrl?: string | null;
+            /** Servicename */
+            serviceName?: string | null;
             /** Version */
             version: number;
             /** Wechat */
@@ -5773,8 +5932,22 @@ export interface components {
             phone?: string | null;
             /** Qrurl */
             qrUrl?: string | null;
+            /** Servicename */
+            serviceName?: string | null;
             /** Wechat */
             wechat?: string | null;
+        };
+        /** ContactStep */
+        ContactStep: {
+            announcement: components["schemas"]["AnnouncementPatch"];
+            contact: components["schemas"]["ContactPatch"];
+            /** Expectedversion */
+            expectedVersion: number;
+            /**
+             * Step
+             * @constant
+             */
+            step: "contact";
         };
         /** CorrectionInput */
         CorrectionInput: {
@@ -6774,6 +6947,12 @@ export interface components {
             /** Requestid */
             requestId: string;
         };
+        /** Envelope[ClaimStatus] */
+        Envelope_ClaimStatus_: {
+            data: components["schemas"]["ClaimStatus"];
+            /** Requestid */
+            requestId: string;
+        };
         /** Envelope[ContactConfigView] */
         Envelope_ContactConfigView_: {
             data: components["schemas"]["ContactConfigView"];
@@ -7128,6 +7307,12 @@ export interface components {
             /** Requestid */
             requestId: string;
         };
+        /** Envelope[Progress] */
+        Envelope_Progress_: {
+            data: components["schemas"]["Progress"];
+            /** Requestid */
+            requestId: string;
+        };
         /** Envelope[PromotionRecords] */
         Envelope_PromotionRecords_: {
             data: components["schemas"]["PromotionRecords"];
@@ -7221,6 +7406,12 @@ export interface components {
         /** Envelope[SettlementDTO] */
         Envelope_SettlementDTO_: {
             data: components["schemas"]["SettlementDTO"];
+            /** Requestid */
+            requestId: string;
+        };
+        /** Envelope[SetupView] */
+        Envelope_SetupView_: {
+            data: components["schemas"]["SetupView"];
             /** Requestid */
             requestId: string;
         };
@@ -8063,6 +8254,16 @@ export interface components {
              * @enum {string}
              */
             status: "QUEUED" | "ACCEPTED" | "UNAVAILABLE";
+        };
+        /** MailStep */
+        MailStep: {
+            /** Expectedversion */
+            expectedVersion: number;
+            /**
+             * Step
+             * @constant
+             */
+            step: "mail";
         };
         /** MailTemplateDTO */
         MailTemplateDTO: {
@@ -8920,6 +9121,18 @@ export interface components {
              */
             photoUrl: string;
         };
+        /** PickupStep */
+        PickupStep: {
+            /** Expectedversion */
+            expectedVersion: number;
+            fulfillment: components["schemas"]["FulfillmentPatch"];
+            prices: components["schemas"]["PricePatch"];
+            /**
+             * Step
+             * @constant
+             */
+            step: "pickup";
+        };
         /** PolicyCatalogDTO */
         PolicyCatalogDTO: {
             defaultPolicy?: components["schemas"]["PolicyDTO"] | null;
@@ -9218,6 +9431,18 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** PricesStep */
+        PricesStep: {
+            /** Expectedversion */
+            expectedVersion: number;
+            prices: components["schemas"]["PricePatch"];
+            services: components["schemas"]["ServicesPatch"];
+            /**
+             * Step
+             * @constant
+             */
+            step: "prices";
+        };
         /** PricesView */
         PricesView: {
             /** Bwduplex */
@@ -9462,6 +9687,17 @@ export interface components {
             /** Expectedversion */
             expectedVersion: number;
         };
+        /** Progress */
+        Progress: {
+            /** Completed */
+            completed: boolean;
+            /** Deferred */
+            deferred: boolean;
+            /** Saved */
+            saved: string[];
+            /** Version */
+            version: number;
+        };
         /** PromotionExportCreate */
         PromotionExportCreate: {
             /** Fields */
@@ -9658,6 +9894,8 @@ export interface components {
             maxPages: number;
             /** Maxpixels */
             maxPixels: number;
+            /** Nextdeliveryopenat */
+            nextDeliveryOpenAt?: string | null;
             /** Officialwebsiteurl */
             officialWebsiteUrl: string;
             /** Orderwebsiteurl */
@@ -9680,6 +9918,10 @@ export interface components {
             quoteMinutes: number;
             /** Serviceenabled */
             serviceEnabled: boolean;
+            /** Servicename */
+            serviceName: string;
+            /** Servicestate */
+            serviceState?: ("PREPARING" | "OPEN" | "PAUSED" | "NO_SLOTS") | null;
             /** Unpaidtimeoutminutes */
             unpaidTimeoutMinutes: number | null;
             /** Version */
@@ -10148,6 +10390,19 @@ export interface components {
              */
             revokedCount: number;
         };
+        /** RulesStep */
+        RulesStep: {
+            /** Expectedversion */
+            expectedVersion: number;
+            photo: components["schemas"]["PhotoPatch"];
+            services: components["schemas"]["ServicesPatch"];
+            /**
+             * Step
+             * @constant
+             */
+            step: "rules";
+            workflow: components["schemas"]["WorkflowPatch"];
+        };
         /** SaleOrderMatch */
         SaleOrderMatch: {
             /**
@@ -10450,6 +10705,29 @@ export interface components {
             paymentDifferenceCents?: number | null;
             /** Settlementkind */
             settlementKind: string;
+        };
+        /** SetupView */
+        SetupView: {
+            /** Accepting */
+            accepting: boolean;
+            /**
+             * Checkedat
+             * Format: date-time
+             */
+            checkedAt: string;
+            /** Checks */
+            checks: components["schemas"]["Check"][];
+            /** Completed */
+            completed: boolean;
+            /** Deferred */
+            deferred: boolean;
+            /** Ready */
+            ready: boolean;
+            /** Saved */
+            saved: string[];
+            sections: components["schemas"]["ConfigSectionsView"];
+            /** Version */
+            version: number;
         };
         /** SheetDTO */
         SheetDTO: {
@@ -11028,6 +11306,8 @@ export interface components {
              * @enum {string}
              */
             role: "ADMIN" | "COURIER";
+            /** Setuprequired */
+            setupRequired?: boolean | null;
             /** Username */
             username: string;
         };
@@ -11399,6 +11679,11 @@ export interface components {
             warnings?: {
                 [key: string]: unknown;
             }[];
+        };
+        /** Version */
+        Version: {
+            /** Expectedversion */
+            expectedVersion: number;
         };
         /** VersionReason */
         VersionReason: {
@@ -18957,6 +19242,249 @@ export interface operations {
             };
         };
     };
+    review_api_v1_admin_setup_get: {
+        parameters: {
+            query?: {
+                runtime?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_SetupView_"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    defer_api_v1_admin_setup_defer_post: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。 */
+                "Idempotency-Key": string;
+                /** @description 必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。 */
+                "X-CSRF-Token": string;
+                /** @description 浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。 */
+                Origin?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Version"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_Progress_"];
+                };
+            };
+            /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    open_service_api_v1_admin_setup_open_post: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。 */
+                "Idempotency-Key": string;
+                /** @description 必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。 */
+                "X-CSRF-Token": string;
+                /** @description 浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。 */
+                Origin?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Version"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_Progress_"];
+                };
+            };
+            /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    resume_api_v1_admin_setup_progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_Progress_"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_step_api_v1_admin_setup_step_post: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。 */
+                "Idempotency-Key": string;
+                /** @description 必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。 */
+                "X-CSRF-Token": string;
+                /** @description 浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。 */
+                Origin?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactStep"] | components["schemas"]["PricesStep"] | components["schemas"]["RulesStep"] | components["schemas"]["PickupStep"] | components["schemas"]["MailStep"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_Progress_"];
+                };
+            };
+            /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     admin_slots_api_v1_admin_slots_get: {
         parameters: {
             query?: {
@@ -24773,6 +25301,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_SlotListView_"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    status_api_v1_setup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_ClaimStatus_"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    claim_api_v1_setup_claim_post: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。 */
+                "Idempotency-Key": string;
+                /** @description 必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。 */
+                "X-CSRF-Token": string;
+                /** @description 浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。 */
+                Origin?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Claim"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_ClaimStatus_"];
+                };
+            };
+            /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */

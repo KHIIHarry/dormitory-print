@@ -112,8 +112,15 @@ try {
   await forwarded.page.goto(link(firstToken));
   await expect(forwarded.page).toHaveURL(new RegExp(`/u/orders/${orderId}$`));
   await expect(forwarded.page.getByText('游客订单链接默认有效 14 天', { exact: true })).toBeVisible();
-  expect(await forwarded.page.evaluate(token =>
-    JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }).includes(token), firstToken)).toBe(false);
+  // The versioned guest link is available for copying in this tab only.
+  const guestStorage = token => forwarded.page.evaluate(value => {
+    const { ['dormprint:savedAccessLinks:v1']: links, ...other } = sessionStorage;
+    return {
+      tab: links?.includes(value) ?? false,
+      elsewhere: JSON.stringify([{...localStorage}, other]).includes(value),
+    };
+  }, token);
+  await expect.poll(() => guestStorage(firstToken)).toEqual({tab:true, elsewhere:false});
   await original.page.goto(`${base}/u/orders/${orderId}`);
   await expect(original.page.getByText('游客订单链接默认有效 14 天', { exact: true })).toBeVisible();
   await original.page.screenshot({ path: join(process.env.DORMPRINT_BROWSER_QA_DIR, 'guest-active-mobile.png'), fullPage: true });
@@ -131,6 +138,7 @@ try {
     await resume(page);
     await expect(page.getByRole('heading', { name: '游客订单链接已停止访问', exact: true })).toBeVisible();
   }
+  await expect.poll(() => guestStorage(firstToken)).toEqual({tab:false, elsewhere:false});
   await forwarded.page.screenshot({ path: join(process.env.DORMPRINT_BROWSER_QA_DIR, 'guest-closed-mobile.png'), fullPage: true });
   await verifyCustomerShell(forwarded.page, 'guest-closed-full');
   await forwarded.page.setViewportSize({ width: 375, height: 812 });
@@ -192,7 +200,7 @@ try {
   await expect(admin.page.locator('.order-customer-identity a.order-pickup-origin svg')).toBeVisible();
   await original.page.goto(`${base}/u/orders`);
   await expect(original.page.locator(`a[href="/u/orders/${expiredOrderId}"]`)).toBeVisible();
-  console.log('REAL_GUEST_BROWSER_PASS: actual UI and API reset, open, close, reset, old-link denial, original-device claim, admin association by email, forwarded-session revocation, account ownership, no token storage.');
+  console.log('REAL_GUEST_BROWSER_PASS: actual UI and API reset, open, close, reset, old-link denial, original-device claim, admin association by email, forwarded-session revocation, account ownership, tab-only guest link cleared on closure.');
 } finally {
   for (const context of contexts) await context.close();
   await browser.close();

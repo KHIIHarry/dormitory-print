@@ -24,9 +24,9 @@ chmod 600 "$local_env_file"
 # run side by side.  The proxy hop must stay inside the subnet and must match
 # the API's --forwarded-allow-ips (compose.yaml interpolates both values).
 export DORMPRINT_INTERNAL_SUBNET="${DORMPRINT_INTERNAL_SUBNET:-172.31.0.0/24}"
-export DORMPRINT_PROXY_IP="${DORMPRINT_PROXY_IP:-${DORMPRINT_INTERNAL_SUBNET%.*}.2}"
+export DORMPRINT_PROXY_IP="${DORMPRINT_PROXY_IP:-${DORMPRINT_INTERNAL_SUBNET%.*}.254}"
 
-compose=(docker compose --project-name dormprint-local
+compose=(docker compose --project-name "${DORMPRINT_LOCAL_PROJECT:-dormprint-local}"
   --env-file "$local_env_file"
   -f "$deploy_dir/compose.yaml" -f "$deploy_dir/compose.local.yaml")
 
@@ -40,7 +40,11 @@ case "$action" in
     "${compose[@]}" run --rm --no-deps migrate
     "${compose[@]}" up -d --wait api file-worker business-worker beat proxy
     "${compose[@]}" run --rm --no-deps doctor
-    printf '\nDormPrint is running at http://localhost:8080\n'
+    "${compose[@]}" run --rm --no-deps doctor python -m app.cli setup-status
+    ;;
+  issue-code)
+    [[ -t 0 && -t 1 ]] || { echo '请使用交互终端，禁止重定向。' >&2; exit 2; }
+    "${compose[@]}" run --rm --no-deps issue-code
     ;;
   init-admin)
     "${compose[@]}" run --rm --no-deps init-admin python -m app.cli init-admin "$@"

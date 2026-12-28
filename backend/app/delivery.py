@@ -958,12 +958,23 @@ def _valid_courier(db, courier_id: str | None) -> Staff | None:
 
 @router.get('/public/map', response_model=Envelope[PublicMapView])
 def public_map(db=Depends(get_db)):
+    from .models import Installation
+    installation = db.get(Installation, 1)
+    if installation and installation.fresh and not installation.completed:
+        return ok({'version': 1, 'items': [], 'campuses': []})
     ensure_default_campus(db)
     return ok(public_map_data(db))
 
 
 @router.get('/public/slots', response_model=Envelope[SlotListView])
 def public_slots(date: str | None = None, campus_id: str | None = Query(default=None, alias='campusId'), db=Depends(get_db)):
+    from .models import Installation
+    from .readiness import evaluate
+    installation = db.get(Installation, 1)
+    if installation and installation.fresh:
+        result = evaluate(db, installation)
+        if result.state != 'OPEN' or not result.delivery:
+            return ok({'items': []})
     now = utcnow()
     today = to_shanghai_date(now)
     query = select(DeliverySlot).where(

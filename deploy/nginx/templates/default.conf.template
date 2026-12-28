@@ -50,7 +50,7 @@ server {
         add_header Referrer-Policy "no-referrer" always;
     }
 
-    # PWA control files (root and scoped aliases) must not be cached.
+    # PWA control files (root and scoped paths) must not be cached.
     location ~ ^/(?:(u|manage|courier)/)?(sw\.js|manifest\.webmanifest)$ {
         try_files $uri =404;
         add_header Cache-Control "no-cache" always;

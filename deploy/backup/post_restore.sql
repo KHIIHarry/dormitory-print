@@ -21,6 +21,15 @@
 
 BEGIN;
 
+-- Restoring even a pre-claim backup must never revive browser credentials.
+DO $$
+BEGIN
+    IF to_regclass('installation') IS NOT NULL THEN
+        UPDATE installation SET claimed = true, code_hash = NULL,
+            expires_at = NULL, failures = 0, version = version + 1;
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS _dormprint_restore_authority (
     kind text NOT NULL,
     id text NOT NULL,

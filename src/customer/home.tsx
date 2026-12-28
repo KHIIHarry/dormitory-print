@@ -1,3 +1,4 @@
+import { closedMessage } from "../lib/print-options";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -25,6 +26,10 @@ export function Home() {
   const configReady = DEMO || !!configState?.hasData;
   const { config } = data;
   const [faq, setFaq] = useState<number | null>(0);
+  const prices = config.prices;
+  const colors = [prices.bwSingle != null && "黑白", prices.colorSingle != null && "彩色"].filter(Boolean).join(" / ");
+  const duplex = prices.bwDuplex != null || prices.colorDuplex != null;
+  const phoneOnly = config.phone && !config.wechat && !config.qrUrl;
   const faqs = [
     [
       "上传什么格式的文件比较好？",
@@ -32,13 +37,25 @@ export function Home() {
     ],
     [
       "打印完成后怎么领取？",
-      "下单时选择校园楼栋和开放的预约时段。管理员安排配送后，可在订单详情查看最新时间与领取地点。",
+      config.fulfillment?.pickupAvailable
+        ? config.fulfillment.deliveryEnabled
+          ? "下单时选择自取或预约配送，订单详情会显示本次领取安排。"
+          : "下单后在订单详情查看自取地址，收到备妥通知后凭提取码领取。"
+        : "下单时选择校园楼栋和开放的预约时段。管理员安排配送后，可在订单详情查看最新时间与领取地点。",
     ],
     [
       "可以在线支付吗？",
-      "目前使用微信联系管理员并线下付款。提交订单后，复制提取码和金额发送给管理员，核对收款后安排打印。",
+      "目前采用线下付款。提交订单后，请按订单详情中的联系方式向管理员提供提取码和金额，核对收款后安排打印。",
     ],
   ];
+  if (configReady && config.serviceState === "PREPARING" && !configState?.error)
+    return <main className="content-page">
+      <section className="empty">
+        <Printer size={42} />
+        <h1>服务筹备中</h1><p>开放接单后，就可以在这里上传文件了。</p>
+        <Link className="btn secondary" to="/u/account/login">账号登录</Link>
+      </section>
+    </main>;
   return (
     <main className="home-page">
       <section className="hero">
@@ -56,11 +73,11 @@ export function Home() {
         <div className="hero-shade" />
         <div className="open-status">
           <i className={configReady && config.serviceEnabled ? "" : "closed"} />
-          {!configReady
+          {configState?.error ? "营业状态暂时无法读取" : !configReady
             ? "正在读取营业状态…"
             : config.serviceEnabled
               ? "正在营业，今天也为你认真打印"
-              : "暂时休息中，历史订单仍可查询"}
+              : closedMessage(config)}
         </div>
         <div className="hero-content">
           <h1>
@@ -91,7 +108,7 @@ export function Home() {
           <div style={{ flex: 1 }}>
             {configReady ? (
               <p>
-                {config.announcement || "欢迎使用宿舍打印，请留意开放时段。"}
+                {config.announcement || `欢迎使用${config.serviceName || "宿舍打印"}，请留意开放时段。`}
               </p>
             ) : (
               <p>
@@ -136,14 +153,14 @@ export function Home() {
               <div className="service-card-copy">
                 <h3>A4 文档打印</h3>
                 <p>课件 · 复习资料 · 论文报告</p>
-                <span>黑白 / 彩色 · 单面 / 双面</span>
+                <span>{colors} · 单面{duplex && " / 双面"}</span>
               </div>
               <div className="service-card-tail">
                 <b>
                   {!configReady
                     ? "—"
-                    : config.prices.bwSingle !== null
-                      ? money(config.prices.bwSingle)
+                    : (prices.bwSingle ?? prices.colorSingle) != null
+                      ? money((prices.bwSingle ?? prices.colorSingle)!)
                       : "待配置"}
                   <small>/ 张起</small>
                 </b>
@@ -152,7 +169,7 @@ export function Home() {
                 </span>
               </div>
             </Link>
-            <Link className="service-card" to="/u/new?type=photo">
+            {prices.photo != null && config.photoEnabled !== false && config.photoCalibrated !== false && <Link className="service-card" to="/u/new?type=photo">
               <div className="service-icon">
                 <Image size={28} />
               </div>
@@ -174,7 +191,7 @@ export function Home() {
                   <ArrowUpRight size={20} />
                 </span>
               </div>
-            </Link>
+            </Link>}
           </div>
         </section>
         <section className="home-workflow">
@@ -186,7 +203,7 @@ export function Home() {
             {[
               { Icon: Upload, title: "上传文件" },
               { Icon: Printer, title: "设置与预览" },
-              { Icon: FileCheck2, title: "微信确认" },
+              { Icon: FileCheck2, title: phoneOnly ? "电话确认" : "微信确认" },
               { Icon: PackageCheck, title: "安心收取" },
             ].map(({ Icon, title }, i) => (
               <div className="workflow-step" key={title}>

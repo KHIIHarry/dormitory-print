@@ -47,6 +47,7 @@ export function IdentityProvider({ children }: { children: ReactNode }) {
   const [customerReady, setCustomerReady] = useState(DEMO);
   const query = useQueryClient();
   const revision = useRef(0);
+  const signingIn = useRef(false);
   const customerRef = useRef(customer);
   const invalidate = () => {
     revision.current++;
@@ -132,9 +133,15 @@ export function IdentityProvider({ children }: { children: ReactNode }) {
         },
       },
     );
+    signingIn.current = true;
+    setStaffReady(false);
     invalidate();
-    await refreshCustomer();
-    await refreshStaff();
+    try {
+      await refreshCustomer();
+    } finally {
+      await refreshStaff();
+      signingIn.current = false;
+    }
     return result.recovered === true;
   };
   const clearCustomer = () => {
@@ -167,8 +174,8 @@ export function IdentityProvider({ children }: { children: ReactNode }) {
   // A customer transition may cancel the staff probe. Probe again in the new
   // generation; the effective staff role is derived from the one account session.
   useEffect(() => {
-    if (!DEMO) void refreshStaff();
-  }, [generation]);
+    if (!DEMO && customerReady && !signingIn.current) void refreshStaff();
+  }, [generation, customerReady]);
   return (
     <Context.Provider
       value={{

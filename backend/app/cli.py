@@ -55,6 +55,8 @@ def main():
     parser=argparse.ArgumentParser(description='DormPrint deployment and operations')
     sub=parser.add_subparsers(dest='command',required=True)
     sub.add_parser('migrate')
+    sub.add_parser('issue-code', help='仅在受控交互终端签发一次性网页激活码')
+    sub.add_parser('setup-status', help='显示部署入口，不签发凭证')
     init=sub.add_parser('init-admin')
     init.add_argument('--username',required=True)
     init.add_argument('--email',required=True,help='超级管理员基础客户账号邮箱，须由部署负责人核验')
@@ -85,6 +87,32 @@ def main():
         return
     db.configure()
     if args.command=='migrate':migrate()
+    elif args.command in ('issue-code', 'setup-status'):
+        import os
+        from .setup import claimable, issue_code
+        from .core import DomainError
+        from .models import Installation
+        base = os.getenv('VITE_ADMIN_BASE_PATH', '/manage').rstrip('/')
+        url = get_settings().public_origin.rstrip('/') + base
+        if args.command == 'setup-status':
+            with SessionLocal() as session:
+                if claimable(session, session.get(Installation, 1)):
+                    print(f'首次设置入口 {url}/setup')
+                    if get_settings().environment == 'production':
+                        print('受控终端取码或重签：docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps issue-code')
+                    else:
+                        print('受控终端取码或重签：bash deploy/local.sh issue-code')
+                else:
+                    print(f'管理工作区 {url}/')
+        else:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                parser.exit(2, '仅允许在交互终端签发，请勿重定向或记录会话。\n')
+            try:
+                with SessionLocal.begin() as session:
+                    code = issue_code(session)
+            except DomainError as error:
+                parser.exit(2, error.message + '\n')
+            print(f'{url}/setup\n一次性激活码（15 分钟内有效，重签后旧码立即失效） {code}')
     elif args.command=='init-admin':
         password=sys.stdin.readline().rstrip('\r\n') if args.password_stdin else getpass.getpass('管理员初始密码: ')
         if not args.password_stdin and password!=getpass.getpass('再次输入密码: '):

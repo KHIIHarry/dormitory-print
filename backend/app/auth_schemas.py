@@ -229,6 +229,7 @@ class RevokeResult(DTO):
 
 
 class StaffSessionView(DTO):
+    setup_required: bool | None = None
     account_id: str
     is_super_admin: bool = False
     discount_level: int | None = Field(default=None, ge=1, le=6)

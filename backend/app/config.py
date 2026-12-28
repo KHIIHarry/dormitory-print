@@ -1,3 +1,4 @@
+from datetime import datetime
 from copy import deepcopy
 from typing import Literal
 
@@ -7,7 +8,7 @@ from sqlalchemy import select
 
 from .core import Actor, DTO, DomainError, Envelope, actor_dep, advisory_lock, audit, lock, ok, require_admin, touch
 from .db import get_db
-from .models import Asset, Campus, ConfigSection, Location
+from .models import Asset, Campus, ConfigSection, Location, Installation
 from .settings import get_settings
 
 router = APIRouter()
@@ -20,7 +21,7 @@ DEFAULTS = {
         'photoEnabled':False,'photoCalibrated':False},
     'photo': {'photoWidthMm':127,'photoHeightMm':89,'margins':{'top':3,'bottom':3,'left':3,'right':3},
         'a4Margins':{'top':3,'bottom':3,'left':3,'right':3}},
-    'contact': {'wechat':'','phone':'','qrUrl':'','displayName':'DormPrint','guide':''},
+    'contact': {'serviceName':'DormPrint','wechat':'','phone':'','qrUrl':'','displayName':'DormPrint','guide':''},
     'announcement': {'announcement':'','serviceEnabled':False},
     'workflow': {'unpaidTimeoutMinutes':None,'quoteMinutes':15,'locationMaxAgeSeconds':300,'locationMaxAccuracyMeters':100,
         'shortCodeLength':5,'orderIdentificationEnabled':False,'orderIdentificationWebsiteUrl':'','officialWebsiteUrl':'',
@@ -170,7 +171,11 @@ def get_fulfillment_settings(db=Depends(get_db), actor: Actor=Depends(actor_dep)
 @router.patch('/admin/config/fulfillment', response_model=Envelope[FulfillmentSettingsView])
 def update_fulfillment_settings(body: FulfillmentPatch, db=Depends(get_db), actor: Actor=Depends(actor_dep)):
     require_admin(actor, 'config.manage')
+    installation = db.get(Installation, 1, with_for_update=True)
     row = lock(db, ConfigSection, get_config(db, 'fulfillment').id, body.expected_version)
+    opening = body.accepting_orders and not fulfillment_config(db, row=row)['acceptingOrders']
+    if opening and installation and installation.fresh and not installation.completed:
+        raise DomainError('SETUP_REQUIRED', '请由超级管理员先完成营业检查。', 409)
     if body.pickup.location_id:
         location = db.get(Location, body.pickup.location_id)
         if location is None:
@@ -183,6 +188,12 @@ def update_fulfillment_settings(body: FulfillmentPatch, db=Depends(get_db), acto
             raise DomainError('INVALID_PICKUP_PHOTO', '请选择已上传的自取点照片', 422)
     row.data = body.model_dump(by_alias=True, exclude={'expected_version'})
     touch(row)
+    if opening and installation and installation.fresh:
+        from .readiness import evaluate, lock_inputs
+        db.flush()
+        lock_inputs(db)
+        if not evaluate(db, installation).ready:
+            raise DomainError('SETUP_INCOMPLETE', '请先在营业检查中补齐必填项。', 409)
     audit(db, actor, 'CONFIG_UPDATED', 'CONFIG', 'fulfillment',
           data={'version': row.version, 'deliveryEnabled': body.delivery_enabled,
                 'pickupEnabled': body.pickup_enabled, 'acceptingOrders': body.accepting_orders})
@@ -282,6 +293,7 @@ class ContactPatch(DTO):
     wechat: str | None = Field(default=None,max_length=120)
     phone: str | None = Field(default=None,max_length=32)
     qr_url: str | None = None
+    service_name: str | None = Field(default=None,max_length=120)
     display_name: str | None = Field(default=None,max_length=120)
     guide: str | None = Field(default=None,max_length=1000)
 
@@ -372,6 +384,9 @@ class PublicConfigView(DTO):
     wechat:str
     phone:str
     qr_url:str
+    service_name:str
+    service_state:Literal["PREPARING","OPEN","PAUSED","NO_SLOTS"] | None=None
+    next_delivery_open_at:datetime | None=None
     display_name:str
     guide:str
     announcement:str
@@ -428,7 +443,28 @@ class AdminConfigView(PublicConfigView):
 
 @router.get('/public/config',response_model=Envelope[PublicConfigView])
 def config_public(db=Depends(get_db)):
-    return ok(public_config(db))
+    result = public_config(db)
+    row = db.get(Installation, 1)
+    if row and row.fresh:
+        from .readiness import evaluate
+        decision = evaluate(db, row)
+        result.update(serviceState=decision.state, serviceEnabled=decision.state == 'OPEN',
+                      nextDeliveryOpenAt=decision.opens_at)
+        result['fulfillment'].update(acceptingOrders=result['serviceEnabled'],
+                                     deliveryEnabled=decision.delivery, pickupAvailable=decision.pickup)
+        if not row.completed:
+            result['nextDeliveryOpenAt'] = None
+            # The public shell needs the shape of Config, never a draft.
+            for name in ('contact','photo','services','announcement','map'):
+                result.update(deepcopy(DEFAULTS[name]))
+            result.update(prices=DEFAULTS['prices'], unpaidTimeoutMinutes=None,
+                          pauses=DEFAULTS['workflow']['pauses'], officialWebsiteUrl='',
+                          orderWebsiteUrl=customer_website_url(), versions={}, version=1,
+                          fulfillment=dict(acceptingOrders=False, deliveryEnabled=False, pickupEnabled=False,
+                                           pickupAvailable=False, pickup=DEFAULTS['fulfillment']['pickup']))
+        elif not result['photoEnabled'] or not result['photoCalibrated']:
+            result['prices']['photo'] = None
+    return ok(result)
 
 
 @router.get('/admin/config',response_model=Envelope[AdminConfigView])
@@ -456,6 +492,10 @@ def config_patch(section:str, payload:dict, db=Depends(get_db), actor:Actor=Depe
     if section != 'prices':
         update={key:value for key,value in update.items() if value is not None
                 or (section == 'workflow' and key == 'orderIdentificationQrAssetId')}
+    if update.get('serviceEnabled'):
+        installation = db.get(Installation, 1)
+        if installation and installation.fresh and not installation.completed:
+            raise DomainError('SETUP_REQUIRED', '请先完成营业检查。', 409)
     previous = section_data(section, row)
     data = {**previous, **update}
     if section=='photo':

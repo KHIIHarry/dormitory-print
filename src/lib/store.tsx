@@ -358,7 +358,7 @@ export function Provider({ children }: { children: ReactNode }) {
                 queryKey: ["public-config"],
                 queryFn: ({ signal }) =>
                   request<Config>(resource.path, { signal }),
-                staleTime: 5000,
+                staleTime: 0,
               });
             else
               result = await request(resource.path, {

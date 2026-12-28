@@ -14,6 +14,7 @@ x-app-build: &app-build
   dockerfile: Dockerfile
 
 x-app-env: &app-env
+  VITE_ADMIN_BASE_PATH: ${VITE_ADMIN_BASE_PATH:-/manage}
   DORMPRINT_ENVIRONMENT: production
   DORMPRINT_DATABASE_URL: postgresql+psycopg://dormprint:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/dormprint
   DORMPRINT_REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0
@@ -130,7 +131,7 @@ services:
       - --no-access-log
       - --proxy-headers
       - --forwarded-allow-ips
-      - ${DORMPRINT_PROXY_IP:-172.30.0.2}
+      - ${DORMPRINT_PROXY_IP:-172.30.0.254}
     environment:
       <<: *app-env
       DORMPRINT_MAIL_ALLOWED_HOSTS: ${DORMPRINT_MAIL_ALLOWED_HOSTS:-}
@@ -167,6 +168,12 @@ services:
   # available, one child at a time and a private tmpfs for converter profiles.
   file-worker:
     <<: *app-base
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.jobs:celery_app inspect ping --destination=files@$${HOSTNAME} --timeout=5 | grep -q pong"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     command:
       - celery
       - -A
@@ -206,6 +213,12 @@ services:
   # worker never claims ASSET/PREPARATION jobs.
   business-worker:
     <<: *app-base
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.jobs:celery_app inspect ping --destination=business@$${HOSTNAME} --timeout=5 | grep -q pong"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     command:
       - celery
       - -A
@@ -250,6 +263,12 @@ services:
   # volume and no SMTP variables.
   beat:
     <<: *app-base
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; os.kill(int(open('/tmp/celerybeat.pid').read()), 0)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     command:
       - celery
       - -A
@@ -296,9 +315,10 @@ services:
     networks:
       edge:
       internal:
-        ipv4_address: ${DORMPRINT_PROXY_IP:-172.30.0.2}
+        ipv4_address: ${DORMPRINT_PROXY_IP:-172.30.0.254}
     tmpfs:
       - /tmp:size=64m,mode=1777
+      - /etc/nginx/conf.d:size=1m,uid=101,gid=101,mode=0750
     depends_on:
       api:
         condition: service_healthy
@@ -389,6 +409,20 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+  issue-code:
+    <<: *app-base
+    profiles: ["tools"]
+    command: ["python", "-m", "app.cli", "issue-code"]
+    logging:
+      driver: none
+    environment:
+      <<: *app-env
+    networks: [internal]
+    stdin_open: true
+    tty: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
 
   init-admin:
     <<: *app-base

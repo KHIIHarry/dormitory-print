@@ -1,3 +1,4 @@
+import { printDefaults } from "../lib/print-options";
 import { useState, useRef, useEffect } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
@@ -112,6 +113,13 @@ function SegmentEditor({
   advanced: boolean;
 }) {
   const singlePage = isSinglePageSegment(segment, total);
+  const { data: {config: {prices}} } = useStore();
+  const duplex = segment.colorMode === "BW" ? prices.bwDuplex : prices.colorDuplex;
+  const changeColor = (colorMode: Segment["colorMode"]) => {
+    if ((colorMode === "BW" ? prices.bwDuplex : prices.colorDuplex) == null)
+      update({colorMode, sides:"SINGLE", flip:"NONE"});
+    else update({colorMode});
+  };
   return (
     <div className="segment-editor">
       {advanced && (
@@ -137,13 +145,15 @@ function SegmentEditor({
           <div className="segmented-control">
             <button
               className={segment.colorMode === "BW" ? "selected" : ""}
-              onClick={() => update({ colorMode: "BW" })}
+              disabled={prices.bwSingle == null}
+              onClick={() => changeColor("BW")}
             >
               黑白
             </button>
             <button
               className={segment.colorMode === "COLOR" ? "selected" : ""}
-              onClick={() => update({ colorMode: "COLOR" })}
+              disabled={prices.colorSingle == null}
+              onClick={() => changeColor("COLOR")}
             >
               彩色
             </button>
@@ -162,7 +172,7 @@ function SegmentEditor({
             </button>
             <button
               className={segment.sides === "DUPLEX" ? "selected" : ""}
-              disabled={singlePage}
+              disabled={singlePage || duplex == null}
               onClick={() => update({ sides: "DUPLEX", flip: "LONG_EDGE" })}
             >
               双面
@@ -380,9 +390,7 @@ export function SettingsPage() {
                             {
                               id: crypto.randomUUID(),
                               range: "",
-                              colorMode: "BW",
-                              sides: "SINGLE",
-                              flip: "NONE",
+                              ...printDefaults(data.config.prices, 1),
                               copies: 1,
                             },
                           ],
@@ -462,7 +470,8 @@ export function SettingsPage() {
                         selected={file.bindingType === type}
                         disabled={
                           type !== "NONE" &&
-                          (singleSheet || !data.config.bindingApproved)
+                          (singleSheet || !data.config.bindingApproved ||
+                           (type === "CORNER" ? data.config.prices.corner : data.config.prices.side) == null)
                         }
                         price={
                           type === "CORNER"

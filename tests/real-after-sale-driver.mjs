@@ -69,6 +69,7 @@ try {
   );
   await button("登录").click();
   expect((await login).status()).toBe(200);
+  await expect(page).toHaveURL(base + "/u/account");
   await page.goto(base + "/manage/after-sales");
   await page.getByRole("combobox", { name: "搜索售后单" }).fill("7aB");
   await button("查找原订单").click();

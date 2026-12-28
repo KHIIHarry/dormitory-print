@@ -208,6 +208,8 @@ def _services(db) -> dict:
 
 
 def _require_file_processing_open(db) -> dict:
+    from .readiness import intake
+    intake(db)
     services = _services(db)
     workflow = _config(db, 'workflow')
     pauses = workflow.get('pauses') or {}
@@ -796,6 +798,11 @@ def _asset_for_read(db, actor: Actor, asset_id: str) -> Asset:
     asset = db.get(Asset, asset_id)
     if asset is None or asset.deleted_at is not None:
         raise DomainError('NOT_FOUND', '文件不存在或不可访问', 404)
+    if asset.purpose in PUBLIC_PURPOSES and actor.staff_role != 'ADMIN':
+        from .models import Installation
+        installation = db.get(Installation, 1)
+        if installation and installation.fresh and not installation.completed:
+            raise DomainError('NOT_FOUND', '文件不存在或不可访问', 404)
     if asset.purpose == IDENTIFICATION_QR_PURPOSE:
         if _require_admin_purpose(actor, asset.purpose):
             return asset
@@ -1248,6 +1255,8 @@ async def put_upload_chunk(
     actor: Actor = Depends(actor_dep),
 ):
     session = lock(db, UploadSession, session_id)
+    from .readiness import intake
+    intake(db)
     _upload_session_for(db, actor, session_id)
     status = _session_status(session)
     if status == 'COMPLETED':
@@ -1339,6 +1348,8 @@ def complete_upload_session(
 ):
     body = payload
     session = lock(db, UploadSession, session_id)
+    from .readiness import intake
+    intake(db)
     _upload_session_for(db, actor, session_id)
     if session.status == 'COMPLETED':
         asset = db.get(Asset, session.asset_id) if session.asset_id else None
@@ -1640,6 +1651,8 @@ def head_asset_content(
 @router.post('/assets/{asset_id}/retry', response_model=Envelope[AssetView])
 def retry_asset(asset_id: str, db=Depends(get_db), actor: Actor = Depends(actor_dep)):
     asset = _asset_for_write(db, actor, asset_id)
+    if asset.purpose == 'PRINT_SOURCE':
+        _require_file_processing_open(db)
     data = dict(asset.data or {})
     if asset.status == 'READY':
         raise DomainError('ALREADY_COMPLETED', '文件已处理完成，无需重试', 409)
@@ -2200,6 +2213,10 @@ def create_preparation(
             specs.append(_document_spec(db, actor, item, services, budget))
         else:
             specs.append(_photo_spec(db, actor, item, services, photo_config, budget))
+    if replaces_order is None:
+        from .readiness import intake, validate_selection
+        intake(db, fulfillment_method)
+        validate_selection(db, specs)
     max_order = int(services.get('maxOrderMb') or 200) * BYTES_PER_MB
     if budget['bytes'] > max_order:
         raise DomainError('ORDER_SIZE_EXCEEDED', '本单文件总大小超过上限', 422)
@@ -2318,6 +2335,10 @@ def get_preparation(
 
 
 def _preparation_lines(db, preparation: Preparation) -> list[dict]:
+    if not getattr(preparation, 'replaces_order_id', None):
+        from .readiness import intake, validate_selection
+        intake(db, (getattr(preparation, 'input', None) or {}).get('fulfillmentMethod', 'DELIVERY'))
+        validate_selection(db, (preparation.data or {}).get('files', []))
     # Keep unit prices consistent with the version read when publishing the quote.
     prices_section = get_config(db, 'prices', read_lock=True)
     prices = dict(prices_section.data or {})
@@ -2431,6 +2452,8 @@ def retry_preparation(
     preparation_id: str, db=Depends(get_db), actor: Actor = Depends(actor_dep)
 ):
     preparation = lock(db, Preparation, preparation_id)
+    from .readiness import intake
+    intake(db)
     _preparation_for(db, actor, preparation_id)
     data = dict(preparation.data or {})
     if preparation.status != 'FAILED':

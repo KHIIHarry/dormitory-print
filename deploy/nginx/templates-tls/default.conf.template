@@ -4,8 +4,15 @@
 # loopback HTTP template.
 server {
     listen 80;
+    listen 8080;
     server_name ${DORMPRINT_PUBLIC_HOST};
-    return 301 https://$host$request_uri;
+    location = /healthz {
+        access_log off;
+        return 200 "ok\n";
+    }
+    location / {
+        return 301 https://${DORMPRINT_PUBLIC_HOST}$request_uri;
+    }
 }
 
 server {
@@ -71,19 +78,19 @@ server {
     }
 
     location /u/ {
-        try_files $uri $uri/ /index.html;
+        try_files $uri /index.html;
     }
 
     location /manage/ {
-        try_files $uri $uri/ /index.html;
+        try_files $uri /index.html;
     }
 
     location /courier/ {
-        try_files $uri $uri/ /index.html;
+        try_files $uri /index.html;
     }
 
     location / {
-        try_files $uri $uri/ /index.html;
+        try_files $uri /index.html;
     }
 
     location = /index.html {

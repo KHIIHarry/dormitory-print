@@ -1,6 +1,6 @@
 from logging.config import fileConfig
 from alembic import context
-from sqlalchemy import create_engine,pool
+from sqlalchemy import create_engine,pool,text
 from app.models import Base
 from app.settings import get_settings
 
@@ -15,5 +15,15 @@ if context.is_offline_mode():
 else:
     engine=create_engine(get_settings().database_url,poolclass=pool.NullPool)
     with engine.connect() as connection:
-        context.configure(connection=connection,target_metadata=target_metadata,compare_type=True)
-        with context.begin_transaction():context.run_migrations()
+        # Inspect before Alembic creates its version table. Even a previously
+        # migrated schema with no users or orders is an upgrade, never a claim.
+        with connection.begin():
+            empty = connection.scalar(text("""
+                SELECT current_schema() IS NOT NULL AND NOT EXISTS (
+                    SELECT FROM pg_class WHERE relnamespace = current_schema()::regnamespace
+                )
+            """))
+            context.configure(connection=connection, target_metadata=target_metadata,
+                              compare_type=True, empty_at_start=empty is True)
+            with context.begin_transaction():
+                context.run_migrations()

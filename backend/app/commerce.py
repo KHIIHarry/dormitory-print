@@ -685,6 +685,10 @@ def _current_ready(db,actor,payload,order=None):
             or (prep.input or {}).get('fulfillmentMethod', 'DELIVERY') != method):
         raise DomainError('FULFILLMENT_QUOTE_CHANGED', '领取方式已变更，请重新确认报价', 409)
     settings = fulfillment_config(db, row=get_config(db, 'fulfillment', read_lock=True))
+    if not order:
+        from .readiness import intake, validate_selection
+        intake(db, method)
+        validate_selection(db, (prep.data or {}).get('files', []))
     if not settings['acceptingOrders'] or not (settings['deliveryEnabled'] or settings['pickupAvailable']):
         raise DomainError('SERVICE_DISABLED', '当前暂停接单', 409)
     workflow = get_config(db, 'workflow').data

@@ -1,3 +1,4 @@
+import { safeStaffReturn } from "../components/role-switch";
 import { GuestOrderUnavailable } from "./guest-order-access";
 import { guestOrderLink, ownsAccountOrder } from "./guest-order-policy";
 import { inviteRegistrationUrl, inviteShareText } from "../lib/invite-share";
@@ -303,7 +304,8 @@ export function CustomerAuthForm({
     } catch {
       /* Navigation also works with storage disabled. */
     }
-    onSuccess ? onSuccess() : navigate(authReturn, { replace: true });
+    const target = mode === "login" ? safeStaffReturn(requestedReturn) : null;
+    onSuccess ? onSuccess() : navigate(target || authReturn, { replace: true });
   };
   const receivedMail = (response: MailResult) => {
     setMail(response);
