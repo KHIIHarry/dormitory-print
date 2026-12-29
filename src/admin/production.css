@@ -65,3 +65,8 @@
 .packing-pickup-location svg {
   flex: 0 0 auto;
 }
+
+.admin-content .page-heading > .btn.packing-all {
+  min-height: 44px;
+  font-size: 13px;
+}

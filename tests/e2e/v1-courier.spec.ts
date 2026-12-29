@@ -1661,3 +1661,24 @@ test("配送历史按实际结束时间倒序，跨楼栋不打乱先后", async
     await page.screenshot({ path: info.outputPath("delivery-history-" + width + ".png") });
   }
 });
+
+test("配送批次和订单详情显示待装袋，不再显示待打印", async ({ page }, info) => {
+  const state = initialState("PUBLISHED");
+  state.orders = [courierOrder("ORD-1", "asg-1", "PENDING_PRINT", {
+    packingStatus: "READY", deliveryStatus: "PLANNED",
+  })];
+  await boot(page, state);
+  const card = page.getByRole("link", { name: /A1001/ });
+  await expect(card).toContainText("待装袋");
+  await card.click();
+  await expect(page.getByRole("heading", { name: "配送订单" })).toBeVisible();
+  await expect(page.getByText("待装袋", { exact: true })).toBeVisible();
+  await expect(page.getByText("待打印", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "完成交付" })).toHaveCount(0);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    if (width === 390 || width === 1440)
+      await page.screenshot({ path: info.outputPath("courier-unpacked-" + width + ".png"), scale: "css" });
+  }
+});

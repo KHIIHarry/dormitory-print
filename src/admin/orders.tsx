@@ -1,3 +1,4 @@
+import { orderBadgeStatus } from "../lib/print-state";
 import { orderPage, ordersPerPage, pageNumbers } from "../lib/order-pagination";
 import { shanghaiToday } from "../lib/slot-date-range";
 import { adminOrderRank } from "../lib/work-queue";
@@ -79,16 +80,6 @@ import "./order-fulfillment.css";
 
 const completedOrders = ["DELIVERED", "PICKED_UP", "COMPLETED", "CANCELLED"];
 const nonVoidableOrders = ["DELIVERING", ...completedOrders, "CLOSED", "REFUNDED"];
-
-function orderBadgeStatus({ status, packingStatus, files }: Order) {
-  if (status !== "PENDING_PRINT") return status;
-  if (packingStatus === "READY") return "READY";
-  if (
-    files.every((file) => file.printStatus === "COMPLETED") &&
-    files.some((file) => file.bindingStatus === "READY")
-  ) return "READY_FOR_BINDING";
-  return status;
-}
 
 function OrderPagination({ total, page, pages, go }: {
   total: number;
@@ -713,6 +704,14 @@ export function AdminOrderDetail() {
                   恢复订单
                 </Button>
               )}
+              {order.status === "PENDING_PRINT" && order.packingStatus === "READY" &&
+                !order.refundLocked && staff?.capabilities?.some(
+                  (capability) => capability === "*" || capability === "production.manage",
+                ) && (
+                  <Link className="btn" to={`${ADMIN}/packing?order=${encodeURIComponent(order.id)}`}>
+                    去装袋 <ArrowRight size={16} />
+                  </Link>
+                )}
               {!isPickup && order.status === "DELIVERING" && (
                 <Link
                   className="btn secondary"
@@ -758,16 +757,11 @@ export function AdminOrderDetail() {
       <div className="admin-detail-banner">
         {isPickup && <span className="badge purple">自取</span>}
         <Badge status={orderBadgeStatus(order)} />
-        {order.identificationProgress?.enabled && (
-          <span className="identification-progress">订单识别页面进度 {order.identificationProgress.completed}/{order.identificationProgress.total}</span>
-        )}
         <span>
           打印 {order.files.filter((f) => f.printStatus === "COMPLETED").length}
           /{order.files.length}
         </span>
-        <span>
-          装袋：{order.packingStatus === "PACKED" ? "已完成" : "待核对"}
-        </span>
+        {order.packingStatus === "PACKED" && <span>已装袋</span>}
         {order.note && <b>内部备注：{order.note}</b>}
       </div>
       {!!order.blockers?.length && (

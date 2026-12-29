@@ -1274,6 +1274,24 @@ def test_real_sessions_enforce_admin_and_assigned_courier_only(
     assert assignment.id  # assignment checked above remains the real execution id
 
 
+def test_published_order_shows_current_packing_readiness_without_permitting_early_dispatch(
+        db, api, client, act_as, staff_factory):
+    act_as(staff_factory(role='ADMIN'))
+    courier = make_courier(staff_factory)
+    order = make_ready_order(db, status='PENDING_PRINT', packed=False)
+    order.packing_status = 'BLOCKED'
+    db.scalar(select(PackingTask).where(PackingTask.order_id == order.id)).status = 'BLOCKED'
+    db.commit()
+    batch = create_batch(api, client, courier)
+    add_orders(api, client, batch, [order.id])
+    publish_batch(api, client, batch['id'])
+    act_as(courier)
+    detail = api(client, f'/courier/orders/{order.id}', None, method='GET').json()['data']
+    assert detail['packingStatus'] == 'READY'
+    assert {row['code'] for row in detail['blockers']} == {'PACKING_REQUIRED'}
+    assert 'files' not in detail
+
+
 def test_early_published_batch_starts_after_current_revision_binding_and_packing(
         db, api, client, act_as, staff_factory):
     from app.models import BindingTask

@@ -836,6 +836,11 @@ def test_v1_paid_fulfilment_delivery_and_merchant_rework_redelivery(
     seed = prepare_order(client, api, db, client_factory, key_prefix='v1-flow')
     order = seed.order
 
+    workflow = api(admin_client, '/admin/config', method='GET').json()['data']['sections']['workflow']
+    enabled = api(admin_client, '/admin/config/workflow', {
+        'expectedVersion': workflow['version'], 'orderIdentificationEnabled': True,
+    }, method='PATCH')
+    assert enabled.status_code == 200, enabled.text
     initial = admin_order(api, admin_client, order['id'])
     settled = settle(api, admin_client, initial, key='v1-flow-settle')
     assert settled.status_code == 200, settled.text
@@ -843,7 +848,9 @@ def test_v1_paid_fulfilment_delivery_and_merchant_rework_redelivery(
     assert paid['status'] == 'PENDING_PRINT'
     assert paid['packingStatus'] == 'BLOCKED'
 
+    drain_job(db, ['ORDER_IDENTIFICATION'])
     run_print_to_packed(api, admin_client, paid)
+    assert admin_order(api, admin_client, order['id'])['identificationProgress']['status'] == 'PENDING'
 
     courier = staff_factory(role='COURIER', capabilities=[])
     courier_client = staff_client(client_factory, db, courier)

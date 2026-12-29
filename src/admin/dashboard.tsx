@@ -1,3 +1,4 @@
+import { orderBadgeStatus } from "../lib/print-state";
 import { OrderPickupCode, adminPickupOf } from "./order-pickup-code";
 import { formatDisplayTime } from "../lib/display-format";
 import { useGrowthResource } from "../growth/client";
@@ -343,7 +344,7 @@ export function Dashboard() {
                       </td>
                       <td className="numeric">{money(o.totalCents)}</td>
                       <td>
-                        <Badge status={o.status} />
+                        <Badge status={orderBadgeStatus(o)} />
                       </td>
                       <td>
                         <Link

@@ -1,3 +1,15 @@
+import type { Order } from "./types";
+
+export function orderBadgeStatus({ status, packingStatus, files, actualStartedAt }: Order) {
+  if (status !== "PENDING_PRINT") return status;
+  if (packingStatus === "READY") return "READY";
+  if (
+    files?.every((file) => file.printStatus === "COMPLETED") &&
+    files.some((file) => file.bindingStatus === "READY")
+  ) return "READY_FOR_BINDING";
+  return actualStartedAt ? "PRINTING" : status;
+}
+
 export function taskStatus(
   file: { printStatus: string; taskResults?: Record<string, string> },
   id: string,

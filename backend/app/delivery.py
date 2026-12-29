@@ -3792,6 +3792,9 @@ def admin_delivery_exception_resolve(exception_id: str, payload: ExceptionResolv
 
 def delivery_order_view(db, order: Order, actor: Actor, *, assignment: DeliveryAssignment | None = None) -> dict:
     """Role-cropped delivery view; never exposes printable assets or management money."""
+    from .production import packing_status_for_order_view
+
+    packing_status = packing_status_for_order_view(db, order)
     admin = _is_admin(actor)
     assignment = assignment or _active_assignment(db, order.id)
     proof = _proof_for_assignment(db, assignment.id) if assignment else None
@@ -3830,7 +3833,7 @@ def delivery_order_view(db, order: Order, actor: Actor, *, assignment: DeliveryA
         'locationId': location.get('locationId') or location.get('id') or order.location_id,
         'locationName': location.get('name'),
         'locationSnapshot': location,
-        'packingStatus': order.packing_status,
+        'packingStatus': packing_status,
         'packingVersion': packing.version if packing else None,
         'packingChecklistVersion': order.content_revision,
         'addressReview': bool(order.address_review or (assignment and assignment.address_review)),
@@ -3857,7 +3860,7 @@ def delivery_order_view(db, order: Order, actor: Actor, *, assignment: DeliveryA
             'cashReceivedCents': order.cash_received_cents,
             'settlementKind': order.settlement_kind,
             'productionSummary': {
-                'packingStatus': order.packing_status,
+                'packingStatus': packing_status,
                 'addressReview': bool(order.address_review),
                 'refundLocked': order.refund_locked,
                 'deliveryStartedAt': delivery.get('startedAt'),

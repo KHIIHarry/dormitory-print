@@ -1,3 +1,4 @@
+import { orderBadgeStatus } from "../lib/print-state";
 import { compareDeliveryBatches, compareDeliveryOrders, deliveryOrderWorkRank } from "../lib/work-queue";
 import { formatDisplayTime } from "../lib/display-format";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -462,7 +463,7 @@ export function CourierBatch() {
               >
                 <div>
                   <strong>{o.pickupCode}</strong>
-                  <Badge status={o.status} />
+                  <Badge status={orderBadgeStatus(o)} />
                 </div>
                 <div className="courier-order-recipient">
                   <OrderOriginIndicator accountOwned={!!o.accountOwned} />
@@ -513,7 +514,7 @@ export function CourierOrder() {
         <ArrowLeft size={16} />
         返回配送批次
       </Link>
-      <PageHeading title="配送订单" action={<Badge status={order.status} />} />
+      <PageHeading title="配送订单" action={<Badge status={orderBadgeStatus(order)} />} />
       {batch?.status === "PLANNED" && batch.publicationWithdrawnAt && (
         <Notice type="warning">
           管理员已撤回发布。请停止配送并等待重新发布。

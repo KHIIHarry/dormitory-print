@@ -1,3 +1,4 @@
+import { orderBadgeStatus } from "../lib/print-state";
 import { hasCourierRole } from "../lib/staff-roles";
 import { compareDeliveryBatches, compareDeliveryOrders } from "../lib/work-queue";
 import { OrderPickupCode, adminPickupOf } from "./order-pickup-code";
@@ -1272,7 +1273,7 @@ export function BatchDetail() {
                   <td>
                     <Badge
                       status={
-                        o.packingStatus === "PACKED" ? "PACKED" : "BLOCKED"
+                        o.packingStatus === "PACKED" || o.packingStatus === "READY" ? o.packingStatus : "BLOCKED"
                       }
                     />
                   </td>
@@ -1299,7 +1300,7 @@ export function BatchDetail() {
                     )}
                   </td>
                   <td>
-                    <Badge status={o.status} />
+                    <Badge status={orderBadgeStatus(o)} />
                   </td>
                 </tr>
               ))}
@@ -1526,7 +1527,7 @@ export function BatchDetail() {
                       </span>
                       <Badge
                         status={
-                          o.packingStatus === "PACKED" ? "PACKED" : "BLOCKED"
+                          o.packingStatus === "PACKED" || o.packingStatus === "READY" ? o.packingStatus : "BLOCKED"
                         }
                       />
                     </label>

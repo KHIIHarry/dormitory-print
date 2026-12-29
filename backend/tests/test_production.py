@@ -1531,9 +1531,12 @@ def _seed_checkout(db, *, customer_note='备注'):
     return order, artifact
 
 
-def test_end_to_end_commerce_settlement_to_packed(app, client, admin_client, api, db):
+@pytest.mark.parametrize("sheet_state", [None, "PENDING", "ATTEMPTED", "EXCEPTION"])
+def test_end_to_end_commerce_settlement_to_packed(app, client, admin_client, api, db, sheet_state):
     """Commerce-created tasks -> settlement refresh -> print -> pack -> delivery ready."""
     order, artifact = _seed_checkout(db)
+    if sheet_state:
+        _enable_order_identification(api, admin_client, db)
     payment = api(
         admin_client,
         f'/admin/orders/{order.id}/confirm-payment',
@@ -1555,6 +1558,24 @@ def test_end_to_end_commerce_settlement_to_packed(app, client, admin_client, api
     assert file['printStatus'] == 'PENDING'
     assert file['bindingStatus'] == 'NOT_REQUIRED'
     assert view['packingStatus'] == 'BLOCKED'
+
+    if sheet_state:
+        from app.jobs import run_one
+
+        assert run_one(('ORDER_IDENTIFICATION',)) is True
+        queue = api(admin_client, '/admin/print-tasks', method='GET').json()['data']
+        sheet, document = queue['tasks']
+        assert sheet['kind'] == 'IDENTIFICATION' and document['id'] == task_id
+        if sheet_state != 'PENDING':
+            opened = api(admin_client, f"/admin/print-tasks/{sheet['id']}/attempts", {
+                'expectedVersion': view['version'], 'artifactId': sheet['artifactId'],
+            })
+            assert opened.status_code == 200, opened.text
+            if sheet_state == 'EXCEPTION':
+                failed = api(admin_client, f"/admin/print-attempts/{opened.json()['data']['attemptId']}/result", {
+                    'expectedVersion': view['version'], 'outcome': 'FAILED', 'reason': '卡纸',
+                })
+                assert failed.status_code == 200, failed.text
 
     started = api(
         admin_client,
@@ -1588,6 +1609,24 @@ def test_end_to_end_commerce_settlement_to_packed(app, client, admin_client, api
     assert current['files'][0]['printStatus'] == 'COMPLETED'
     assert current['packingStatus'] == 'READY'
     assert current['status'] == 'PENDING_PRINT'
+
+    if sheet_state:
+        assert current['identificationProgress']['status'] == sheet_state
+        queue = api(admin_client, '/admin/print-tasks', method='GET').json()['data']
+        assert queue['nextTaskId'] is None
+        assert queue['counts'] == {'PENDING': 0, 'COMPLETED': 1, 'ATTEMPTED': 0, 'EXCEPTION': 0}
+        if sheet_state == 'PENDING':
+            # Reproduce an old blocked projection despite the completed customer file.
+            db.refresh(order)
+            order.packing_status = 'BLOCKED'
+            db.query(PackingTask).filter_by(order_id=order.id).one().status = 'BLOCKED'
+            db.commit()
+        packing = api(admin_client, '/admin/packing-tasks', method='GET').json()['data']['tasks'][0]
+        assert packing['status'] == packing['checklist']['packingStatus'] == 'READY'
+        assert packing['checklist']['blockers'] == []
+        assert [item['fileId'] for item in packing['checklist']['items']] == [file['id']]
+        current = api(admin_client, f'/admin/orders/{order.id}', method='GET').json()['data']
+        assert current['packingStatus'] == 'READY'
 
     packed = api(
         admin_client,

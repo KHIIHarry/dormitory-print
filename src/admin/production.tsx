@@ -1129,6 +1129,12 @@ function ServerQueueState({
   return null;
 }
 
+function PrintTaskBadge({ task }: { task: PrintTaskView }) {
+  return task.kind === "IDENTIFICATION" && task.status === "PENDING"
+    ? <span className="soft-tag">可选打印</span>
+    : <Badge status={task.status} />;
+}
+
 function taskPaperLabel(task: PrintTaskView) {
   return `${task.copies} 份 · ${printSidesLabel(task)} · ${
     task.colorMode === "BW" ? "黑白" : "彩色"
@@ -1515,7 +1521,6 @@ function ServerPrintCenter() {
                               ? `第 ${task.pageRange} 页`
                               : "整文件"}{" "}
                             · {taskPaperLabel(task)}
-                            {task.kind === "IDENTIFICATION" && " · 可选"}
                           </p>
                           {task.bindingType !== "NONE" && <span>需装订</span>}
                           {task.openAttemptId && (
@@ -1524,7 +1529,7 @@ function ServerPrintCenter() {
                         </div>
                       </div>
                       <div className="task-card-actions">
-                        <Badge status={task.status} />
+                        <PrintTaskBadge task={task} />
                         <Link
                           className="btn secondary"
                           to={`${ADMIN}/print/${task.id}`}
@@ -1856,7 +1861,7 @@ function ServerPrintTask() {
           description={fileName}
           action={<div className="print-order-progress">
             <PickupMethodTag pickup={(currentOrder ?? orderDetail)?.fulfillmentMethod === "PICKUP" || ["READY_FOR_PICKUP", "PICKED_UP"].includes(task.orderStatus)} />
-            <Badge status={task.status} />
+            <PrintTaskBadge task={task} />
           </div>}
         />
       </div>
@@ -2326,7 +2331,11 @@ export function PackingCenter() {
 
 function ServerPackingCenter() {
   const { refresh, data, resources } = useStore();
-  const queue = useRemote<{ tasks: PackingTaskView[] }>("/admin/packing-tasks");
+  const [params] = useSearchParams();
+  const orderId = params.get("order");
+  const queue = useRemote<{ tasks: PackingTaskView[] }>(
+    orderId ? `/admin/packing-tasks?orderId=${encodeURIComponent(orderId)}` : "/admin/packing-tasks",
+  );
   const [campus, setCampus] = useState("");
   const [checked, setChecked] = useState<
     Record<string, { checklistVersion: number; fileIds: string[] }>
@@ -2363,6 +2372,7 @@ function ServerPackingCenter() {
   );
   const visibleTasks = tasks
     .filter((task) => {
+      if (orderId) return task.orderId === orderId;
       if (!campus) return true;
       const order = orders.get(task.orderId);
       return campusOfOrder(data.campuses, data.buildings, order)?.id === campus;
@@ -2376,13 +2386,18 @@ function ServerPackingCenter() {
       <PageHeading
         title="装袋中心"
         description="打印与装订完成后，逐项核对资料并确认装袋。"
+        action={orderId && (
+          <Link className="btn secondary packing-all" to={`${ADMIN}/packing`}>
+            查看全部装袋任务
+          </Link>
+        )}
       />
       {issue && (
         <Notice type="error" reveal>
           <span role="alert">{issue}</span>
         </Notice>
       )}
-      {(data.campuses?.length ?? 0) > 0 && (
+      {!orderId && (data.campuses?.length ?? 0) > 0 && (
         <Panel className="filter-panel">
           <div className="filter-row">
             <CampusFilter

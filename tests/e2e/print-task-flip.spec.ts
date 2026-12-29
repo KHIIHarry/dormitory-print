@@ -303,11 +303,13 @@ test("打印中心和任务详情显示每项任务的双面翻转方向", async
   await order.click();
   const firstCard = page.locator(".print-task-card").first();
   await expect(firstCard).toContainText("订单识别页.pdf");
-  await expect(firstCard).toContainText("可选");
+  await expect(firstCard).toContainText("可选打印");
+  await expect(firstCard).not.toContainText("待打印");
   await expect(page.getByText("另一单.pdf")).toBeHidden();
   await firstCard.getByRole("link", { name: "打开任务" }).click();
   await expect(page.getByRole("heading", { name: "识别页记录" })).toBeVisible();
   await expect(page.getByRole("button", { name: "确认已开印", exact: true })).toHaveCount(0);
+  await expect(page.locator(".print-order-progress")).toContainText("可选打印");
   const checkPdfLayout = async (kind: "identification" | "document") => {
     const pdfPanel = page.locator(".panel").filter({
       has: page.getByRole("link", { name: "打开最终 PDF", exact: true }),
@@ -818,14 +820,27 @@ test("用户订单在实际开印后自动显示打印中并可筛选", async ({
     const tab = await page.getByRole("button", { name: "打印中", exact: true }).boundingBox();
     expect(tab!.height).toBeGreaterThanOrEqual(44);
   }
+  order.files[0].printStatus = "COMPLETED";
+  order.files[0].bindingStatus = "COMPLETED";
+  order.packingStatus = "READY";
+  order.identificationProgress = { enabled: true, status: "PENDING", completed: 0, total: 1 };
+  await page.clock.fastForward(10_000);
+  await expect(card.getByText("待装袋", { exact: true })).toBeVisible();
+  await card.click();
+  await expect(status).toContainText("资料已打印，等待装袋");
+  await page.getByRole("link", { name: "返回我的订单" }).click();
+  await page.getByRole("button", { name: "打印中", exact: true }).click();
   order.status = "READY_FOR_DELIVERY";
   await page.clock.fastForward(10_000);
   await expect(card).toHaveCount(0);
   await page.getByRole("button", { name: "待配送", exact: true }).click();
   await expect(card.getByText("待配送", { exact: true })).toBeVisible();
   order.status = "PENDING_PRINT";
+  order.packingStatus = "BLOCKED";
+  order.files[0].printStatus = "ATTEMPTED";
   await page.goto(`${baseURL}/u/orders/${order.id}/contact`);
   await expect(page.locator(".contact-order").getByText("打印中", { exact: true })).toBeVisible();
+  await expect(page.getByText(/识别页/)).toHaveCount(0);
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
@@ -970,4 +985,80 @@ test("订单详情打开打印中心及分段任务，旧链接保留分段选�
   await expect(page.getByRole("alert")).toContainText(conflict);
   await back.click();
   await expect(page.locator(".print-order-toggle")).toHaveCount(queue.length - 1);
+});
+
+test("跳过可选识别页后从订单详情直接核对装袋", async ({ page }, info) => {
+  const { config, orders, buildings } = createDemo();
+  const file = { ...orders[0].files[0], printStatus: "COMPLETED" };
+  const order = {
+    ...orders[0], files: [file], status: "PENDING_PRINT", packingStatus: "READY",
+    actualStartedAt: "2026-11-12T02:00:00Z",
+    identificationProgress: { enabled: true, completed: 0, total: 1, status: "PENDING" },
+  };
+  let packed: unknown;
+  let selectedOrder: string | null = null;
+  await page.route("**/api/v1/**", (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.slice("/api/v1".length);
+    if (path === "/admin/packing-tasks") {
+      selectedOrder = url.searchParams.get("orderId");
+      return route.fulfill({ json: { data: { tasks: [{
+        id: "bag", orderId: order.id, pickupCode: order.pickupCode, checklistVersion: 1,
+        status: order.packingStatus, checklist: { blockers: [], packingStatus: order.packingStatus,
+          items: [{ fileId: file.id, name: file.name, printStatus: "COMPLETED",
+            bindingStatus: "NOT_REQUIRED", complete: true, openAttemptIds: [] }] },
+      }] } } });
+    }
+    if (path === "/admin/orders/" + order.id + "/pack") {
+      packed = route.request().postDataJSON();
+      order.packingStatus = "PACKED";
+      order.status = "READY_FOR_DELIVERY";
+    }
+    const data = path === "/auth/me" ? { id: "admin", role: "ADMIN", capabilities: ["*"], emailVerified: true }
+      : path.endsWith("/config") ? config
+      : path === "/public/map" ? { items: buildings }
+      : path === "/admin/orders" || path === "/customer/orders" ? { items: [order] }
+      : path.endsWith("/" + order.id) || path.endsWith("/pack") ? order : { items: [] };
+    return route.fulfill({ json: { data } });
+  });
+  const detail = baseURL + "/manage/orders/" + order.id;
+  await page.goto(detail);
+  const banner = page.locator(".admin-detail-banner");
+  await expect(banner).toContainText("待装袋");
+  await expect(banner).not.toContainText(/待打印|识别页/);
+  const link = page.getByRole("link", { name: "去装袋", exact: true });
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(link).toBeVisible();
+    const bounds = await link.evaluate((element) => {
+      const parent = element.parentElement!.getBoundingClientRect();
+      const rect = element.getBoundingClientRect();
+      return { height: rect.height, left: rect.left - parent.left, right: parent.right - rect.right };
+    });
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(Math.min(bounds.left, bounds.right)).toBeGreaterThanOrEqual(-1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    await page.screenshot({ path: info.outputPath("skip-sheet-" + width + ".png"), scale: "css" });
+  }
+  await link.click();
+  const allBags = page.getByRole("link", { name: "查看全部装袋任务" });
+  const bag = page.locator(".packing-card");
+  await expect(bag.getByRole("checkbox")).toHaveCount(1);
+  expect(selectedOrder).toBe(order.id);
+  const confirm = bag.getByRole("button", { name: "确认资料齐全并已装袋" });
+  await expect(confirm).toBeDisabled();
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    expect((await allBags.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await page.locator("main.admin-content").screenshot({ path: info.outputPath("pack-single-" + width + ".png"), scale: "css" });
+  }
+  await bag.getByRole("checkbox").check();
+  await confirm.click();
+  await expect(bag.locator(".packing-code .badge")).toHaveText("已装袋");
+  expect(packed).toEqual({ expectedVersion: order.version, checklistVersion: 1,
+    checks: [{ fileId: file.id, confirmed: true }] });
+  await page.goto(detail);
+  await expect(banner).toContainText("待配送");
+  await expect(link).toHaveCount(0);
 });

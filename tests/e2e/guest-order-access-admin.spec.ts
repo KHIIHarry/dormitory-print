@@ -485,7 +485,7 @@ for (const surface of [
     if (surface === "order-detail")
       await expect(
         page.locator(".admin-detail-banner .identification-progress"),
-      ).toHaveText("订单识别页面进度 0/2");
+      ).toHaveCount(0);
     if (surface === "print") {
       const cards = page.locator(".print-order-card");
       await expect(cards.first().locator(".order-guest-icon")).toBeVisible();

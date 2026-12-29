@@ -612,6 +612,7 @@ def order_view(db,order,actor):
     if settlement and actor.staff_role!='ADMIN':
         settlement.pop('note',None)
     from .order_identification import identification_progress
+    from .production import packing_status_for_order_view
     return {'id':order.id,'pickupCode':order.pickup_code,'version':order.version,'contentRevision':order.content_revision,
         'identificationProgress':identification_progress(db, order),
         'status':order.status,'nickname':order.nickname,'phone':order.phone,'locationId':order.location_id,
@@ -628,7 +629,8 @@ def order_view(db,order,actor):
         'ownerAccountId':order.owner_account_id if owner else None,'ownerPrincipalId':order.principal_id if owner else None,
         'accountOwned':bool(order.owner_account_id), 'customerSummary':customer_summary,
         'adminPickup':admin_order_pickup(order, actor) if actor.staff_role == 'ADMIN' else None,
-        'accessKind':access_kind,'files':files,'packingStatus':order.packing_status,'packingVersion':packing.version if packing else None,
+        'accessKind':access_kind,'files':files,'packingStatus':packing_status_for_order_view(db,order,files),
+        'packingVersion':packing.version if packing else None,
         'packingChecklistVersion':order.content_revision,
         'addressReview':bool(order.address_review or (assignment and assignment.address_review)),
         'actualStartedAt':order.actual_started_at.isoformat() if order.actual_started_at else None,'refundLocked':order.refund_locked,

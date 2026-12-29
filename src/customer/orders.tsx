@@ -1,3 +1,4 @@
+import { orderBadgeStatus } from "../lib/print-state";
 import { OrderFilesPanel } from "../components/order-files-panel";
 import { PaperclipAmount } from "../components/paperclip";
 import { SearchSuggestions } from "../components/search-suggestions";
@@ -83,10 +84,9 @@ const statusFilters = [
   ["待自取", "READY_FOR_PICKUP"],
   ["已领取", "PICKED_UP"],
 ];
-function displayOrderStatus(order: Order) {
-  return order.status === "PENDING_PRINT" && order.actualStartedAt
-    ? "PRINTING"
-    : order.status;
+function filterStatus(order: Order) {
+  const stage = orderBadgeStatus(order);
+  return stage === "READY" || stage === "READY_FOR_BINDING" ? "PRINTING" : stage;
 }
 function orderClosureReason(order: Order) {
   return order.history.find(({ title }) =>
@@ -217,7 +217,7 @@ export function OrderList() {
   }, [status, listedOrders.length]);
   const orders = listedOrders.filter(
     (o) =>
-      (!status || displayOrderStatus(o) === status) &&
+      (!status || filterStatus(o) === status) &&
       (!search ||
         `${o.pickupCode} ${o.files.map((f) => f.name).join(" ")}`
           .toLowerCase()
@@ -266,7 +266,7 @@ export function OrderList() {
           placeholder="搜索提取码或文件名"
           value={search}
           options={listedOrders
-            .filter((order) => !status || displayOrderStatus(order) === status)
+            .filter((order) => !status || filterStatus(order) === status)
             .flatMap((order) => [
               order.pickupCode,
               ...order.files.map((file) => ({
@@ -302,7 +302,7 @@ export function OrderList() {
                   <span>提取码</span>
                   <strong>{o.pickupCode}</strong>
                 </div>
-                <Badge status={displayOrderStatus(o)} />
+                <Badge status={orderBadgeStatus(o)} />
               </div>
               {o.files.slice(0, 2).map((f) => (
                 <FileRow key={f.id} file={f} />
@@ -487,7 +487,7 @@ function ContactContent() {
       </div>
       <div className="contact-grid">
         <Panel className="contact-order">
-          <Badge status={displayOrderStatus(order)} />
+          <Badge status={orderBadgeStatus(order)} />
           <p>订单提取码</p>
           <div className="pickup-code">
             <span>{order.pickupCode}</span>
@@ -516,10 +516,10 @@ function ContactContent() {
             <CheckCircle2 size={18} />
             <span>
               {order.settlement.settlementKind === "ZERO_PAYABLE"
-                ? "零元结算已确认，正在安排打印"
+                ? "零元结算已确认"
                 : order.settlement.settlementKind === "WAIVED_MANUAL"
-                  ? "免单已确认，正在安排打印"
-                  : "收款已确认，正在安排打印"}
+                  ? "免单已确认"
+                  : "收款已确认"}
             </span>
           </div>
         ) : (
@@ -536,13 +536,6 @@ function ContactContent() {
         )}
       </div>
       <RefreshStatus loading={false} error={refreshError} retry={refresh} />
-      {order.identificationProgress?.enabled && (
-        <p className="order-identification-progress" role="status">
-          订单识别页面进度 {order.identificationProgress.completed}/
-          {order.identificationProgress.total}
-          {order.identificationProgress.total === 0 && " · 正在准备"}
-        </p>
-      )}
       {qrPreview}
     </main>
   );
@@ -631,7 +624,7 @@ function OrderDetailContent() {
     data.config as unknown as { unpaidTimeoutMinutes?: number | null }
   ).unpaidTimeoutMinutes;
   const closeNotice = autoCloseNotice(order, unpaidTimeoutMinutes);
-  const status = displayOrderStatus(order);
+  const status = orderBadgeStatus(order);
   const awaitingPayment = status === "PENDING_CONFIRMATION";
   const closed = status === "CANCELLED";
   const deliveryException = status === "DELIVERY_EXCEPTION";
@@ -650,6 +643,8 @@ function OrderDetailContent() {
     PENDING_CONFIRMATION: "等待管理员确认付款",
     PENDING_PRINT: "资料等待打印",
     PRINTING: "正在打印你的资料",
+    READY_FOR_BINDING: "资料已打印，等待装订",
+    READY: "资料已打印，等待装袋",
     READY_FOR_DELIVERY: "资料已准备好，等待配送",
     DELIVERING: "你的资料正在路上",
     DELIVERED: "资料已送达，请及时领取",

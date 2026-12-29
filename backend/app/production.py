@@ -780,6 +780,17 @@ def refresh_production(db, order: Order) -> None:
         notify_order_event(db,order,'STATUS_UPDATED')
 
 
+def packing_status_for_order_view(db, order: Order, files: list[dict] | None = None) -> str:
+    """Recheck unbagged orders against the same current-file facts as pack_order."""
+    if order.status != 'PENDING_PRINT' or order.packing_status == 'PACKED':
+        return order.packing_status
+    # Order lists already have the current file results. Skip extra queries for
+    # unfinished files. The courier view does not load any customer file DTOs.
+    if files is not None and any(file['printStatus'] != 'COMPLETED' for file in files):
+        return 'BLOCKED'
+    return _state(db, order)['desired_packing']
+
+
 def order_production_view(db, order: Order) -> dict:
     """Read-only production facts for Codex ``commerce.order_view``.
 
@@ -1057,7 +1068,7 @@ def _packing_dto(db, order: Order, packing: PackingTask, actor: Actor | None = N
         order_priority=order_priority(order),
         pickup_code=order.pickup_code,
         admin_pickup=admin_order_pickup(order, actor) if actor else None,
-        status=packing.status,
+        status=state['desired_packing'],
         checklist_version=order.content_revision,
         order_status=order.status,
         checklist=_checklist_dto(db, state),
@@ -1134,8 +1145,8 @@ def list_print_tasks(
             continue
         if file is not None:
             files[file.id] = file
-        if task.status in counts:
-            counts[task.status] += 1
+            if task.status in counts:
+                counts[task.status] += 1
         rows.append((task, order))
     order_positions = {order_id: position for position, order_id in
                        enumerate(dict.fromkeys(order.id for _, order in rows))}
