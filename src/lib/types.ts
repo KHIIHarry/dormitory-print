@@ -158,6 +158,7 @@ export type Order = {
     campusName?: string | null;
   } | null;
   slotId: string;
+  closeAt?: string | null;
   createdAt: string;
   totalCents: number;
   files: PrintFile[];

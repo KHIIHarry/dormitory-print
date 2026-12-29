@@ -3259,6 +3259,18 @@
           "purpose": {
             "title": "Purpose",
             "type": "string"
+          },
+          "revisionOrderId": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revisionorderid"
           }
         },
         "required": [
@@ -9754,6 +9766,31 @@
           "requestId"
         ],
         "title": "Envelope[Union[ProofView, NoneType]]",
+        "type": "object"
+      },
+      "Envelope_Union_SlotView__NoneType__": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[Union[SlotView, NoneType]]",
         "type": "object"
       },
       "Envelope_UploadSessionView_": {
@@ -21373,6 +21410,18 @@
             ],
             "title": "Purpose",
             "type": "string"
+          },
+          "revisionOrderId": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revisionorderid"
           },
           "sha256": {
             "pattern": "^[a-f0-9]{64}$",
@@ -37365,6 +37414,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "revisionOrderId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revisionorderid"
+            }
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,
@@ -42198,6 +42263,55 @@
           }
         },
         "summary": "Proof"
+      }
+    },
+    "/orders/{order_id}/revision-slot": {
+      "get": {
+        "operationId": "revision_slot_api_v1_orders__order_id__revision_slot_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Union_SlotView__NoneType__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Revision Slot"
       }
     },
     "/orders/{order_id}/revisions": {

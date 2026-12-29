@@ -177,3 +177,177 @@ def test_revision_updates_effective_request_and_invalidates_old_proposal(db, wor
     assert order.data['locationSnapshot']['campusId'] == campus.id
     assert not order.data.get('slotProposal')
     assert order.data['previousRequestedSlots'][-1] == original_request
+
+
+def revision_after_cutoff(db, world):
+    from app.commerce import RevisionSubmit
+    order = submit(db, world)
+    world.prep.replaces_order_id = order.id
+    world.prep.expected_order_version = order.version
+    world.slot.cutoff_at = order.created_at + timedelta(seconds=1)
+    db.commit()
+    actor = Actor(principal_id=world.principal.id, guest_principal_id=world.principal.id)
+    body = RevisionSubmit(expectedVersion=order.version, preparationId=world.prep.id,
+                          quoteId=world.quote.id,
+                          previewAcks=[{'artifactId': world.artifact.id, 'sha256': world.artifact.sha256}],
+                          contact={'wechatNickname': '换文件', 'phone': '13800000000'},
+                          locationId=world.location.id, slotId=world.slot.id)
+    return order, actor, body
+
+
+def test_revise_keeps_cutoff_request_until_payment_without_reserving_capacity(db, world, monkeypatch, staff_factory):
+    from app import commerce, delivery
+    from test_delivery_closed_loop import settle
+
+    order, actor, body = revision_after_cutoff(db, world)
+    deadline = order.close_at
+    now = world.slot.cutoff_at
+    monkeypatch.setattr(commerce, 'utcnow', lambda: now)
+    monkeypatch.setattr(delivery, 'utcnow', lambda: now)
+    assert delivery.public_slots(campus_id=None, db=db)['data']['items'] == []
+    commerce.revise_order(order.id, body, db=db, actor=actor)
+    db.commit()
+    assert order.content_revision == 2 and order.close_at == deadline
+    assert order.requested_slot_id == world.slot.id and order.confirmed_slot_id is None
+    assert world.slot.occupied == 0
+    assert delivery.revision_slot(order.id, db=db, actor=actor)['data']['id'] == world.slot.id
+    with pytest.raises(DomainError) as denied:
+        delivery.revision_slot(order.id, db=db, actor=Actor())
+    assert denied.value.status == 404
+    settle(db, order, Actor(staff_id=staff_factory().id, staff_role='ADMIN', capabilities={'*'}))
+    assert order.confirmed_slot_id == world.slot.id and world.slot.occupied == 1
+
+
+@pytest.mark.parametrize('condition,code', [
+    ('full', 'SLOT_FULL'), ('sealed', 'SLOT_SEALED'), ('disabled', 'SLOT_DISABLED'),
+    ('ended', 'SLOT_WINDOW_ENDED'), ('expired', 'ORDER_EXPIRED'), ('late', 'SLOT_CUTOFF'),
+    ('different', 'SLOT_CUTOFF'), ('published', 'SLOT_BATCH_CLOSED'),
+])
+def test_revise_cutoff_exception_only_for_eligible_original_request(db, world, monkeypatch, condition, code):
+    from app import commerce, delivery
+    from app.delivery_plan import group_for_slot_campus, regular_batch_for_group
+    from test_delivery_closed_loop import configured_slot
+
+    order, actor, body = revision_after_cutoff(db, world)
+    now = world.slot.cutoff_at
+    if condition == 'full':
+        world.slot.occupied = world.slot.capacity
+    elif condition == 'sealed':
+        world.slot.sealed_at = now
+    elif condition == 'disabled':
+        world.slot.enabled = False
+    elif condition == 'ended':
+        world.slot.starts_at = now - timedelta(hours=1)
+        world.slot.ends_at = now
+    elif condition == 'expired':
+        order.close_at = now
+    elif condition == 'late':
+        order.created_at = now
+    elif condition == 'different':
+        other = configured_slot(db, campus=world.campus)
+        other.cutoff_at = now
+        body.slot_id = other.id
+    elif condition == 'published':
+        group = group_for_slot_campus(db, world.slot, world.campus)
+        regular_batch_for_group(db, group, world.slot, world.campus).status = 'PUBLISHED'
+    db.commit()
+    monkeypatch.setattr(commerce, 'utcnow', lambda: now)
+    monkeypatch.setattr(delivery, 'utcnow', lambda: now)
+    with pytest.raises(DomainError) as error:
+        commerce.revise_order(order.id, body, db=db, actor=actor)
+    assert error.value.code == code
+    assert order.content_revision == 1
+    if condition != 'different':
+        assert delivery.revision_slot(order.id, db=db, actor=actor)['data'] is None
+
+
+def test_last_slot_cutoff_allows_only_authorized_revision_uploads(db, world, admin_client, monkeypatch):
+    from app import media, readiness
+    from app.config import get_config
+    from test_setup import fresh, configure
+    order, actor, _ = revision_after_cutoff(db, world)
+    row = fresh(db, claimed=True)
+    row.completed = True
+    configure(db, deliveryEnabled=True, pickupEnabled=False, acceptingOrders=True)
+    prices = get_config(db, 'prices')
+    prices.data = {**prices.data, 'delivery': 0}
+    db.commit()
+    monkeypatch.setattr(readiness, 'utcnow', lambda: world.slot.cutoff_at)
+    assert readiness.evaluate(db, row).state == 'NO_SLOTS'
+    with pytest.raises(DomainError):
+        media._require_file_processing_open(db)
+    with pytest.raises(DomainError):
+        media._require_file_processing_open(db, Actor(), order.id)
+    media._require_file_processing_open(db, actor, order.id)
+    world.slot.sealed_at = world.slot.cutoff_at
+    db.commit()
+    with pytest.raises(DomainError):
+        media._require_file_processing_open(db, actor, order.id)
+
+
+def test_delivery_only_revision_through_upload_preparation_and_submission(
+        db, admin_client, client, client_factory, api):
+    import hashlib
+    from app.models import Principal
+    from test_media import (_headers, guest, make_pdf, make_pending_order, preparation_payload,
+                            process_asset, process_preparation, seed_config, upload)
+    from test_setup import configure, fresh
+
+    seed_config(db, prices={'bwSingle': 10, 'bwDuplex': 8, 'delivery': 0, 'photo': 100})
+    guest(client)
+    principal = db.scalar(select(Principal).where(Principal.account_id.is_(None)))
+    graph = make_pending_order(db, principal)
+    order, slot = graph.order, graph.slot
+    campus = Campus(name='东区', selection_enabled=True)
+    db.add(campus)
+    db.flush()
+    slot.campus_id = graph.location.campus_id = campus.id
+    order.created_at = utcnow() - timedelta(minutes=5)
+    slot.open_at, slot.cutoff_at = order.created_at - timedelta(hours=1), utcnow() - timedelta(minutes=1)
+    slot.starts_at = utcnow() + timedelta(minutes=15)
+    slot.date = slot.starts_at.date().isoformat()
+    db.commit()
+    row = fresh(db, claimed=True)
+    row.completed = True
+    configure(db, deliveryEnabled=True, pickupEnabled=False, acceptingOrders=True)
+    from app.readiness import evaluate
+    assert [c.label for c in evaluate(db, row).checks if c.status == 'BLOCK'] == ['配送']
+    assert client.get('/api/v1/public/config').json()['data']['serviceState'] == 'NO_SLOTS'
+    path = f'/orders/{order.id}/revision-slot'
+    assert api(client, path, method='GET').json()['data']['id'] == slot.id
+    assert api(guest(client_factory()), path, method='GET').status_code == 404
+
+    pdf = make_pdf()
+    assert upload(client, pdf).status_code == 409
+    direct = upload(client, pdf, revisionOrderId=order.id)
+    assert direct.status_code == 200, direct.text
+    pdf = make_pdf(3)
+    sha = hashlib.sha256(pdf).hexdigest()
+    opened = api(client, '/upload-sessions', {'name': 'changed.pdf', 'totalBytes': len(pdf),
+                                               'sha256': sha, 'revisionOrderId': order.id})
+    assert opened.status_code == 200, opened.text
+    base = '/upload-sessions/' + opened.json()['data']['id']
+    chunk = client.put('/api/v1' + base + '/chunks?offset=0', content=pdf,
+                       headers={**_headers(client), 'Content-Type': 'application/octet-stream'})
+    assert chunk.status_code == 200, chunk.text
+    completed = api(client, base + '/complete', {'sha256': sha})
+    assert completed.status_code == 200, completed.text
+    asset_id = completed.json()['data']['assetId']
+    process_asset(db, asset_id)
+    payload = preparation_payload(asset_id, 3)
+    payload.update(replacesOrderId=order.id, expectedOrderVersion=order.version)
+    prepared = api(client, '/preparations', payload)
+    assert prepared.status_code == 200, prepared.text
+    prep_id = prepared.json()['data']['id']
+    process_preparation(db, prep_id)
+    view = api(client, f'/preparations/{prep_id}', method='GET').json()['data']
+    assert view['status'] == 'READY', view
+    response = api(client, f'/orders/{order.id}/revisions', {
+        'expectedVersion': order.version, 'preparationId': prep_id, 'quoteId': view['quote']['id'],
+        'previewAcks': [{'artifactId': a['id'], 'sha256': a['sha256']} for a in view['artifacts']],
+        'contact': {'wechatNickname': '修改文件', 'phone': '13800000000'},
+        'locationId': graph.location.id, 'slotId': slot.id})
+    assert response.status_code == 200, response.text
+    revised = response.json()['data']['order']
+    assert revised['slotId'] == slot.id and revised['totalCents'] == view['quote']['totalCents']
+    assert revised['contentRevision'] == 2 and revised['status'] == 'PENDING_CONFIRMATION'

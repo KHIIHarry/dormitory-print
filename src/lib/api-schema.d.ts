@@ -3757,6 +3757,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orders/{order_id}/revision-slot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Revision Slot */
+        get: operations["revision_slot_api_v1_orders__order_id__revision_slot_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orders/{order_id}/revisions": {
         parameters: {
             query?: never;
@@ -5229,6 +5246,8 @@ export interface components {
             file: string;
             /** Purpose */
             purpose: string;
+            /** Revisionorderid */
+            revisionOrderId?: string | null;
         };
         /** BusinessReport */
         BusinessReport: {
@@ -7498,6 +7517,12 @@ export interface components {
         /** Envelope[Union[ProofView, NoneType]] */
         Envelope_Union_ProofView__NoneType__: {
             data: components["schemas"]["app__commerce__ProofView"] | null;
+            /** Requestid */
+            requestId: string;
+        };
+        /** Envelope[Union[SlotView, NoneType]] */
+        Envelope_Union_SlotView__NoneType__: {
+            data: components["schemas"]["SlotView"] | null;
             /** Requestid */
             requestId: string;
         };
@@ -11624,6 +11649,8 @@ export interface components {
              * @enum {string}
              */
             purpose: "PRINT_SOURCE" | "PRINT_NORMALIZED" | "PRINT_FINAL" | "PRINT_REPRINT" | "PUBLIC_WECHAT_QR" | "PUBLIC_IDENTIFICATION_QR" | "PUBLIC_MAP" | "PUBLIC_PICKUP_PHOTO" | "DELIVERY_PROOF";
+            /** Revisionorderid */
+            revisionOrderId?: string | null;
             /** Sha256 */
             sha256: string;
             /** Totalbytes */
@@ -21218,7 +21245,9 @@ export interface operations {
     };
     retry_asset_api_v1_assets__asset_id__retry_post: {
         parameters: {
-            query?: never;
+            query?: {
+                revisionOrderId?: string | null;
+            };
             header: {
                 /** @description 所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。 */
                 "Idempotency-Key": string;
@@ -24464,6 +24493,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_Union_ProofView__NoneType__"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    revision_slot_api_v1_orders__order_id__revision_slot_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_Union_SlotView__NoneType__"];
                 };
             };
             /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */

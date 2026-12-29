@@ -272,13 +272,14 @@ export async function sha256File(file: File): Promise<string> {
 export const uploadSessionCreateBody = (
   file: File,
   sha256: string,
-  options: { purpose?: string; excelOptions?: ExcelOptions } = {},
+  options: { purpose?: string; excelOptions?: ExcelOptions; revisionOrderId?: string } = {},
 ) => ({
   name: file.name,
   purpose: options.purpose || "PRINT_SOURCE",
   totalBytes: file.size,
   sha256,
   ...(file.type ? { mime: file.type } : {}),
+  ...(options.revisionOrderId ? { revisionOrderId: options.revisionOrderId } : {}),
   ...(options.excelOptions ? { excelOptions: options.excelOptions } : {}),
 });
 
@@ -418,7 +419,7 @@ function putChunkRaw(
 export async function createUploadSession(
   file: File,
   sha256: string,
-  options: { purpose?: string; excelOptions?: ExcelOptions } = {},
+  options: { purpose?: string; excelOptions?: ExcelOptions; revisionOrderId?: string } = {},
 ): Promise<UploadSessionView> {
   return mutation<UploadSessionView>(
     mediaPaths.createSession,
@@ -500,6 +501,7 @@ export async function uploadResumable(
   options: {
     purpose?: string;
     excelOptions?: ExcelOptions;
+    revisionOrderId?: string;
     sessionId?: string;
     signal?: AbortSignal;
     onSession?: (session: UploadSessionView) => void;
@@ -516,6 +518,7 @@ export async function uploadResumable(
     });
   const session = await createUploadSession(file, sha256, {
     purpose: options.purpose,
+    revisionOrderId: options.revisionOrderId,
     excelOptions: options.excelOptions,
   });
   options.onSession?.(session);

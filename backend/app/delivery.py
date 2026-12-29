@@ -30,6 +30,7 @@ from .core import (
     actor_dep,
     advisory_lock,
     audit,
+    authorize_order,
     idempotent_call,
     lock,
     ok,
@@ -71,6 +72,7 @@ from .delivery_plan import (
     persist_seal_facts,
     record_change,
     representative_slot_batch,
+    retained_revision_slot,
     seal_preview,
     service_accepting,
     SLOT_ERRORS,
@@ -125,6 +127,7 @@ from .delivery_schemas import (
     SlotImportResult,
     SlotImportRowPreview,
     SlotListView,
+    SlotView,
     SlotSealCommit,
     SlotSealPlanView,
     SlotSealPreview,
@@ -457,10 +460,10 @@ def _slot_time_lock(slot: DeliverySlot, order_count: int, batch_count: int) -> s
 
 
 def _slot_view(db, slot: DeliverySlot, now: datetime, *, public: bool = False,
-               admin: bool = False) -> dict:
+               admin: bool = False, admitted_at: datetime | None = None) -> dict:
     remaining = max(0, slot.capacity - slot.occupied)
     archived = _slot_archived(slot)
-    state = slot_acceptance(db, slot, now, service_open=True if admin else None)
+    state = slot_acceptance(db, slot, now, service_open=True if admin else None, admitted_at=admitted_at)
     booking_batch = booking_slot_batch(db, slot) if public and state['selectable'] else None
     starts_at = booking_batch.starts_at if booking_batch else slot.starts_at
     ends_at = booking_batch.ends_at if booking_batch else slot.ends_at
@@ -988,6 +991,15 @@ def public_map(db=Depends(get_db)):
         return ok({'version': 1, 'items': [], 'campuses': []})
     ensure_default_campus(db)
     return ok(public_map_data(db))
+
+
+@router.get('/orders/{order_id}/revision-slot', response_model=Envelope[SlotView | None])
+def revision_slot(order_id: str, db=Depends(get_db), actor: Actor = Depends(actor_dep)):
+    order = db.get(Order, order_id)
+    authorize_order(db, actor, order, 'ORDER_REVISE_PENDING')
+    now = utcnow()
+    slot = retained_revision_slot(db, order, now)
+    return ok(_slot_view(db, slot, now, public=True, admitted_at=order.created_at) if slot else None)
 
 
 @router.get('/public/slots', response_model=Envelope[SlotListView])

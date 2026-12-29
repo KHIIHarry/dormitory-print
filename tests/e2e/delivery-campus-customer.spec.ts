@@ -1,7 +1,8 @@
 import { PDFDocument } from "pdf-lib";
+import { openFilePicker, requireDirectFilePicker } from "./native-file-picker";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 
-async function installCheckout(page: Page, options: { pickupOnly?: boolean; revisePickup?: boolean } = {}) {
+async function installCheckout(page: Page, options: { pickupOnly?: boolean; revisePickup?: boolean; revision?: "cutoff" | "closed" } = {}) {
   const transformed = await (
     await page.request.get("/src/customer/review.tsx")
   ).text();
@@ -25,8 +26,17 @@ async function installCheckout(page: Page, options: { pickupOnly?: boolean; revi
       {id:'east-slot',campusId:'campus-east',name:'东校区时段',date:'2099-01-01',weekday:'周四',start:'12:00',end:'13:00',cutoffAt:'2098-12-31T14:00:00Z',enabled:true,selectable:true,capacity:10},
       {id:'west-slot',campusId:'campus-west',name:'西校区时段',date:'2099-01-01',weekday:'周四',start:'12:00',end:'13:00',enabled:true,selectable:true,capacity:10},
       {id:'legacy',name:'未归属时段',date:'2099-01-01',weekday:'周四',start:'12:00',end:'13:00',enabled:true,selectable:true,capacity:10}]; const file=data.orders.flatMap(o=>o.files).find(f=>f.kind==='DOCUMENT');
-    const editingOrderId=${!!options.revisePickup} ? data.orders[0].id : null;
-    if (editingOrderId) {
+    const editingOrderId=${!!options.revisePickup || !!options.revision} ? data.orders[0].id : null;
+    if (${!!options.revision}) {
+      data.orders[0]={...data.orders[0],status:'PENDING_CONFIRMATION',fulfillmentMethod:'DELIVERY',
+        locationId:'building-1',slotId:'east-slot',closeAt:new Date(Date.now()+900000).toISOString()};
+      const current={...data.slots[0],cutoffAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString()};
+      window.revisionSlot=${options.revision === "cutoff"} ? current : null;
+      data.slots=[];
+      data.config.serviceEnabled=false;
+      data.config.serviceState='NO_SLOTS';
+      data.config.fulfillment={acceptingOrders:false,deliveryEnabled:false,pickupEnabled:false};
+    } else if (editingOrderId) {
       data.orders[0]={...data.orders[0],status:'PENDING_CONFIRMATION',fulfillmentMethod:'PICKUP',pickupSnapshot:{...pickup,address:'原订单自取地点'},locationId:null,slotId:null};
       data.config.fulfillment={acceptingOrders:true,deliveryEnabled:true,pickupEnabled:false,pickupAvailable:false,pickup:{...pickup,address:'现行自取地址'}};
     }
@@ -35,6 +45,11 @@ async function installCheckout(page: Page, options: { pickupOnly?: boolean; revi
     const apply=(value,previous)=>typeof value==='function'?value(previous):value;
     Object.assign(store,{toast:()=>{},updateOrder:async()=>{window.reviewFixture.updated=true;return true},clearActionIssues:()=>{},refresh:async()=>{},setDraft:()=>{},setEditingOrderId:()=>{},setSavedAccessLinks:v=>{store.savedAccessLinks=apply(v,store.savedAccessLinks)},setData:v=>{store.data=apply(v,store.data)},setCheckoutMemory:v=>{store.checkoutMemory=apply(v,store.checkoutMemory)}});
     window.reviewFixture={get store(){return store},calls:[],quotes:[],removeBuilding(id){store={...store,data:{...store.data,buildings:store.data.buildings.filter(b=>b.id!==id)}};listeners.forEach(f=>f())}, setBuildingCatalogReady(ready){store={...store,resources:{...store.resources,buildings:{hasData:ready}}};listeners.forEach(f=>f())},setReady(ready){store={...store,resources:{config:{hasData:ready,loading:!ready,error:''}}};listeners.forEach(f=>f())}};
+    window.reviewFixture.openNewSlot=()=>{
+      const slot={id:'later',campusId:'campus-east',name:'晚间配送',date:'2099-01-01',start:'18:00',end:'19:00',enabled:true,selectable:true};
+      store={...store,data:{...store.data,slots:[slot],config:{...store.data.config,serviceState:'OPEN',serviceEnabled:true,fulfillment:{acceptingOrders:true,deliveryEnabled:true}}}};
+      listeners.forEach(f=>f());
+    };
     window.reviewFixture.updateSlotWindow=(id,start,end)=>{
       store={...store,data:{...store.data,slots:store.data.slots.map(slot=>slot.id===id?{...slot,start,end}:slot)}};
       listeners.forEach(f=>f());
@@ -68,7 +83,7 @@ async function installCheckout(page: Page, options: { pickupOnly?: boolean; revi
       body: `
     import {buildQuote} from '/src/growth/pricing.ts'; import {demoPriceLines} from '/src/customer/checkout.ts';
     export const getIdentityGeneration=()=>0,advanceIdentity=()=>0;
-    export const useGrowthResource=()=>({data:null,loading:false,error:'',reload:async()=>{},refreshing:false,hasData:false});
+    export const useGrowthResource=(path)=>({data:path?.endsWith("/revision-slot")?window.revisionSlot:null,loading:false,error:'',reload:async()=>{},refreshing:false,hasData:false});
     let method='DELIVERY';
     export async function growthRequest(path,options={}){
       const fixture=window.reviewFixture;fixture.calls.push(path);
@@ -79,6 +94,10 @@ async function installCheckout(page: Page, options: { pickupOnly?: boolean; revi
         method=options.body?.fulfillmentMethod || 'DELIVERY';
       }
       const quote={...buildQuote(demoPriceLines([file],config),config.volumeDiscounts||{enabled:false,id:'volume',version:1,tiers:[]},[],{selectionMode:'AUTO'},null,undefined,method==='PICKUP'?0:300),fulfillmentMethod:method};
+      if(path.endsWith('/revisions')){
+        fixture.posted=options.body;
+        return {order:{...fixture.store.data.orders[0],quote,totalCents:quote.totalCents}};
+      }
       if(path==='/orders'){
         fixture.posted=options.body;
         return {order:{...fixture.store.data.orders[0],id:'pickup-order',status:'PENDING_CONFIRMATION',locationId:null,slotId:null,fulfillmentMethod:method,pickupSnapshot:config.fulfillment.pickup,quote,totalCents:quote.totalCents,accessKind:'GUEST_OWNER',proof:{photoUrl:'/fixture-photo.svg'}},accessToken:'g'.repeat(64)};
@@ -364,4 +383,76 @@ test("a pickup revision retains the original method and address after pickup clo
     fulfillmentMethod: "PICKUP",
     replacesOrderId: "order-1",
   });
+});
+
+for (const revision of ["cutoff", "closed"] as const) {
+  test(`未付款改文件时核验原配送时段 ${revision}`, async ({ page }, info) => {
+    await installCheckout(page, { revision });
+    await page.goto("/u/review");
+    const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "选择预约配送时段" }) });
+    const submit = page.getByRole("button", { name: "确认并保存修改" });
+    const retained = panel.getByRole("button", { name: /东校区时段/ });
+    if (revision === "cutoff") {
+      await expect(retained).toHaveClass(/selected/);
+      await expect(retained).toContainText("原申请时段");
+      await expect(panel).not.toContainText("暂无可预约");
+    } else {
+      await expect(retained).toHaveCount(0);
+      await expect(panel.getByRole("button", { name: "刷新时段" })).toBeVisible();
+      await expect(panel.getByRole("link", { name: "返回原订单" })).toHaveAttribute("href", "/u/orders/order-1");
+    }
+    await expect(panel).not.toContainText("请重新选择");
+    await expect(panel).not.toContainText("提交后 30 分钟");
+    await page.getByRole("checkbox", { name: "我已检查这份最终 PDF，确认打印设置" }).click();
+    await page.getByRole("button", { name: "我已确认最终打印格式" }).click();
+    await page.getByRole("checkbox", { name: /我确认本次应付/ }).check();
+    for (const width of [320, 375, 390, 430, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => scrollX === 0 && document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+      expect(await panel.evaluate((element) => {
+        const box = element.getBoundingClientRect(), style = getComputedStyle(element);
+        return [...element.querySelectorAll("button,a")].every((control) => {
+          const rect = control.getBoundingClientRect();
+          return rect.height >= 44 && rect.left >= box.left + parseFloat(style.paddingLeft) - 1 &&
+            rect.right <= box.right - parseFloat(style.paddingRight) + 1;
+        });
+      })).toBe(true);
+      await panel.screenshot({path:info.outputPath(`revision-${revision}-${width}.png`),scale:"css"});
+    }
+    if (revision === "closed") {
+      await expect(submit).toBeDisabled();
+      await page.evaluate(() => (window as any).reviewFixture.openNewSlot());
+      const later = panel.getByRole("button", { name: /晚间配送/ });
+      await expect(later).toHaveAttribute("aria-pressed", "false");
+      await later.click();
+    }
+    await submit.click();
+    await expect.poll(() => page.evaluate(() => (window as any).reviewFixture.posted)).toMatchObject({
+      slotId: revision === "cutoff" ? "east-slot" : "later", locationId: "building-1", expectedVersion: 1,
+    });
+    expect(await page.evaluate(() => (window as any).reviewFixture.calls)).toContain("/orders/order-1/revisions");
+  });
+}
+
+test("最后一个时段截单后原订单仍可选择替换文件", async ({ page }) => {
+  await installCheckout(page, { revision: "cutoff" });
+  await requireDirectFilePicker(page);
+  await page.route("**/api/v1/customer/session", (route) => route.fulfill({ json: { data: {} } }));
+  await page.route("**/api/v1/upload-sessions**", (route) => {
+    const path = route.request().url();
+    const data = path.endsWith("/complete")
+      ? { assetId: "replacement", status: "READY", pages: 1 }
+      : { id: "upload-1", status: "UPLOADING", receivedBytes: 0, chunkSize: 65536,
+          nextOffset: path.includes("/chunks") ? 65536 : 0 };
+    return route.fulfill({ json: { data } });
+  });
+  await page.goto("/u/new?revise=order-1");
+  const picker = page.locator('input[type="file"]').first();
+  await expect(picker).toBeEnabled();
+  const chooser = await openFilePicker(page, picker);
+  const pdf = await PDFDocument.create();
+  pdf.addPage();
+  const request = page.waitForRequest("**/api/v1/upload-sessions", { timeout: 6000 });
+  await chooser.setFiles({ name: "changed.pdf", mimeType: "application/pdf", buffer: Buffer.from(await pdf.save()) });
+  expect((await request).postDataJSON()).toMatchObject({ revisionOrderId: "order-1", name: "changed.pdf" });
 });

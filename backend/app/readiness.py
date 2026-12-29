@@ -66,7 +66,7 @@ def delivery_status(db, now):
     return False, '请为有可用楼栋的校区设置开放时间和截单时间。', None
 
 
-def evaluate(db, row):
+def evaluate(db, row, *, revision=None):
     from .auth import _is_active_super_admin
     checks = []
     ready = True
@@ -124,7 +124,13 @@ def evaluate(db, row):
         elif prices['delivery'] is None:
             reason = '请设置每单配送费，免费请填 0。'
         else:
-            delivery, reason, when = delivery_status(db, utcnow())
+            now = utcnow()
+            delivery, reason, when = delivery_status(db, now)
+            if not delivery and revision is not None:
+                from .delivery_plan import retained_revision_slot
+                delivery = retained_revision_slot(db, revision, now) is not None
+                if delivery:
+                    reason = '可沿用本单原申请时段。'
         check('pickup', '配送', delivery, reason, pickup, reason)
     if fulfillment['pickupEnabled']:
         check('pickup', '自取', pickup, '请填写详细自取地址，无需地图。', delivery)
@@ -144,7 +150,7 @@ def evaluate(db, row):
     return Decision(checks, accepting, delivery, pickup, state, when, ready)
 
 
-def intake(db, method=None):
+def intake(db, method=None, *, actor=None, revision_order_id=None):
     row = db.get(Installation, 1)
     if not row:
         return
@@ -156,7 +162,15 @@ def intake(db, method=None):
         return
     if not row.completed:
         raise DomainError('SERVICE_DISABLED', '服务筹备中', 409)
-    result = evaluate(db, row)
+    revision = None
+    if revision_order_id and actor:
+        # Only the owner of a pending application can use its original slot
+        # while processing files. All other readiness checks still apply.
+        from .core import authorize_order
+        from .models import Order
+        revision = db.get(Order, revision_order_id)
+        authorize_order(db, actor, revision, 'ORDER_REVISE_PENDING')
+    result = evaluate(db, row, revision=revision)
     if result.state != 'OPEN':
         raise DomainError('SERVICE_DISABLED', '当前暂不接单，请稍后再试', 409)
     if method == 'DELIVERY' and not result.delivery:

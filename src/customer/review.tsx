@@ -20,7 +20,8 @@ import { DEMO, useStore } from "../lib/store";
 import { photoCrop, photoPaper } from "../lib/photo-layout";
 import { parseRanges, pricingErrors } from "../lib/domain";
 import { isUncertainSubmission, money, now } from "../lib/api";
-import type { Order, Campus, FulfillmentMethod } from "../lib/types";
+import { formatDisplayTime } from "../lib/display-format";
+import type { Order, Campus, FulfillmentMethod, Slot } from "../lib/types";
 import { selectableBuildingsForCampus, slotsForCampus } from "../lib/campus";
 import type { Artifact } from "../lib/artifacts";
 import {
@@ -159,10 +160,21 @@ function ReviewContent() {
   methodRef.current = method;
   const delivery = method === "DELIVERY";
   const hasMethod = method !== null;
-  const acceptingOrders = data.config.serviceEnabled && (fulfillment?.acceptingOrders ?? true);
+  const revisionSlot = useGrowthResource<Slot>(
+    !DEMO && delivery && original?.slotId
+      ? `/orders/${encodeURIComponent(original.id)}/revision-slot`
+      : null,
+    30_000,
+  );
+  const acceptingOrders = (data.config.serviceEnabled && (fulfillment?.acceptingOrders ?? true)) ||
+    (!!original && delivery && data.config.serviceState === "NO_SLOTS");
   const pickup = original ? original.pickupSnapshot : fulfillment?.pickup;
   const unpaidTimeoutMinutes = (data.config as { unpaidTimeoutMinutes?: number | null }).unpaidTimeoutMinutes;
-  const unpaidDeadlineHint = typeof unpaidTimeoutMinutes === "number" && unpaidTimeoutMinutes > 0
+  const unpaidDeadlineHint = original
+    ? original.closeAt
+      ? `收款截止时间仍为 ${formatDisplayTime(original.closeAt)}。`
+      : "修改不延长原订单付款期限。"
+    : typeof unpaidTimeoutMinutes === "number" && unpaidTimeoutMinutes > 0
     ? `提交后 ${unpaidTimeoutMinutes} 分钟内未确认收款，订单将自动关闭。`
     : "提交后请及时联系管理员确认收款。";
   const preparingId = useRef(saved?.preparationId || ""),
@@ -226,15 +238,27 @@ function ReviewContent() {
     [submissionIssue, setSubmissionIssue] = useState(""),
     [clock, setClock] = useState(Date.now());
 
+  const revisionExpired = !!original?.closeAt && Date.parse(original.closeAt) <= clock;
+  const retainedSlot = revisionSlot.data && revisionSlot.data.id === original?.slotId &&
+    revisionSlot.data.selectable && !revisionExpired &&
+    (!revisionSlot.data.endsAt || Date.parse(revisionSlot.data.endsAt) > clock)
+    ? revisionSlot.data : null;
+  // The public catalog deliberately excludes slots past cutoff. Never copy
+  // this order-specific eligibility into the catalog used for new orders.
+  const checkingOriginal = !!original && delivery && !DEMO && revisionSlot.loading;
   useEffect(() => {
     if (!slot || (!DEMO && !resources.slots?.hasData)) return;
+    if (slot === original?.slotId && (checkingOriginal || revisionSlot.error)) return;
     if (!campus && building && !DEMO && !resources.buildings?.hasData) return;
-    const selected = data.slots.find((item) => item.id === slot);
+    const selected = !DEMO && slot === original?.slotId
+      ? retainedSlot
+      : data.slots.find((item) => item.id === slot);
     const inferredCampus =
       !campus && building
         ? data.buildings.find((item) => item.id === building)?.campusId
         : undefined;
     const selectedCampusId = campus || inferredCampus;
+    if (retainedSlot?.id === slot && retainedSlot.campusId === selectedCampusId) return;
     const revoke = () => {
       if (
         selected &&
@@ -246,7 +270,7 @@ function ReviewContent() {
       setSlot("");
       setFields((current) => ({
         ...current,
-        slot: "原预约时段不属于当前校区或已关闭，请重新选择；其他填写已保留。",
+        slot: "原时段已不可用，请重新选择。",
       }));
     };
     revoke();
@@ -271,6 +295,10 @@ function ReviewContent() {
     slot,
     campus,
     building,
+    original?.slotId,
+    retainedSlot,
+    checkingOriginal,
+    revisionSlot.error,
     data.buildings,
     data.slots,
     resources.slots?.hasData,
@@ -331,10 +359,9 @@ function ReviewContent() {
   const selectCampus = (next: Campus) => {
     if (!next.selectionEnabled) return;
     setCampus(next.id);
-    if (data.slots.find((item) => item.id === slot)?.campusId !== next.id)
-      setSlot("");
+    if (next.id !== campus) setSlot("");
     setSearch("");
-    setFields((current) => ({ ...current, campus: "" }));
+    setFields((current) => ({ ...current, campus: "", slot: "" }));
     const currentBuilding = data.buildings.find((item) => item.id === building);
     if (
       building &&
@@ -817,9 +844,16 @@ function ReviewContent() {
     ? selectedCampus
     : undefined;
   const campusSlots = slotsForCampus(data.slots, activeCampus?.id);
-  const selectableSlots = campusSlots.filter((item) =>
-    slotCurrentlySelectable(item, clock),
+  const selectableSlots = revisionExpired ? [] : campusSlots.filter((item) =>
+    slotCurrentlySelectable(item, clock) &&
+      (!original || DEMO || item.id !== original.slotId),
   );
+  if (retainedSlot && activeCampus && retainedSlot.campusId === activeCampus.id)
+    selectableSlots.unshift(retainedSlot);
+  const refreshSlots = () => {
+    void revisionSlot.reload();
+    void refresh();
+  };
   const campusBuildings = selectableBuildingsForCampus(
     data.buildings,
     activeCampus?.id,
@@ -1102,7 +1136,7 @@ function ReviewContent() {
       } else if ((e as { code?: string }).code?.startsWith("SLOT_")) {
         setSlot("");
         setFields((current) => ({ ...current, slot: (e as Error).message }));
-        void refresh();
+        refreshSlots();
         requestAnimationFrame(() => {
           const target = document.querySelector<HTMLElement>(
             '[data-checkout-field="slot"]',
@@ -1127,7 +1161,7 @@ function ReviewContent() {
         返回打印设置
       </Link>
       <PageHeading
-        title="最后检查一下，就可以下单了"
+        title={original ? "确认订单修改" : "最后检查一下，就可以下单了"}
         description="确认打印效果和领取方式。"
       />
       <Steps step={2} />
@@ -1569,29 +1603,46 @@ function ReviewContent() {
               {selectableSlots.map((s) => (
                 <button
                   className={slot === s.id ? "selected" : ""}
+                  aria-pressed={slot === s.id}
                   key={s.id}
                   onClick={() => {
                     setSlot(s.id);
                     setFields((current) => ({ ...current, slot: "" }));
                   }}
                 >
-                  <SlotCardDetails slot={s} />
+                  <SlotCardDetails slot={s} original={s === retainedSlot} />
                   {slot === s.id && <CheckCircle2 size={18} />}
                 </button>
               ))}
             </div>
-            {!selectableSlots.length && (
+            {revisionExpired ? (
+              <Notice type="warning">原订单已超过付款期限。</Notice>
+            ) : checkingOriginal ? (
+              <TaskStatus label="正在核对原配送时段…" />
+            ) : !selectableSlots.length ? (
               <Notice>
-                {activeCampus
-                  ? "当前校区暂无可预约配送时段。"
-                  : "请先选择校区以查看配送时段。"}
+                {!activeCampus ? "请先选择校区以查看配送时段。"
+                  : revisionSlot.error || resources.slots?.error ? "配送时段加载失败，请重试。"
+                  : original && !retainedSlot ? "原时段已不可用，当前校区暂无其他时段。"
+                  : "当前校区暂无可预约配送时段。"}
               </Notice>
+            ) : (
+              <>
+                {fields.slot && <p className="field-error">{fields.slot}</p>}
+                {!original && <p className="form-hint">确认收款后才会保留配送名额。</p>}
+                <p className="form-hint">{unpaidDeadlineHint}</p>
+              </>
             )}
-            {fields.slot && <p className="field-error">{fields.slot}</p>}
-            <p className="form-hint">
-              确认收款后才会保留配送名额。
-            </p>
-            <p className="form-hint">{unpaidDeadlineHint}</p>
+            {original && !checkingOriginal && (revisionExpired || !selectableSlots.length || revisionSlot.error) && (
+              <div className="revision-slot-actions">
+                {!revisionExpired && (
+                  <Button variant="secondary" onClick={refreshSlots} busy={revisionSlot.refreshing || resources.slots?.loading}>
+                    <RefreshCw size={16} />刷新时段
+                  </Button>
+                )}
+                <Link className="text-link" to={`/u/orders/${encodeURIComponent(original.id)}`}>返回原订单</Link>
+              </div>
+            )}
           </Panel>}
         </div>
         <aside className="checkout-summary">
@@ -1669,7 +1720,7 @@ function ReviewContent() {
                 重新获取报价
               </Button>
             )}
-            {method === "PICKUP" && <p className="form-hint">{unpaidDeadlineHint}</p>}
+            {method === "PICKUP" && <p className="form-hint">{revisionExpired ? "原订单已超过付款期限。" : unpaidDeadlineHint}</p>}
             {submissionIssue && (
               <Notice type="warning">
                 {submissionIssue} <Link to="/u/orders">查看订单</Link>
@@ -1695,10 +1746,11 @@ function ReviewContent() {
                 !artifacts.length ||
                 !quoteMatchesMethod ||
                 !acceptingOrders ||
+                revisionExpired ||
                 (delivery && !selectableSlots.length)
               }
             >
-              确认并提交订单
+              {original ? "确认并保存修改" : "确认并提交订单"}
               <ArrowRight size={17} />
             </Button>
             <p className="privacy-caption">

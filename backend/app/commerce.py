@@ -695,6 +695,8 @@ def _current_ready(db,actor,payload,order=None):
     if not workflow.get('unpaidTimeoutMinutes'):
         raise DomainError('WORKFLOW_NOT_CONFIGURED', '管理员尚未配置待确认订单期限', 409)
     if method == 'PICKUP':
+        if order and order.close_at <= utcnow():
+            raise DomainError('ORDER_EXPIRED', '订单已超过待付款期限，请返回订单查看', 409)
         if payload.location_id is not None or payload.slot_id is not None:
             raise DomainError('PICKUP_HAS_DELIVERY_FIELDS', '自取订单无需选择配送地点和时段', 422)
         snapshot = (order.data or {}).get('pickupSnapshot') if order else settings['pickup']
@@ -723,7 +725,9 @@ def _current_ready(db,actor,payload,order=None):
     ensure_slot_campus(db, slot, location.campus_id)
     from .delivery_plan import ensure_slot_accepting
     admitted_at = utcnow()
-    ensure_slot_accepting(db, slot, admitted_at)
+    if order and order.close_at <= admitted_at:
+        raise DomainError('ORDER_EXPIRED', '订单已超过待付款期限，请返回订单查看', 409)
+    ensure_slot_accepting(db, slot, admitted_at, revision=order)
     return prep,quote,artifacts,location,slot,admitted_at,None
 
 

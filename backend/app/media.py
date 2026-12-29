@@ -207,9 +207,9 @@ def _services(db) -> dict:
     return data
 
 
-def _require_file_processing_open(db) -> dict:
+def _require_file_processing_open(db, actor=None, revision_order_id=None) -> dict:
     from .readiness import intake
-    intake(db)
+    intake(db, actor=actor, revision_order_id=revision_order_id)
     services = _services(db)
     workflow = _config(db, 'workflow')
     pauses = workflow.get('pauses') or {}
@@ -994,6 +994,7 @@ async def create_asset(
     deviceCapturedAt: AwareDatetime | None = Form(
         default=None, description="交付照片的设备拍摄时间，需包含时区，仅作参考"),
     excelOptions: str | None = Form(default=None),
+    revisionOrderId: str | None = Form(default=None, max_length=128),
     db=Depends(get_db),
     actor: Actor = Depends(actor_dep),
 ):
@@ -1010,7 +1011,7 @@ async def create_asset(
         capture['deviceCapturedAt'] = deviceCapturedAt.astimezone(timezone.utc).isoformat()
     services = _services(db)
     if purpose == 'PRINT_SOURCE':
-        services = _require_file_processing_open(db)
+        services = _require_file_processing_open(db, actor, revisionOrderId)
     limit = (_max_upload_bytes(services) if purpose != IDENTIFICATION_QR_PURPOSE
              else min(4 * BYTES_PER_MB, get_settings().max_request_bytes))
     name = _clean_name(file.filename or 'upload')
@@ -1201,7 +1202,7 @@ def create_upload_session(
     if body.purpose != 'PRINT_SOURCE':
         raise DomainError('INVALID_PURPOSE', '分片上传仅用于打印源文件', 422)
     principal = _require_customer_principal(actor)
-    services = _require_file_processing_open(db)
+    services = _require_file_processing_open(db, actor, body.revision_order_id)
     limit = _max_file_bytes(services)
     if body.total_bytes > limit:
         raise DomainError('UPLOAD_TOO_LARGE', '文件超过允许大小', 413, {'maxBytes': limit})
@@ -1225,6 +1226,7 @@ def create_upload_session(
         sha256=body.sha256.lower(),
         status='UPLOADING',
         data={
+            'revisionOrderId': body.revision_order_id,
             'mime': body.mime,
             'kind': kind,
             'excelOptions': excel,
@@ -1256,8 +1258,8 @@ async def put_upload_chunk(
 ):
     session = lock(db, UploadSession, session_id)
     from .readiness import intake
-    intake(db)
     _upload_session_for(db, actor, session_id)
+    intake(db, actor=actor, revision_order_id=(session.data or {}).get('revisionOrderId'))
     status = _session_status(session)
     if status == 'COMPLETED':
         raise DomainError('UPLOAD_ALREADY_COMPLETED', '上传已完成', 409,
@@ -1349,8 +1351,8 @@ def complete_upload_session(
     body = payload
     session = lock(db, UploadSession, session_id)
     from .readiness import intake
-    intake(db)
     _upload_session_for(db, actor, session_id)
+    intake(db, actor=actor, revision_order_id=(session.data or {}).get('revisionOrderId'))
     if session.status == 'COMPLETED':
         asset = db.get(Asset, session.asset_id) if session.asset_id else None
         if asset is None:
@@ -1649,10 +1651,11 @@ def head_asset_content(
 
 
 @router.post('/assets/{asset_id}/retry', response_model=Envelope[AssetView])
-def retry_asset(asset_id: str, db=Depends(get_db), actor: Actor = Depends(actor_dep)):
+def retry_asset(asset_id: str, db=Depends(get_db), actor: Actor = Depends(actor_dep),
+                revisionOrderId: str | None = None):
     asset = _asset_for_write(db, actor, asset_id)
     if asset.purpose == 'PRINT_SOURCE':
-        _require_file_processing_open(db)
+        _require_file_processing_open(db, actor, revisionOrderId)
     data = dict(asset.data or {})
     if asset.status == 'READY':
         raise DomainError('ALREADY_COMPLETED', '文件已处理完成，无需重试', 409)
@@ -2174,7 +2177,7 @@ def create_preparation(
 ):
     body = payload
     principal = _require_customer_principal(actor)
-    services = _require_file_processing_open(db)
+    services = _require_file_processing_open(db, actor, body.replaces_order_id)
     if len(body.files) > int(services.get('maxFiles') or 10):
         raise DomainError('FILE_LIMIT_EXCEEDED', '文件数量超过上限', 422)
     replaces_order = None
@@ -2453,7 +2456,7 @@ def retry_preparation(
 ):
     preparation = lock(db, Preparation, preparation_id)
     from .readiness import intake
-    intake(db)
+    intake(db, actor=actor, revision_order_id=preparation.replaces_order_id)
     _preparation_for(db, actor, preparation_id)
     data = dict(preparation.data or {})
     if preparation.status != 'FAILED':

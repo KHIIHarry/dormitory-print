@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { DEMO, useStore } from "../lib/store";
 import { request, isUncertainSubmission } from "../lib/api";
-import { getIdentityGeneration } from "../growth/client";
+import { getIdentityGeneration, useGrowthResource } from "../growth/client";
 import {
   DEFAULT_FORMATS,
   fileExtension,
@@ -84,7 +84,13 @@ const FILE_ACCEPT = [
 ].join(",");
 
 export function UploadPage() {
-  const { draft, setDraft, data, toast, resources } = useStore();
+  const { draft, setDraft, data, toast, resources, editingOrderId } = useStore();
+  const revisionSlot = useGrowthResource<{ id: string }>(
+    editingOrderId && !DEMO && data.config.serviceState === "NO_SLOTS"
+      ? `/orders/${encodeURIComponent(editingOrderId)}/revision-slot`
+      : null,
+  );
+  const canUpload = data.config.serviceEnabled || !!revisionSlot.data?.id;
   const identity = useIdentity();
   const [sessionReady, setSessionReady] = useState(DEMO);
   const uploadReady = identity.customerReady && sessionReady;
@@ -226,6 +232,7 @@ export function UploadPage() {
         if (!DEMO) {
           const body = new FormData();
           body.append("file", converted);
+          if (editingOrderId) body.append("revisionOrderId", editingOrderId);
           body.append("purpose", "PRINT_SOURCE");
           const result = await request<{
             assetId: string;
@@ -564,6 +571,7 @@ export function UploadPage() {
             const sessionKey = file.uploadRequestKey || id;
             asset = await uploadResumable(raw, {
               purpose: "PRINT_SOURCE",
+              revisionOrderId: editingOrderId || undefined,
               excelOptions: excel,
               sessionId: uploadSessions.current.get(sessionKey),
               signal: operation.signal,
@@ -579,6 +587,7 @@ export function UploadPage() {
           } else {
             const body = new FormData();
             body.append("file", raw);
+            if (editingOrderId) body.append("revisionOrderId", editingOrderId);
             body.append("purpose", "PRINT_SOURCE");
             if (excel) body.append("excelOptions", JSON.stringify(excel));
             asset = await request<AssetUploadResult>("/assets", {
@@ -756,7 +765,8 @@ export function UploadPage() {
     if (!operation) return;
     const generation = getIdentityGeneration();
     try {
-      await request(`/assets/${f.assetId}/retry`, {
+      const revision = editingOrderId ? `?revisionOrderId=${encodeURIComponent(editingOrderId)}` : "";
+      await request(`/assets/${f.assetId}/retry${revision}`, {
         method: "POST",
         body: {},
         signal: operation.signal,
@@ -970,11 +980,11 @@ export function UploadPage() {
         <ArrowLeft size={17} />
         返回首页
       </Link>
-      <PageHeading title="新建打印订单" />
+      <PageHeading title={editingOrderId ? "修改打印文件" : "新建打印订单"} />
       <Steps step={0} />
       {resources?.config?.error ? (
         <Notice type="error">营业状态暂时无法读取，请检查网络后刷新。</Notice>
-      ) : uploadReady && !data.config.serviceEnabled && <Notice>{closedMessage(data.config)}</Notice>}
+      ) : uploadReady && !revisionSlot.loading && !canUpload && <Notice>{closedMessage(data.config)}</Notice>}
       <div className="flow-grid">
         <Panel className="upload-panel">
           <div
@@ -987,7 +997,7 @@ export function UploadPage() {
             onDrop={(e) => {
               e.preventDefault();
               setDrag(false);
-              if (data.config.serviceEnabled && uploadReady) beginUpload(Array.from(e.dataTransfer.files));
+              if (canUpload && uploadReady) beginUpload(Array.from(e.dataTransfer.files));
             }}
           >
             <span className="upload-folder">
@@ -1010,7 +1020,7 @@ export function UploadPage() {
                   type="file"
                   multiple
                   accept={photo ? PHOTO_ACCEPT : FILE_ACCEPT}
-                  disabled={!data.config.serviceEnabled || !uploadReady}
+                  disabled={!canUpload || !uploadReady}
                   aria-disabled={busy || undefined}
                   aria-busy={busy || undefined}
                   onClick={(e) => {
@@ -1022,7 +1032,7 @@ export function UploadPage() {
                     if (
                       files.length &&
                       !uploadLock.current &&
-                      data.config.serviceEnabled
+                      canUpload
                     )
                       beginUpload(files);
                   }}
@@ -1032,12 +1042,12 @@ export function UploadPage() {
                 <button
                   className="upload-menu"
                   aria-label="使用示例文件"
-                  aria-disabled={busy || !data.config.serviceEnabled}
+                  aria-disabled={busy || !canUpload}
                   onClick={() => {
                     if (
                       !busy &&
                       !uploadLock.current &&
-                      data.config.serviceEnabled
+                      canUpload
                     )
                       setSample(!sample);
                   }}

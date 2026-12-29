@@ -99,7 +99,7 @@ def service_accepting(db) -> bool:
 def slot_acceptance(db, slot: DeliverySlot, now: datetime | None = None,
                     service_open: bool | None = None, *,
                     admitted_at: datetime | None = None) -> dict:
-    """Check slot availability. Settlement can honor a pre-cutoff application."""
+    """A revision or settlement can honor a pre-cutoff application."""
     now = now or _utcnow()
     data = slot.data or {}
     if data.get('archivedAt'):
@@ -134,9 +134,21 @@ def slot_acceptance(db, slot: DeliverySlot, now: datetime | None = None,
     return {'status': status, 'selectable': status == OPEN, 'blockers': blockers}
 
 
-def ensure_slot_accepting(db, slot: DeliverySlot, now: datetime | None = None) -> None:
-    state = slot_acceptance(db, slot, now)
+def ensure_slot_accepting(db, slot: DeliverySlot, now: datetime | None = None, *,
+                          revision: Order | None = None) -> None:
+    now = now or _utcnow()
+    # A revision keeps only the current application. Switching slots is a new admission.
+    from .delivery_scope import order_campus_id
+    retained = (revision is not None and revision.requested_slot_id == slot.id
+                and order_campus_id(db, revision) == slot.campus_id)
+    state = slot_acceptance(db, slot, now, admitted_at=revision.created_at if retained else None)
     if state['status'] == OPEN:
+        if retained:
+            batch = booking_slot_batch(db, slot)
+            if slot.ends_at <= now or (batch and batch.ends_at <= now):
+                raise DomainError('SLOT_WINDOW_ENDED', '原配送时段已结束', 409)
+            if batch and batch.status not in ('PLANNED', 'POSTPONED'):
+                raise DomainError('SLOT_BATCH_CLOSED', '原配送批次已发布或结束', 409)
         return
     code, message = SLOT_ERRORS[state['status']]
     raise DomainError(code, message, 409, {
@@ -145,6 +157,21 @@ def ensure_slot_accepting(db, slot: DeliverySlot, now: datetime | None = None) -
         'openAt': slot.open_at.isoformat() if slot.open_at else None,
         'cutoffAt': slot.cutoff_at.isoformat() if slot.cutoff_at else None,
     })
+
+
+def retained_revision_slot(db, order: Order, now: datetime) -> DeliverySlot | None:
+    from .delivery_scope import order_campus_id
+    if (order.status != 'PENDING_CONFIRMATION' or order.settlement_kind or order.close_at <= now
+            or order.fulfillment_method != 'DELIVERY' or not order.requested_slot_id):
+        return None
+    slot = db.get(DeliverySlot, order.requested_slot_id)
+    if slot is None or slot.campus_id != order_campus_id(db, order):
+        return None
+    try:
+        ensure_slot_accepting(db, slot, now, revision=order)
+    except DomainError:
+        return None
+    return slot
 
 
 def slot_snapshot(slot: DeliverySlot, *, public: bool = True,

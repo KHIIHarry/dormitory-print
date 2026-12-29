@@ -8,6 +8,7 @@ const cutoffFormatter = new Intl.DateTimeFormat("zh-CN", {
 });
 
 type SlotCardDetailsProps = {
+  original?: boolean;
   slot: {
     date: string;
     weekday?: string | null;
@@ -18,7 +19,7 @@ type SlotCardDetailsProps = {
   };
 };
 
-export function SlotCardDetails({ slot }: SlotCardDetailsProps) {
+export function SlotCardDetails({ slot, original }: SlotCardDetailsProps) {
   return (
     <>
       <span>
@@ -29,7 +30,7 @@ export function SlotCardDetails({ slot }: SlotCardDetailsProps) {
       <small>
         {slot.start} – {slot.end}
       </small>
-      {slot.cutoffAt && (
+      {original ? <small>原申请时段 · 待收款确认</small> : slot.cutoffAt && (
         <small>截单 {cutoffFormatter.format(new Date(slot.cutoffAt))}</small>
       )}
     </>

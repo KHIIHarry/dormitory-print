@@ -203,6 +203,7 @@ class ByteRange(DTO):
 
 
 class UploadSessionCreate(DTO):
+    revision_order_id: str | None = Field(default=None, max_length=128)
     name: str = Field(min_length=1, max_length=255)
     purpose: AssetPurpose = 'PRINT_SOURCE'
     total_bytes: int = Field(ge=1, le=2 * 1024 * 1024 * 1024)

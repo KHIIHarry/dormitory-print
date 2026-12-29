@@ -250,3 +250,16 @@
     white-space: nowrap;
   }
 }
+
+.revision-slot-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 12px;
+}
+.revision-slot-actions .text-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
