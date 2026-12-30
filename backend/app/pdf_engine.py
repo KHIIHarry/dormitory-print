@@ -42,6 +42,8 @@ from typing import Iterable, Mapping, Sequence
 import pymupdf
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from . import pptx_print
+
 try:  # Pillow-heif is a hard V1 requirement, but report honestly if missing.
     from pillow_heif import register_heif_opener
 except ImportError:  # pragma: no cover - dependency is pinned in requirements
@@ -141,6 +143,7 @@ class MediaInfo:
     mime: str
     size: int
     sha256: str
+    pptx_edits: pptx_print.Edits = field(default_factory=dict, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -206,7 +209,7 @@ def _zip_names(path: Path) -> list[str]:
         raise EngineError('INVALID_OFFICE', 'Office 文件结构损坏，无法读取', retryable=False) from error
 
 
-def _office_container_kind(path: Path, expected: str | None) -> str:
+def _inspect_office_container(path: Path, expected: str | None) -> tuple[str, pptx_print.Edits]:
     raw_names = _zip_names(path)
     if len(raw_names) != len(set(raw_names)):
         raise EngineError('INVALID_OFFICE', 'Office 文件包含重复内部条目，出于安全原因不能处理', retryable=False)
@@ -217,15 +220,6 @@ def _office_container_kind(path: Path, expected: str | None) -> str:
         raise EngineError(
             'OFFICE_MACROS_FORBIDDEN', '不支持包含宏的 Office 文件，请另存为普通文档后重新上传', retryable=False
         )
-    if (
-        any(name.startswith('xl/externallinks/') or name.startswith('word/externallinks/') for name in names)
-        or any('/embeddings/' in name or name.endswith('oleobject.bin') for name in names)
-        or _has_unsafe_relationship_targets(path, raw_names)
-    ):
-        raise EngineError(
-            'OFFICE_EXTERNAL_CONTENT_FORBIDDEN', '文档包含外部链接或嵌入对象，出于安全原因不能处理', retryable=False
-        )
-
     matches = [kind for kind, part in OOXML_KIND_PARTS.items() if part in names]
     if len(matches) != 1:
         raise EngineError('INVALID_OFFICE', 'Office 文件类型无法识别', retryable=False)
@@ -236,7 +230,24 @@ def _office_container_kind(path: Path, expected: str | None) -> str:
             f'文件内容实际为 {actual}，与扩展名/声明格式 {expected} 不一致',
             retryable=False,
         )
-    return actual
+    if any(name.startswith(('xl/externallinks/', 'word/externallinks/')) for name in names) or (
+        actual != 'PPTX' and (
+            any('/embeddings/' in name or name.endswith('oleobject.bin') for name in names)
+            or _has_unsafe_relationship_targets(path, raw_names)
+        )
+    ):
+        raise EngineError(
+            'OFFICE_EXTERNAL_CONTENT_FORBIDDEN', '文档包含外部链接或嵌入对象，出于安全原因不能处理', retryable=False
+        )
+    if actual == 'PPTX':
+        try:
+            return actual, pptx_print.plan(path)
+        except pptx_print.UnsupportedContent as error:
+            raise EngineError(
+                'OFFICE_EXTERNAL_CONTENT_FORBIDDEN',
+                '课件含无法直接打印的链接或对象，请导出为 PDF 后上传',
+            ) from error
+    return actual, {}
 
 
 def _has_unsafe_relationship_targets(path: Path, names: Sequence[str]) -> bool:
@@ -329,8 +340,9 @@ def inspect_upload(path: str | Path, filename: str, declared_mime: str = '') -> 
     signature = signature_kind(head)
     if signature is None:
         raise EngineError('UNSUPPORTED_FORMAT', '不支持该文件格式', retryable=False)
+    pptx_edits: pptx_print.Edits = {}
     if signature == 'OOXML':
-        kind = _office_container_kind(path, extension_kind)
+        kind, pptx_edits = _inspect_office_container(path, extension_kind)
     elif signature == 'OLE':
         if extension_kind not in ('DOC', 'XLS', 'PPT'):
             raise EngineError('UNSUPPORTED_FORMAT', '旧版 Office 格式无法识别', retryable=False)
@@ -359,7 +371,7 @@ def inspect_upload(path: str | Path, filename: str, declared_mime: str = '') -> 
         validate_svg(path)
     elif kind in IMAGE_KINDS:
         validate_image(path, kind)
-    return MediaInfo(kind=kind, mime=KIND_MIME[kind], size=size, sha256=sha256_file(path))
+    return MediaInfo(kind=kind, mime=KIND_MIME[kind], size=size, sha256=sha256_file(path), pptx_edits=pptx_edits)
 
 
 def validate_pdf(path: str | Path, max_pages: int) -> PdfProbe:
@@ -1154,6 +1166,11 @@ def source_to_normalized_pdf(
             options = validate_excel_options(excel_options)
             converted = excel_to_pdf(source, workdir, kind, options, soffice_path=soffice_path, timeout=timeout)
             meta['excel'] = options.as_manifest()
+        elif info.pptx_edits:
+            with tempfile.TemporaryDirectory(dir=workdir) as private:
+                printable = Path(private) / 'print.pptx'
+                pptx_print.write_copy(source, printable, info.pptx_edits)
+                converted = office_to_pdf(printable, workdir, soffice_path=soffice_path, timeout=timeout)
         else:
             converted = office_to_pdf(source, workdir, soffice_path=soffice_path, timeout=timeout)
         meta['converter'] = 'libreoffice'

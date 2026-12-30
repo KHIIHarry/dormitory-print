@@ -1855,7 +1855,8 @@ def test_a4_image_fixture_goes_through_server_normalization(client, db, tmp_path
     assert document[0].rect.height == pytest.approx(A4_HEIGHT_PT, abs=0.5)
 
 
-def test_widescreen_pptx_preparation_publishes_landscape_a4(client, db, tmp_path):
+@pytest.mark.parametrize('with_chart', [False, True], ids=['text', 'chart'])
+def test_widescreen_pptx_preparation_publishes_landscape_a4(client, db, tmp_path, with_chart):
     from pptx import Presentation
     from pptx.util import Inches
     from sqlalchemy import select
@@ -1874,6 +1875,15 @@ def test_widescreen_pptx_preparation_publishes_landscape_a4(client, db, tmp_path
     slide = presentation.slides.add_slide(presentation.slide_layouts[6])
     text_box = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(5), Inches(1))
     text_box.text_frame.text = 'Landscape slide'
+    if with_chart:
+        from pptx.chart.data import CategoryChartData
+        from pptx.enum.chart import XL_CHART_TYPE
+
+        data = CategoryChartData()
+        data.categories = ['Ocean', 'Road']
+        data.add_series('Cargo', [32, 54])
+        slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(2),
+                               Inches(10), Inches(5), data)
     source = tmp_path / 'widescreen.pptx'
     presentation.save(source)
 
@@ -1900,6 +1910,9 @@ def test_widescreen_pptx_preparation_publishes_landscape_a4(client, db, tmp_path
     assert hashlib.sha256(content.content).hexdigest() == artifact['sha256']
     with pymupdf.open(stream=content.content, filetype='pdf') as pdf:
         assert (pdf[0].rect.width, pdf[0].rect.height) == pytest.approx((A4_HEIGHT_PT, A4_WIDTH_PT), abs=0.5)
+        if with_chart:
+            assert 'Ocean' in pdf[0].get_text()
+            assert 'Road' in pdf[0].get_text()
     stored = db.scalar(select(Artifact).where(Artifact.preparation_id == prep_id))
     assert (stored.settings['paperWidthMm'], stored.settings['paperHeightMm']) == (297.0, 210.0)
 

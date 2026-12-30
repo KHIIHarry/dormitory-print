@@ -1126,3 +1126,131 @@ def test_identification_escaped_note_and_long_campus_clear_table_and_page_number
         assert '配送地点：' + campus in footer.replace('\n', '')
         assert first.search_for('1 / 2')[0].x0 > 540 * SCALE
         assert '备注' not in pdf[1].get_text()
+
+
+def _chart_presentation(path):
+    from pptx import Presentation
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.util import Inches
+
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    data = CategoryChartData()
+    data.categories = ['North', 'South']
+    data.add_series('Sales', [20, 50])
+    slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(1), Inches(7), Inches(5), data)
+    deck.save(path)
+
+
+def test_pptx_print_copy_uses_only_cached_chart_and_preserves_original(tmp_path, monkeypatch):
+    from app import pdf_engine
+
+    if not pdf_engine.resolve_soffice():
+        pytest.skip('LibreOffice unavailable')
+    source = tmp_path / 'stored-without-extension'
+    _chart_presentation(source)
+    original = source.read_bytes()
+    convert = pdf_engine.office_to_pdf
+    checked = []
+
+    def check_copy(copy, *args, **kwargs):
+        with zipfile.ZipFile(copy) as z:
+            assert not any('/embeddings/' in part for part in z.namelist())
+            assert b'externalData' not in z.read('ppt/charts/chart1.xml')
+            assert b'numCache' in z.read('ppt/charts/chart1.xml')
+            assert b'.xlsx' not in z.read('ppt/charts/_rels/chart1.xml.rels')
+        checked.append(Path(copy))
+        return convert(copy, *args, **kwargs)
+
+    monkeypatch.setattr(pdf_engine, 'office_to_pdf', check_copy)
+    pdf, meta = pdf_engine.source_to_normalized_pdf(source, 'PPTX', tmp_path / 'work')
+    assert checked and not checked[0].exists()
+    assert source.read_bytes() == original
+    assert meta['sourceSha256'] == hashlib.sha256(original).hexdigest()
+    with pymupdf.open(pdf) as doc:
+        assert len(doc) == 1
+        assert all(label in doc[0].get_text() for label in ('North', 'South'))
+
+
+@pytest.mark.parametrize('case', ['unrelated', 'ole', 'no_cache', 'remote', 'macro'])
+def test_pptx_chart_does_not_allow_unrelated_or_uncached_content(tmp_path, case):
+    from app.pdf_engine import EngineError, inspect_upload
+
+    source, changed = tmp_path / 'chart.pptx', tmp_path / 'changed.pptx'
+    _chart_presentation(source)
+    with zipfile.ZipFile(source) as original, zipfile.ZipFile(changed, 'w') as output:
+        for name in original.namelist():
+            body = original.read(name)
+            if case == 'no_cache' and name == 'ppt/charts/chart1.xml':
+                body = body.replace(b'c:numCache', b'c:missing')
+            if case == 'remote' and name == 'ppt/charts/_rels/chart1.xml.rels':
+                body = body.replace(b'Target="../embeddings/', b'TargetMode="External" Target="https://example.com/')
+            output.writestr(name, body)
+        if case in ('unrelated', 'ole', 'macro'):
+            output.writestr({'unrelated': 'ppt/embeddings/extra.xlsx', 'ole': 'ppt/embeddings/oleObject1.bin',
+                             'macro': 'ppt/vbaProject.bin'}[case], b'unsupported')
+    with pytest.raises(EngineError) as exc:
+        inspect_upload(changed, changed.name)
+    assert exc.value.code == ('OFFICE_MACROS_FORBIDDEN' if case == 'macro' else 'OFFICE_EXTERNAL_CONTENT_FORBIDDEN')
+
+
+@pytest.mark.parametrize('relation', ['oleObject', 'package', 'missing-picture'])
+def test_pptx_prints_saved_object_picture_and_local_link_text_without_loading_targets(tmp_path, relation):
+    from PIL import Image
+    from pptx import Presentation
+    from pptx.util import Inches
+    from app import pdf_engine
+
+    if not pdf_engine.resolve_soffice():
+        pytest.skip('LibreOffice unavailable')
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    picture = io.BytesIO()
+    Image.new('RGB', (64, 32), '#ff0000').save(picture, 'PNG')
+    slide.shapes.add_ole_object(io.BytesIO(b'not a real workbook'), 'Excel.Sheet.12',
+                                Inches(2), Inches(2), Inches(4), Inches(2), icon_file=picture)
+    run = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(7), Inches(1)).text_frame.paragraphs[0].add_run()
+    run.text = 'See appendix'
+    run.hyperlink.address = 'file:///example/appendix.pdf'
+    source = tmp_path / 'object.pptx'
+    deck.save(source)
+    if relation != 'oleObject':
+        changed = tmp_path / 'changed.pptx'
+        with zipfile.ZipFile(source) as original, zipfile.ZipFile(changed, 'w') as output:
+            for name in original.namelist():
+                if relation == 'missing-picture' and name.startswith('ppt/media/'):
+                    continue
+                body = original.read(name)
+                if relation == 'package' and name == 'ppt/slides/_rels/slide1.xml.rels':
+                    body = body.replace(b'/relationships/oleObject', b'/relationships/package')
+                output.writestr(name, body)
+        source = changed
+    if relation == 'missing-picture':
+        with pytest.raises(pdf_engine.EngineError) as exc:
+            pdf_engine.inspect_upload(source, source.name)
+        assert exc.value.code == 'OFFICE_EXTERNAL_CONTENT_FORBIDDEN'
+        return
+    pdf, _ = pdf_engine.source_to_normalized_pdf(source, 'PPTX', tmp_path / 'work')
+    with pymupdf.open(pdf) as doc:
+        page = doc[0]
+        assert 'See appendix' in page.get_text()
+        assert not page.get_links()
+        image = page.get_pixmap()
+        assert image.pixel(image.width * 2 // 5, image.height * 2 // 5)[0] > 240
+        assert image.pixel(image.width * 2 // 5, image.height * 2 // 5)[1] < 20
+
+
+def test_pptx_chart_supports_explicit_folder_and_package_absolute_part(tmp_path):
+    from app.pdf_engine import inspect_upload
+
+    source, changed = tmp_path / 'chart.pptx', tmp_path / 'absolute.pptx'
+    _chart_presentation(source)
+    with zipfile.ZipFile(source) as original, zipfile.ZipFile(changed, 'w') as output:
+        output.writestr('ppt/embeddings/', b'')
+        for name in original.namelist():
+            body = original.read(name)
+            if name == 'ppt/charts/_rels/chart1.xml.rels':
+                body = body.replace(b'../embeddings/', b'/ppt/embeddings/')
+            output.writestr(name, body)
+    assert inspect_upload(changed, changed.name).kind == 'PPTX'

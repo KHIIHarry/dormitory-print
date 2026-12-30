@@ -1984,7 +1984,7 @@ async function installUploadApi(
   // WebKit route interception can omit the body of XMLHttpRequest.send(Blob).
   // Verify its digest and acknowledge only the known test fixture bytes.
   const fixtureChunks = new Map(
-    ["PK\u0003\u0004fake-xlsx", "fake-heic-bytes", "%PDF-1.4 fake"].map(
+    ["PK\u0003\u0004fake-xlsx", "PK\u0003\u0004pptx", "fake-heic-bytes", "%PDF-1.4 fake"].map(
       (payload) => [
         createHash("sha256").update(payload).digest("hex"),
         payload,
@@ -3389,4 +3389,36 @@ test("customer order tabs fit the label and count and keep the selected status v
   await tabs.getByRole("button", { name: "待确认" }).click();
   await expect(tabs.locator(".active")).toHaveText("待确认");
   await expect(tabs.locator(".active")).toBeInViewport({ ratio: 1 });
+});
+
+test("无法转换的 PPTX 给出 PDF 上传指引，长文件名不遮住关闭按钮", async ({
+  page,
+}, info) => {
+  await installUploadApi(page, { assetReady: true });
+  const message = "课件含无法直接打印的链接或对象，请导出为 PDF 后上传";
+  await page.route("**/upload-sessions/S1/complete", (route) =>
+    route.fulfill({
+      status: 422,
+      json: errorEnvelope("OFFICE_EXTERNAL_CONTENT_FORBIDDEN", message),
+    }),
+  );
+  await page.goto(appUrl("/u/new?type=document"));
+  await expect(page.getByLabel("选择文件", { exact: true })).toBeEnabled();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "8 Chapter8 Cargo insurance.pptx",
+    mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    buffer: Buffer.from("PK\u0003\u0004pptx"),
+  });
+  const alert = page.locator(".operation-feedback-alert");
+  await expect(alert).toContainText(message);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 840 });
+    const body = (await alert.getByRole("alert").boundingBox())!;
+    const close = (await alert.locator(".operation-feedback-close").boundingBox())!;
+    expect(body.x + body.width).toBeLessThanOrEqual(close.x);
+    expect(close.x + close.width).toBeLessThanOrEqual(width);
+    expect(close.height).toBeGreaterThanOrEqual(44);
+    expect(await alert.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await alert.screenshot({ path: info.outputPath("pptx-" + width + ".png"), scale: "css" });
+  }
 });
