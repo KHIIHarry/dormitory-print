@@ -1,3 +1,4 @@
+import { shanghaiToday } from "./slot-date-range";
 import { hasCourierRole } from "./staff-roles";
 import { orderListQuery } from "./order-pagination";
 import { ADMIN } from "./api";
@@ -10,7 +11,7 @@ export function planResources(
   search: string,
   role: string | null,
   capabilities: readonly string[],
-  courierToday?: string,
+  today?: string,
 ): ResourcePlan[] {
   if (path.startsWith(ADMIN)) {
     if (role !== "ADMIN" || !adminNavAllowed(path, capabilities)) return [];
@@ -21,7 +22,9 @@ export function planResources(
       orders: orderId
         ? `/admin/orders/${orderId}`
         : "/admin/orders" + (path.replace(/\/$/, "") === `${ADMIN}/orders` ? orderListQuery(search) : ""),
-      batches: "/admin/batches",
+      batches: path.replace(/\/$/, "") === ADMIN
+        ? `/admin/batches?date=${today ?? shanghaiToday()}`
+        : "/admin/batches",
       staff: "/admin/staff",
       exceptions: "/admin/exceptions",
       trash: "/admin/trash",
@@ -57,7 +60,7 @@ export function planResources(
     let taskPath: string;
     if (detail) taskPath = `/courier/${detail[1]}/${detail[2]}`;
     else {
-      const { date, status } = courierBatchFilters(search, courierToday);
+      const { date, status } = courierBatchFilters(search, today);
       const filters = new URLSearchParams({ date });
       if (status) filters.set("status", status);
       taskPath = `/courier/batches?${filters}`;

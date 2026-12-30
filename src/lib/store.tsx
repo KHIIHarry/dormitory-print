@@ -81,6 +81,7 @@ const initial: DataState = {
   config: emptyConfig,
 };
 type Store = {
+  today: string;
   savedAccessLinks: SavedAccessLinks;
   setSavedAccessLinks: React.Dispatch<React.SetStateAction<SavedAccessLinks>>;
   checkoutMemory: Record<string, unknown>;
@@ -235,9 +236,11 @@ export function Provider({ children }: { children: ReactNode }) {
   const currentPage = useRef(location.pathname);
   currentPage.current = location.pathname;
   const today = useShanghaiToday();
-  const courierToday = /^\/courier\/?$/.test(location.pathname)
-    ? today
-    : undefined;
+  const resourceToday =
+    /^\/courier\/?$/.test(location.pathname) ||
+    location.pathname.replace(/\/$/, "") === ADMIN
+      ? today
+      : undefined;
   const queryClient = useQueryClient();
   const sessionReady = useRef(false);
   const sessionRequest = useRef<Promise<unknown> | null>(null);
@@ -301,7 +304,7 @@ export function Provider({ children }: { children: ReactNode }) {
       location.search,
       role,
       identity.staff?.capabilities || [],
-      courierToday,
+      resourceToday,
     );
     const realm = location.pathname.startsWith(ADMIN)
       ? "admin"
@@ -520,7 +523,7 @@ export function Provider({ children }: { children: ReactNode }) {
     location.pathname,
     location.search,
     identity.generation,
-    courierToday,
+    resourceToday,
   ]);
   useEffect(() => {
     if (DEMO) return;
@@ -542,7 +545,7 @@ export function Provider({ children }: { children: ReactNode }) {
     location.pathname,
     location.search,
     identity.generation,
-    courierToday,
+    resourceToday,
   ]);
   useEffect(() => {
     if (DEMO)
@@ -828,7 +831,7 @@ export function Provider({ children }: { children: ReactNode }) {
           location.search,
           role,
           identity.staff?.capabilities || [],
-          courierToday,
+          resourceToday,
         );
   const currentResources = { ...resources };
   for (const resource of currentPlan) {
@@ -888,6 +891,7 @@ export function Provider({ children }: { children: ReactNode }) {
         editingOrderId,
         setEditingOrderId,
         data: visibleData,
+        today,
         resources: currentResources,
         refreshing,
         refreshError,

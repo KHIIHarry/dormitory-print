@@ -65,3 +65,13 @@ it("limited admins never prefetch operational resources outside their capabiliti
   expect(planResources("/manage/trash", "", "ADMIN", ["mail.manage"])).toEqual([]);
   expect(planResources("/manage/staff", "", "ADMIN", ["staff.manage"]).map(r=>r.name)).toEqual(["staff"]);
 });
+
+it("scopes only the dashboard batch request to the Shanghai calendar day", () => {
+  const batches = (path: string) =>
+    planResources(path, "", "ADMIN", ["delivery.manage"], "2026-12-29")
+      .find((item) => item.name === "batches")?.path;
+  expect(batches("/manage")).toBe("/admin/batches?date=2026-12-29");
+  expect(batches("/manage/")).toBe("/admin/batches?date=2026-12-29");
+  expect(batches("/manage/batches")).toBe("/admin/batches");
+  expect(batches("/manage/batches/old")).toBe("/admin/batches");
+});

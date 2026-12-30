@@ -1,3 +1,5 @@
+import "./dashboard.css";
+import { useState } from "react";
 import { orderBadgeStatus } from "../lib/print-state";
 import { OrderPickupCode, adminPickupOf } from "./order-pickup-code";
 import { formatDisplayTime } from "../lib/display-format";
@@ -7,14 +9,14 @@ import {
   assertDashboardSummary,
   type DashboardSummary,
 } from "../growth/dashboard";
-import { DEMO } from "../lib/api";
+import { DEMO, money } from "../lib/api";
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
   CheckCircle2,
-  Clock,
+  ChevronDown,
   FileCheck2,
   Files,
   Package,
@@ -25,12 +27,9 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { ADMIN, useStore } from "../lib/store";
-import { money } from "../lib/api";
 import {
   Badge,
   ErrorState,
-  Button,
-  Empty,
   PageHeading,
   Panel,
   SectionLink,
@@ -38,7 +37,11 @@ import {
 } from "../components/ui";
 import { ResourceSkeleton, RefreshStatus } from "../components/feedback";
 export function Dashboard() {
-  const { data, resources, refresh } = useStore();
+  const { data, resources, refresh, today } = useStore();
+  const [expandedDate, setExpandedDate] = useState<string | null>(null);
+  const expanded = expandedDate === today;
+  const todayBatches = data.batches.filter((batch) => batch.date === today);
+  const previewLimit = 3;
   const summary = useGrowthResource<DashboardSummary>(
     DEMO ? null : "/admin/dashboard",
     10_000,
@@ -97,47 +100,16 @@ export function Dashboard() {
           stats.pendingPaymentCount,
           Receipt,
           "orders?status=PENDING_CONFIRMATION",
-          "核对微信付款",
         ],
-        [
-          "待打印任务",
-          stats.pendingPrintTaskCount,
-          Printer,
-          "print",
-          "按任务分别打印",
-        ],
-        [
-          "待装订文件",
-          stats.pendingBindingCount,
-          Files,
-          "binding",
-          "整理原始页序",
-        ],
-        [
-          "待装袋订单",
-          stats.pendingPackingCount,
-          Package,
-          "packing",
-          "核对齐全后装袋",
-        ],
-        [
-          "已装袋待配送",
-          stats.readyForDeliveryCount,
-          Truck,
-          "batches",
-          "按计划出发",
-        ],
-        [
-          "配送异常",
-          stats.deliveryExceptionCount,
-          TriangleAlert,
-          "exceptions",
-          "及时跟进处理",
-        ],
+        ["待打印任务", stats.pendingPrintTaskCount, Printer, "print"],
+        ["待装订文件", stats.pendingBindingCount, Files, "binding"],
+        ["待装袋订单", stats.pendingPackingCount, Package, "packing"],
+        ["已装袋待配送", stats.readyForDeliveryCount, Truck, "batches"],
+        ["配送异常", stats.deliveryExceptionCount, TriangleAlert, "exceptions"],
       ] as const)
     : [];
   return (
-    <>
+    <div className="admin-dashboard">
       {!DEMO && stats && (
         <RefreshStatus
           loading={summary.refreshing}
@@ -146,13 +118,12 @@ export function Dashboard() {
         />
       )}
       <PageHeading
-        title="下午好，管理员"
-        description="今天也一起，把每一份资料认真交到同学手中。"
+        title="工作台"
         action={
-          <Link className="btn secondary" to={`${ADMIN}/batches`}>
-            <CalendarDays size={17} />
-            今日配送安排
-          </Link>
+          <time dateTime={today}>
+            <CalendarDays size={16} />
+            {today}
+          </time>
         }
       />
       {stats ? (
@@ -161,34 +132,178 @@ export function Dashboard() {
             label="当前订单"
             value={stats.activeOrderCount}
             icon={<ShoppingBag size={21} />}
-            caption="未删除订单 · 含待确认订单"
             href={`${ADMIN}/orders`}
           />
           <Stat
             label="待确认付款"
             value={stats.pendingPaymentCount}
             icon={<Receipt size={21} />}
-            caption="等待核对线下收款"
             href={`${ADMIN}/orders?status=PENDING_CONFIRMATION`}
           />
           <Stat
             label="原单已确认实收"
             value={money(stats.cashReceivedCents)}
             icon={<FileCheck2 size={21} />}
-            caption="原打印单收款，追加费用另列"
             href={`${ADMIN}/orders`}
           />
           <Stat
             label="当前已送达"
             value={stats.deliveredCount}
             icon={<CheckCircle2 size={21} />}
-            caption="已经完成的校园配送"
             href={`${ADMIN}/orders?status=DELIVERED`}
           />
         </div>
       ) : (
         summaryFeedback("stats")
       )}
+      <div className="dashboard-grid">
+        <Panel title="待办工作">
+          {stats ? (
+            <div className="queue-grid">
+              {queue.map(([label, count, Icon, path]) => (
+                <Link
+                  key={label}
+                  to={`${ADMIN}/${path}`}
+                  className="queue-item"
+                >
+                  <span className="queue-icon">
+                    <Icon size={21} />
+                  </span>
+                  <b>{label}</b>
+                  <strong>{count}</strong>
+                  <ArrowRight size={16} />
+                </Link>
+              ))}
+            </div>
+          ) : (
+            summaryFeedback("cards")
+          )}
+        </Panel>
+        <Panel
+          className="today-plan"
+          title="今日配送"
+          action={<SectionLink to={`${ADMIN}/batches`}>全部批次</SectionLink>}
+        >
+          {resourceFeedback("batches", "cards")}
+          {ready("batches") && (
+            <>
+              {!todayBatches.length && (
+                <p className="dashboard-empty">今天暂无配送批次</p>
+              )}
+              {todayBatches
+                .slice(0, expanded ? undefined : previewLimit)
+                .map((b) => (
+                  <Link
+                    className="mini-batch"
+                    to={`${ADMIN}/batches/${b.id}`}
+                    key={b.id}
+                  >
+                    <span className="batch-mini-icon">
+                      <Truck size={21} />
+                    </span>
+                    <div>
+                      <strong>
+                        {b.name.startsWith(today + " ")
+                          ? b.name.slice(today.length + 1)
+                          : b.name}
+                      </strong>
+                      <small>
+                        {b.time} · {b.orderIds.length} 单
+                      </small>
+                    </div>
+                    <Badge status={b.status} />
+                  </Link>
+                ))}
+              {todayBatches.length > previewLimit && (
+                <button
+                  className="batch-toggle"
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() => setExpandedDate(expanded ? null : today)}
+                >
+                  {expanded
+                    ? "收起"
+                    : `展开剩余 ${todayBatches.length - previewLimit} 个批次`}
+                  <ChevronDown size={16} />
+                </button>
+              )}
+            </>
+          )}
+        </Panel>
+      </div>
+      <Panel
+        className="recent-orders"
+        title="最近订单"
+        action={<SectionLink to={`${ADMIN}/orders`}>查看全部订单</SectionLink>}
+      >
+        {resourceFeedback("orders", "table")}
+        {ready("orders") &&
+          (data.orders.length ? (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th className="order-pickup-heading">提取码 / 订单</th>
+                    <th>同学</th>
+                    <th>打印资料</th>
+                    <th>目标楼栋</th>
+                    <th>应付金额</th>
+                    <th>状态</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.orders.slice(0, 5).map((o) => (
+                    <tr key={o.id}>
+                      <td>
+                        <OrderPickupCode
+                          pickup={adminPickupOf(o)}
+                          href={`${ADMIN}/orders/${o.id}`}
+                          subline={formatDisplayTime(o.createdAt)}
+                        />
+                      </td>
+                      <td className="recent-customer">
+                        {o.nickname}
+                        <small>{o.phone}</small>
+                      </td>
+                      <td className="recent-file">
+                        <span className="table-filename">
+                          {o.files[0]?.name}
+                        </span>
+                        <small>
+                          {o.files.length} 个文件 ·{" "}
+                          {o.files.reduce((s, f) => s + f.segments.length, 0)}{" "}
+                          个任务
+                        </small>
+                      </td>
+                      <td className="recent-location">
+                        {
+                          data.buildings.find((b) => b.id === o.locationId)
+                            ?.name
+                        }
+                      </td>
+                      <td className="numeric">{money(o.totalCents)}</td>
+                      <td className="recent-status">
+                        <Badge status={orderBadgeStatus(o)} />
+                      </td>
+                      <td className="recent-link">
+                        <Link
+                          className="text-link"
+                          to={`${ADMIN}/orders/${o.id}`}
+                        >
+                          查看
+                          <ArrowUpRight size={14} />
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="dashboard-empty">暂无订单</p>
+          ))}
+      </Panel>
       <Panel title="订单金额快照">
         {stats ? (
           <>
@@ -217,20 +332,41 @@ export function Dashboard() {
                 <span>退款</span>
                 <strong>{money(stats.refundCents)}</strong>
               </div>
-              <div><span>员工优惠让利</span><strong>{money(stats.staffDiscountCents)}</strong></div>
-              <div><span>追加服务费用</span><strong>{money(stats.supplementaryFeesCents)}</strong></div>
-              <div><span>追加费用实收</span><strong>{money(stats.supplementaryCashReceivedCents)}</strong></div>
-              <div><span>追加费用退款</span><strong>{money(stats.supplementaryRefundCents)}</strong></div>
-              <div><span>追加费用待收</span><strong>{money(stats.supplementaryOutstandingCents)}</strong></div>
-              <div><span>未匹配收款</span><strong>{money(stats.unmatchedReceiptCents)}</strong></div>
-              <div><span>未匹配款已退</span><strong>{money(stats.unmatchedReceiptRefundCents)}</strong></div>
+              <div>
+                <span>员工优惠让利</span>
+                <strong>{money(stats.staffDiscountCents)}</strong>
+              </div>
+              <div>
+                <span>追加服务费用</span>
+                <strong>{money(stats.supplementaryFeesCents)}</strong>
+              </div>
+              <div>
+                <span>追加费用实收</span>
+                <strong>{money(stats.supplementaryCashReceivedCents)}</strong>
+              </div>
+              <div>
+                <span>追加费用退款</span>
+                <strong>{money(stats.supplementaryRefundCents)}</strong>
+              </div>
+              <div>
+                <span>追加费用待收</span>
+                <strong>{money(stats.supplementaryOutstandingCents)}</strong>
+              </div>
+              <div>
+                <span>未匹配收款</span>
+                <strong>{money(stats.unmatchedReceiptCents)}</strong>
+              </div>
+              <div>
+                <span>未匹配款已退</span>
+                <strong>{money(stats.unmatchedReceiptRefundCents)}</strong>
+              </div>
               <div>
                 <span>人工调整</span>
                 <strong>{money(stats.manualAdjustmentCents)}</strong>
               </div>
             </div>
             <p className="form-hint">
-              统计以服务端汇总为准；当前订单与财务快照均只统计未删除订单，删除订单后相关数据会同步移除。
+              仅统计未删除订单。
               {DEMO
                 ? "开发演示仅统计本次会话的样例账目，未模拟退款或人工调整。"
                 : ""}
@@ -240,143 +376,6 @@ export function Dashboard() {
           summaryFeedback("cards")
         )}
       </Panel>
-      <div className="dashboard-grid">
-        <Panel
-          title="待办工作"
-          action={<span className="muted">按生产流程逐步处理</span>}
-        >
-          {stats ? (
-            <div className="queue-grid">
-              {queue.map(([label, count, Icon, path, hint]) => (
-                <Link
-                  key={label}
-                  to={`${ADMIN}/${path}`}
-                  className="queue-item"
-                >
-                  <span className="queue-icon">
-                    <Icon size={21} />
-                  </span>
-                  <div>
-                    <b>{label}</b>
-                    <small>{hint}</small>
-                  </div>
-                  <strong>{count}</strong>
-                  <ArrowRight size={16} />
-                </Link>
-              ))}
-            </div>
-          ) : (
-            summaryFeedback("cards")
-          )}
-        </Panel>
-        <Panel
-          className="today-plan"
-          title="今日配送"
-          action={<SectionLink to={`${ADMIN}/batches`}>全部</SectionLink>}
-        >
-          {resourceFeedback("batches", "cards")}
-          {ready("batches") &&
-            data.batches.map((b) => (
-              <Link
-                className="mini-batch"
-                to={`${ADMIN}/batches/${b.id}`}
-                key={b.id}
-              >
-                <span className="batch-mini-icon">
-                  <Truck size={21} />
-                </span>
-                <div>
-                  <strong>{b.name}</strong>
-                  <small>
-                    {b.time} · {b.orderIds.length} 单
-                  </small>
-                </div>
-                <Badge status={b.status} />
-              </Link>
-            ))}
-        </Panel>
-      </div>
-      <Panel
-        title="最近订单"
-        action={<SectionLink to={`${ADMIN}/orders`}>查看全部订单</SectionLink>}
-      >
-        {resourceFeedback("orders", "table")}
-        {ready("orders") && (
-          <>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th className="order-pickup-heading">提取码 / 订单</th>
-                    <th>同学</th>
-                    <th>打印资料</th>
-                    <th>目标楼栋</th>
-                    <th>应付金额</th>
-                    <th>状态</th>
-                    <th>操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.orders.slice(0, 5).map((o) => (
-                    <tr key={o.id}>
-                      <td>
-                        <OrderPickupCode pickup={adminPickupOf(o)} href={`${ADMIN}/orders/${o.id}`} subline={formatDisplayTime(o.createdAt)} />
-                      </td>
-                      <td>
-                        {o.nickname}
-                        <small>{o.phone}</small>
-                      </td>
-                      <td>
-                        <span className="table-filename">
-                          {o.files[0]?.name}
-                        </span>
-                        <small>
-                          {o.files.length} 个文件 ·{" "}
-                          {o.files.reduce((s, f) => s + f.segments.length, 0)}{" "}
-                          个任务
-                        </small>
-                      </td>
-                      <td>
-                        {
-                          data.buildings.find((b) => b.id === o.locationId)
-                            ?.name
-                        }
-                      </td>
-                      <td className="numeric">{money(o.totalCents)}</td>
-                      <td>
-                        <Badge status={orderBadgeStatus(o)} />
-                      </td>
-                      <td>
-                        <Link
-                          className="text-link"
-                          to={`${ADMIN}/orders/${o.id}`}
-                        >
-                          查看
-                          <ArrowUpRight size={14} />
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {!data.orders.length && <Empty title="今天还没有订单" />}
-          </>
-        )}
-      </Panel>
-      <div className="dashboard-note">
-        <ShieldIcon />
-        <span>
-          每次打印都需要确认实际结果；全部生产完成后，请人工核对并确认装袋。
-        </span>
-        <Link to={`${ADMIN}/packing`}>
-          去装袋中心
-          <ArrowRight size={15} />
-        </Link>
-      </div>
-    </>
+    </div>
   );
-}
-function ShieldIcon() {
-  return <CheckCircle2 size={19} />;
 }

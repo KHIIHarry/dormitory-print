@@ -214,7 +214,7 @@ test("submenu focus frames stay within the animated clip at both ends", async ({
 }) => {
   await openDemoWorkspace(page, "管理");
   await expect(
-    page.getByRole("heading", { name: "下午好，管理员", exact: true }),
+    page.getByRole("heading", { name: "工作台", exact: true }),
   ).toBeVisible();
   const drawer = page.getByRole("button", { name: "展开导航", exact: true });
   if (await drawer.isVisible()) await drawer.click();

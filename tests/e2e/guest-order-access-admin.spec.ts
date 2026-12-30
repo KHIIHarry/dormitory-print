@@ -1157,3 +1157,111 @@ test("order management returns a delivered priority order to normal chronologica
     "待装袋", "已送达", "待配送", "已撤销",
   ]);
 });
+
+test("工作台仅展示上海当天配送，跨日更新且两栏独立排版", async ({
+  page,
+}, info) => {
+  const { orders, buildings, config, batches } = createDemo();
+  const days: (string | null)[] = [];
+  const batch = (date: string, name: string, status = "COMPLETED") => ({
+    ...batches[0],
+    date,
+    id: name,
+    name: date + " " + name,
+    status,
+  });
+  const items = [
+    batch("2026-12-28", "历史配送"),
+    batch("2026-12-29", "早间配送 · 崇明校区"),
+    batch("2026-12-29", "晚间配送 · 崇明校区", "DELIVERING"),
+    ...Array.from({ length: 7 }, (_, i) => batch("2026-12-31", "后天配送" + i)),
+  ];
+  await page.clock.install({ time: new Date("2026-12-29T15:59:00Z") });
+  await page.route("**/api/v1/**", (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.slice("/api/v1".length);
+    if (path === "/admin/batches") days.push(url.searchParams.get("date"));
+    const data =
+      path === "/auth/me"
+        ? {
+            id: "admin",
+            role: "ADMIN",
+            capabilities: ["*"],
+            emailVerified: true,
+          }
+        : path.endsWith("/config")
+          ? config
+          : path === "/public/map"
+            ? { items: buildings }
+            : path === "/admin/dashboard"
+              ? { ...demoDashboardSummary(orders), cashReceivedCents: 12345678 }
+              : path === "/admin/orders"
+                ? { items: orders }
+                : path === "/admin/batches"
+                  ? { items }
+                  : { items: [] };
+    return route.fulfill({ json: { data } });
+  });
+  await page.goto(baseURL + "/manage");
+  const plan = page.locator(".today-plan");
+  await expect(plan.locator(".mini-batch")).toHaveCount(2);
+  await expect(plan).toContainText("早间配送");
+  await expect(plan).toContainText("晚间配送");
+  expect(days).toContain("2026-12-29");
+  await expect(page.locator(".queue-item")).toHaveCount(6);
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(plan).toBeVisible();
+    const sizes = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      cards: Array.from(
+        document.querySelectorAll(".dashboard-grid > .panel"),
+        (el) => el.getBoundingClientRect().height,
+      ),
+      invalid: Array.from(
+        document.querySelectorAll(
+          ".queue-item,.mini-batch,.dashboard-summary .stat,.dashboard-grid .text-link,.financial-summary > div,.recent-orders .table-scroll",
+        ),
+      )
+        .filter((el) => {
+          const box = el.getBoundingClientRect(),
+            parent = el.parentElement!,
+            style = getComputedStyle(parent),
+            bounds = parent.getBoundingClientRect();
+          return (
+            (el.matches("a") && box.height < 44) ||
+            el.scrollWidth > el.clientWidth + 1 ||
+            box.left < bounds.left + parseFloat(style.paddingLeft) - 1 ||
+            box.right > bounds.right - parseFloat(style.paddingRight) + 1
+          );
+        })
+        .map((el) => el.textContent),
+    }));
+    expect(sizes.overflow).toBeLessThanOrEqual(1);
+    expect(sizes.invalid).toEqual([]);
+    if (width === 1440) expect(sizes.cards[0]).toBeGreaterThan(sizes.cards[1]);
+    await page.screenshot({
+      path: info.outputPath("dashboard-" + width + ".png"),
+      scale: "css",
+      fullPage: true,
+    });
+  }
+  await page.clock.fastForward(65_000);
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(plan).toContainText("今天暂无配送批次");
+  expect(days).toContain("2026-12-30");
+  await page.clock.fastForward(86_400_000);
+  await expect(plan.locator(".mini-batch")).toHaveCount(3);
+  await plan.getByRole("button", { name: /展开/ }).click();
+  await expect(plan.locator(".mini-batch")).toHaveCount(7);
+  const todo = page.locator(".dashboard-grid > .panel").first();
+  expect((await todo.boundingBox())!.height).toBeLessThan(
+    (await plan.boundingBox())!.height,
+  );
+  await plan.getByRole("button", { name: /收起/ }).click();
+  await expect(plan.locator(".mini-batch")).toHaveCount(3);
+  await plan.getByRole("link", { name: "全部批次" }).click();
+  await expect.poll(() => days.at(-1)).toBeNull();
+});

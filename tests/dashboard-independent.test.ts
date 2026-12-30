@@ -22,11 +22,13 @@ vi.mock("../src/growth/client", () => ({
 vi.mock("../src/lib/store", () => ({
   ADMIN: "/manage",
   useStore: () => ({
+    today: "2026-12-29",
     data: {
       orders: [],
       batches: [
         {
           id: "batch",
+          date: "2026-12-29",
           name: "独立批次",
           time: "12:00",
           orderIds: [],
@@ -47,7 +49,7 @@ const render = () =>
   );
 it("keeps heading and available batches visible while summary alone loads or fails", () => {
   let html = render();
-  expect(html).toContain("下午好，管理员");
+  expect(html).toContain("工作台");
   expect(html).toContain("独立批次");
   expect(html).not.toContain("¥0.00");
   state.summary.loading = false;
@@ -65,5 +67,5 @@ it("does not render empty recent orders while their first request is pending", (
   };
   const html = render();
   expect(html).toContain("最近订单");
-  expect(html).not.toContain("今天还没有订单");
+  expect(html).not.toContain("暂无订单");
 });
