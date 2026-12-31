@@ -289,3 +289,152 @@ test("ongoing detail omits the delete action and hint", async ({
   await expect(page.getByText("请先结束售后处理")).toHaveCount(0);
   await checkDeleteLayout(page, info, "ongoing");
 });
+
+test("部分退款长清单独立滚动，金额和提交栏不与退款项目重叠", async ({
+  page,
+}, info) => {
+  await fixture(page);
+  const names = [
+    "1 Chapter1 Basics of international trade.pdf",
+    "2 Chapter2 Business negotiation and conclusion of contract.pdf",
+    "4 Chapter4 Export price.pdf",
+    "5 Chapter5 Goods descriptions and quantity.pdf",
+    "3 Chapter3 International trade terms.pdf",
+    "长文件名" + "Chapter6".repeat(12) + " · 期末.pdf",
+  ];
+  const lines = names.flatMap((name, i) => [
+    {
+      lineKey: "file-" + i + ":print",
+      label: 2 * i + 1 + ". A4 打印 · " + name,
+      unit: "张",
+      remainingQuantity: 18,
+      unitCents: 60,
+      extraCentUnits: 0,
+    },
+    {
+      lineKey: "file-" + i + ":binding",
+      label: 2 * i + 2 + ". 装订 · " + name,
+      unit: "份",
+      remainingQuantity: 1,
+      unitCents: 5,
+      extraCentUnits: 0,
+    },
+  ]);
+  const order = {
+    id: "order-1",
+    pickupCode: "K7ABC",
+    nickname: "小林",
+    status: "DELIVERED",
+    createdAt: ended.createdAt,
+    version: 1,
+    started: true,
+    settled: true,
+    fullyRefunded: false,
+    openCaseId: null,
+    lines,
+    cashReceivedCents: 6510,
+    totalCents: 6510,
+    refundedCents: 0,
+    remainingCashCents: 6510,
+    deliveryFeeCents: 0,
+  };
+  await page.route("**/admin/after-sale-orders?*", (route) =>
+    route.fulfill({ json: { data: { items: [order], hasMore: false } } }),
+  );
+  await page.route("**/admin/orders/order-1/after-sale-options", (route) =>
+    route.fulfill({ json: { data: order } }),
+  );
+  const written: unknown[] = [];
+  await page.route("**/admin/orders/order-1/after-sales", (route) => {
+    written.push(route.request().postDataJSON());
+    return route.fulfill({ json: { data: { id: ended.id } } });
+  });
+  await page.goto(base + "/manage/after-sales");
+  await page.getByRole("button", { name: "代建售后" }).click();
+  const modal = page.getByRole("dialog");
+  await modal.getByRole("searchbox").fill("k7");
+  await modal.getByRole("button", { name: /K7ABC/ }).click();
+  await modal.getByRole("button", { name: "部分退款" }).click();
+  const rows = modal.getByRole("checkbox");
+  const submit = modal.getByRole("button", { name: "提交售后" });
+  const scroll = modal.locator(".case-body");
+  const footer = modal.locator(".case-actions");
+  await expect(rows).toHaveCount(12);
+  await expect(modal.locator(".case-file")).toHaveCount(names.length);
+  await expect(modal.locator(".case-filename")).toHaveText(names);
+  await expect(submit).toBeDisabled();
+  for (const width of [1440, 320, 375, 390, 430, 768]) {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 800 });
+    await rows
+      .nth(3)
+      .evaluate((node) => node.scrollIntoView({ block: "center" }));
+    await expect(submit).toBeInViewport({ ratio: 1 });
+    const bounds = await modal.evaluate((el) => {
+      const area = el.querySelector(".case-body")!;
+      const bar = el.querySelector(".case-actions")!;
+      return {
+        outer: el.scrollHeight - el.clientHeight,
+        inner: area.scrollHeight - area.clientHeight,
+        y: area.scrollTop,
+        gap:
+          bar.getBoundingClientRect().top - area.getBoundingClientRect().bottom,
+        page: document.documentElement.scrollWidth - innerWidth,
+        invalid: [
+          ...el.querySelectorAll(
+            ".case-line,.case-check,.case-body,.case-actions,.case-total,.case-lines",
+          ),
+        ]
+          .filter(
+            (n) =>
+              n.scrollWidth > n.clientWidth + 1 ||
+              (n.matches(".case-check") &&
+                n.getBoundingClientRect().height < 44),
+          )
+          .map((n) => n.className),
+      };
+    });
+    expect(bounds.outer).toBeLessThanOrEqual(1);
+    expect(bounds.inner).toBeGreaterThan(0);
+    expect(bounds.y).toBeGreaterThan(0);
+    expect(bounds.gap).toBeGreaterThanOrEqual(0);
+    expect(bounds.page).toBeLessThanOrEqual(1);
+    expect(bounds.invalid).toEqual([]);
+    await rows.nth(2).check();
+    const count = modal.getByRole("spinbutton").first();
+    await count.fill("19");
+    await expect(footer).toContainText("—");
+    await count.fill("2");
+    await expect(footer).toContainText("¥1.20");
+    await expect(modal.locator(".case-price").nth(2)).toContainText("¥1.20");
+    await expect(modal.locator(".case-price").nth(3)).toHaveText("¥0.05");
+    await count.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    await modal.screenshot({
+      path: info.outputPath("partial-long-" + width + ".png"),
+      scale: "css",
+    });
+    await rows.nth(2).uncheck();
+    const top = (await footer.boundingBox())!.y;
+    await scroll.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    await expect(modal.getByLabel("售后原因")).toBeInViewport({ ratio: 1 });
+    expect((await footer.boundingBox())!.y).toBeCloseTo(top, 0);
+    await expect(submit).toBeInViewport({ ratio: 1 });
+  }
+  await rows.first().check();
+  await modal.getByRole("spinbutton").first().fill("3");
+  await rows.last().check();
+  await modal.getByLabel("售后原因").fill("漏印三张，另一本装订损坏");
+  await expect(footer).toContainText("¥1.85");
+  await submit.click();
+  await expect
+    .poll(() => written)
+    .toEqual([
+      expect.objectContaining({
+        affectedItems: [
+          { lineKey: "file-0:print", quantity: 3 },
+          { lineKey: "file-5:binding", quantity: 1 },
+        ],
+      }),
+    ]);
+});

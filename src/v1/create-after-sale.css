@@ -1,6 +1,7 @@
 .modal.case-modal {
   --case-space: clamp(16px, 4vw, 24px);
   width: 544px;
+  overflow: hidden;
   padding: var(--case-space);
   display: flex;
   flex-direction: column;
@@ -8,6 +9,7 @@
   letter-spacing: normal;
 }
 .case-modal > header {
+  flex: none;
   margin: 0;
 }
 .case-modal > header h2 {
@@ -42,12 +44,19 @@
   font-size: 14px;
   color: #72685e;
 }
+/* Scroll a normal box. A native fieldset's anonymous content box can
+   overflow its flex allocation and paint across the submit controls. */
 .case-search,
 .case-body {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-block: 8px;
+}
+.case-search,
+.case-fields {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -56,7 +65,7 @@
   border: 0;
 }
 .case-search > *,
-.case-body > * {
+.case-fields > * {
   flex-shrink: 0;
   min-width: 0;
 }
@@ -139,7 +148,7 @@
 }
 .case-meta,
 .case-choice small,
-.case-check small {
+.case-service small {
   display: block;
   font-size: 12px;
   line-height: 1.6;
@@ -150,10 +159,13 @@
   margin-top: 5px;
 }
 .case-draft {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
+}
+.case-fields {
+  padding: 0 2px 16px;
 }
 .case-summary {
   border-radius: 12px;
@@ -195,43 +207,82 @@
 }
 .case-lines {
   display: grid;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
 }
-.case-line {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: center;
+.case-file {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0 14px;
+}
+.case-filename {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 0;
+  line-height: 1.5;
+  font-size: 14px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
   border-bottom: 1px solid var(--line);
-  padding: 6px 0;
+}
+.case-filename svg {
+  margin-top: 3px;
+  color: var(--primary-dark);
+}
+.case-line + .case-line {
+  border-top: 1px solid var(--line);
 }
 .case-check {
-  display: flex;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
   align-items: center;
-  min-height: 44px;
-  gap: 9px;
-  overflow-wrap: anywhere;
+  min-height: 48px;
+  gap: 10px;
+  padding: 8px 0;
+  font-size: 14px;
   cursor: pointer;
 }
 .case-check input {
   width: 18px;
   height: 18px;
-  flex: none;
   accent-color: var(--primary-dark);
   margin: 0;
 }
-.case-check small {
-  margin-top: 4px;
+.case-service {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  overflow-wrap: anywhere;
+}
+.case-price {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+}
+.case-check:has(input:checked) {
+  color: var(--primary-dark);
 }
 .case-line .field {
-  width: 82px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 86px;
+  align-items: center;
+  padding: 0 0 12px 28px;
+}
+.case-line .field-error {
+  grid-column: 1 / -1;
 }
 .case-line .field input[type="number"] {
   padding: 8px;
+  min-height: 44px;
 }
 .case-actions {
+  background: white;
   border-top: 1px solid var(--line);
   padding-top: 14px;
+  gap: 12px;
 }
 .case-total {
   align-items: baseline;
@@ -249,11 +300,32 @@
   .modal-backdrop:has(> .case-modal) {
     padding: 12px;
   }
-  .case-modal .case-actions .btn {
-    flex: 1 0 100%;
+  .modal.case-modal {
+    max-height: min(94dvh, 100dvh - 24px);
+    gap: 10px;
+  }
+  .case-fields {
+    gap: 12px;
+  }
+  .case-actions {
+    padding-top: 10px;
   }
   .case-total {
-    width: 100%;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .case-actions .btn {
+    flex: 1 0 auto;
+    max-width: 50%;
+  }
+  .case-file {
+    padding-inline: 10px;
+  }
+  .case-check {
+    gap: 8px;
+  }
+  .case-line .field {
+    padding-left: 26px;
   }
 }
 .case-modal :focus-visible {

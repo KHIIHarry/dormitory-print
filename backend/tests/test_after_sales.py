@@ -281,6 +281,9 @@ def test_partial_refunds_use_successive_net_units_and_preserve_delivery(db, sett
         approved = api(admin_client, endpoint+'/review', dict(expectedVersion=case['version'],
                        decision='APPROVE', reason='核实缺页')).json()['data']
         assert approved['approvedCents'] == amount
+        db.refresh(order)
+        assert not order.refund_locked
+        assert apply(1).json()['error']['code'] == 'AFTER_SALE_ALREADY_OPEN'
         record = dict(expectedVersion=approved['version'], reason='线下退款', amountCents=amount)
         assert api(admin_client, endpoint+'/record-refund', record).status_code == 200
         assert api(admin_client, endpoint+'/record-refund', record).status_code == 409
@@ -358,3 +361,54 @@ def test_pickup_fragment_ranks_before_order_id_fragment(db, admin_client, settle
     db.commit()
     rows = admin_client.get('/api/v1/admin/after-sale-orders', params={'q': term.lower()}).json()['data']['items']
     assert [row['id'] for row in rows] == [order.id, other.id]
+
+
+def test_approval_consuming_last_balance_stays_locked_until_cancelled(db, settled_case_order, admin_client, api):
+    order = settled_case_order
+    order.refunded_cents = 116
+    db.commit()
+    case = api(admin_client, f'/admin/orders/{order.id}/after-sales', dict(
+        expectedVersion=order.version, responsibility='MERCHANT', solution='REFUND', reason='缺页',
+        affectedItems=[dict(lineKey='file-one:segment-one', quantity=1)])).json()['data']
+    endpoint = '/admin/after-sales/' + case['id']
+    approved = api(admin_client, endpoint + '/review', dict(
+        expectedVersion=case['version'], decision='APPROVE', reason='核实')).json()['data']
+    db.refresh(order)
+    assert approved['approvedCents'] == 34 and order.refund_locked
+    recorded = api(admin_client, endpoint + '/record-refund', dict(
+        expectedVersion=approved['version'], amountCents=34, reason='线下退还'))
+    assert recorded.status_code == 200, recorded.text
+    db.refresh(order)
+    assert order.status == 'CANCELLED' and not order.refund_locked
+
+
+@pytest.mark.parametrize('status,approved,other,unlock', [
+    ('REFUND_APPROVED', 49, False, True),
+    ('REFUND_APPROVED', 50, False, False),
+    ('REFUND_APPROVED', 49, True, False),
+    ('REFUND_APPROVED', None, False, False),
+    ('REQUESTED', None, False, False),
+])
+def test_migrate_partial_approval_lock(db, settled_case_order, status, approved, other, unlock):
+    from pathlib import Path
+    import runpy
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    order = settled_case_order
+    order.refunded_cents = 100
+    order.refund_locked = True
+    for state in ([status, 'REVIEW_PENDING'] if other else [status]):
+        db.add(AfterSale(order_id=order.id, source='ADMIN', actor_id='admin', responsibility='MERCHANT',
+                         solution='REFUND', status=state, approved_cents=approved, reason='旧售后单'))
+    db.flush()
+    version = order.version
+    path = Path(__file__).resolve().parents[1] / 'alembic/versions/b9332dc1ef91_partial_refund_locks.py'
+    upgrade = runpy.run_path(str(path))['upgrade']
+    with Operations.context(MigrationContext.configure(db.connection())):
+        upgrade()
+        upgrade()
+    db.refresh(order)
+    assert order.refund_locked is not unlock
+    assert order.version == version + int(unlock)
+    assert order.refunded_cents == 100

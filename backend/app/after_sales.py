@@ -277,10 +277,24 @@ def _pending_attempts(db,order):
         .where(PrintTask.order_id==order.id,PrintTask.active.is_(True),PrintTask.file_id.is_not(None),PrintAttempt.outcome.is_(None)).limit(1))
 
 
-def _unlock(db,order):
-    order.refund_locked=bool(db.scalar(select(AfterSale.id).where(AfterSale.order_id==order.id,
+def _sync_refund_lock(db, order):
+    # Review blocks fulfillment. Once approved, only cancellation of the
+    # remaining balance needs to keep it blocked until the cash is recorded.
+    db.flush()
+    remaining = order.cash_received_cents - order.refunded_cents
+    order.refund_locked = bool(db.scalar(select(AfterSale.id).where(
+        AfterSale.order_id == order.id,
         AfterSale.deleted_at.is_(None),
-        AfterSale.status.in_(['REQUESTED','REVIEW_PENDING','REFUND_APPROVED']),AfterSale.solution=='REFUND').limit(1)))
+        AfterSale.solution == 'REFUND',
+        AfterSale.status.in_(('REQUESTED', 'REVIEW_PENDING', 'REFUND_APPROVED')),
+        or_(
+            AfterSale.status != 'REFUND_APPROVED',
+            AfterSale.responsibility != 'MERCHANT',
+            AfterSale.approved_cents.is_(None),
+            AfterSale.approved_cents < 0,
+            AfterSale.approved_cents >= remaining,
+        ),
+    ).limit(1)))
     touch(order)
 
 
@@ -378,7 +392,7 @@ def change_choice(order_id:str,case_id:str,body:ChoiceInput,db=Depends(get_db),a
     if case.responsibility=='CUSTOMER' and body.solution!='REFUND':
         raise DomainError('INVALID_SOLUTION','客户新增内容须新下单',422)
     case.solution=body.solution;case.data={**case.data,'customerChoiceAt':utcnow().isoformat()};touch(case)
-    db.flush();_unlock(db,order)
+    _sync_refund_lock(db, order)
     return ok(case_view(case))
 
 
@@ -428,7 +442,7 @@ def review_case(db,actor,case,body):
         raise DomainError('INVALID_TRANSITION','该售后已审核，请核实已有结果',409)
     if body.decision=='REJECT':
         case.status='REJECTED';case.data={**case.data,'reviewReason':body.reason,'reviewedAt':utcnow().isoformat()}
-        touch(case);db.flush();_unlock(db,order)
+        touch(case);_sync_refund_lock(db, order)
         audit(db,actor,'AFTER_SALE_REJECTED','AFTER_SALE',case.id,body.reason)
         return case
     if body.solution and body.solution!=case.solution:
@@ -445,7 +459,6 @@ def review_case(db,actor,case,body):
         if case.responsibility=='CUSTOMER' and amount!=order.cash_received_cents-order.refunded_cents:
             raise DomainError('FULL_REFUND_REQUIRED','未开印的自身原因取消按已批准规则全额退款',422)
         case.approved_cents=amount;case.adjustment_basis=body.adjustment_basis.strip();case.status='REFUND_APPROVED'
-        order.refund_locked=True
     else:
         if case.responsibility!='MERCHANT':raise DomainError('INVALID_SOLUTION','免费重做须核实商家责任',422)
         if _pending_attempts(db,order):raise DomainError('PRINT_ATTEMPT_UNRESOLVED','请先核实未结打印尝试',409)
@@ -464,7 +477,7 @@ def review_case(db,actor,case,body):
             if assignment.status not in ('DELIVERED','CANCELLED'):assignment.status='EXCEPTION'
             touch(assignment)
         _refresh_affected_batches(db,affected_batches)
-        order.status='PENDING_PRINT';order.packing_status='BLOCKED';order.refund_locked=False
+        order.status='PENDING_PRINT';order.packing_status='BLOCKED'
         if order.fulfillment_method == 'PICKUP':
             data = dict(order.data or {})
             data.pop('pickedUpAt', None)
@@ -473,7 +486,8 @@ def review_case(db,actor,case,body):
         case.status='REPRINTING';case.data={**case.data,'reprintTaskIds':task_ids}
         db.add(BusinessException(order_id=order.id,type='AFTER_SALE_REPRINT',reason='商家责任售后重做，完成核对后重新安排交付',blocks_delivery=True,data={'afterSaleId':case.id}))
     case.data={**case.data,'reviewReason':body.reason,'reviewedAt':utcnow().isoformat(),'reviewedBy':actor.staff_id}
-    touch(case);touch(order)
+    touch(case)
+    _sync_refund_lock(db, order)
     add_history(order,'售后已审核','请按客户确认的方式处理；退款批准不代表已完成线下退款')
     audit(db,actor,'AFTER_SALE_APPROVED','AFTER_SALE',case.id,body.reason,
         {'suggestedCents':case.suggested_cents,'approvedCents':case.approved_cents,'adjusted':body.approved_cents is not None})
@@ -518,7 +532,7 @@ def record_refund(db,actor,case,body):
             touch(task)
     case.status='REFUNDED'
     case.data={**case.data,'refundRecordedAt':utcnow().isoformat(),'refundAmountCents':body.amount_cents,'refundId':row.id}
-    touch(case);db.flush();_unlock(db,order)
+    touch(case);_sync_refund_lock(db, order)
     from .growth import on_refund
     on_refund(db,order,row)
     from .payroll import on_refund as update_wages_for_refund
@@ -580,6 +594,6 @@ def withdraw_case(order_id:str,case_id:str,body:CaseAction,db=Depends(get_db),ac
     _require_live_case(case)
     if case.order_id!=order.id or case.status not in ('REQUESTED','REVIEW_PENDING'):
         raise DomainError('INVALID_TRANSITION','该申请当前不能撤回',409)
-    case.status='CANCELLED';touch(case);db.flush();_unlock(db,order)
+    case.status='CANCELLED';touch(case);_sync_refund_lock(db, order)
     audit(db,actor,'AFTER_SALE_WITHDRAWN','AFTER_SALE',case.id,body.reason)
     return ok(case_view(case))

@@ -1856,3 +1856,51 @@ def test_courier_identity_tracks_current_owner_without_customer_data(
     assert order.checkout_account_id is None
     db.commit()
     check(True)
+
+
+def test_approved_partial_refund_allows_pack_and_dispatch_before_cash_record(
+        db, api, client, act_as, staff_factory):
+    from app.after_sales import CaseInput, ReviewInput, RefundInput, create_case, review_case, record_refund
+    from app.models import Refund
+
+    staff = staff_factory(role='ADMIN')
+    admin = Actor(staff_id=staff.id, staff_role='ADMIN', capabilities={'*'})
+    act_as(staff)
+    courier = make_courier(staff_factory)
+    order = make_ready_order(db, status='PENDING_PRINT', packed=False)
+    order.actual_started_at = utcnow()
+    db.commit()
+    batch = create_batch(api, client, courier)
+    add_orders(api, client, batch, [order.id])
+    published = publish_batch(api, client, batch['id'])
+    db.refresh(order)
+    file = db.scalar(select(OrderFile).where(OrderFile.order_id == order.id))
+
+    def pack():
+        db.refresh(order)
+        return api(client, f'/admin/orders/{order.id}/pack', {
+            'expectedVersion': order.version, 'checklistVersion': order.content_revision,
+            'checks': [{'fileId': file.id, 'confirmed': True}],
+        })
+
+    case = create_case(db, admin, order, CaseInput(
+        responsibility='MERCHANT', solution='REFUND', reason='部分缺页'), admin=True)
+    db.commit()
+    assert pack().json()['error']['code'] == 'REFUND_LOCKED'
+    review_case(db, admin, case, ReviewInput(expectedVersion=case.version, decision='APPROVE',
+                reason='核实部分缺页', approvedCents=120, adjustmentBasis='退还缺页费用'))
+    db.commit()
+    db.refresh(order)
+    assert case.status == 'REFUND_APPROVED'
+    assert order.refunded_cents == 0 and db.scalar(select(Refund.id).where(Refund.order_id == order.id)) is None
+    packed = pack()
+    assert packed.status_code == 200, packed.text
+    act_as(courier)
+    started = api(client, f'/courier/batches/{batch["id"]}/start', {'expectedVersion': published['version']})
+    assert started.status_code == 200, started.text
+    db.expire_all()
+    assert order.status == 'DELIVERING'
+    record_refund(db, admin, case, RefundInput(expectedVersion=case.version, amountCents=120, reason='已线下退还'))
+    db.commit()
+    db.refresh(order)
+    assert (order.status, order.packing_status, order.refunded_cents) == ('DELIVERING', 'PACKED', 120)
