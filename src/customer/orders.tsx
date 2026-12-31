@@ -843,25 +843,31 @@ function OrderDetailContent() {
                         )}
                       </div>
                       <div className="production-chips">
-                        <span>
-                          <Printer size={14} />
-                          {f.printStatus === "COMPLETED"
-                            ? "打印已完成"
-                            : order.actualStartedAt && f.printStatus === "ATTEMPTED"
-                              ? "等待打印结果确认"
-                              : "等待打印"}
-                        </span>
-                        <span>
-                          {f.bindingType === "NONE"
-                            ? "无需装订"
-                            : f.bindingStatus === "COMPLETED"
-                              ? "装订已完成"
-                              : "等待装订"}
-                        </span>
-                        <span>
-                          <PackageCheck size={14} />
-                          {order.packingStatus === "PACKED" ? "已装袋" : "待装袋"}
-                        </span>
+                        {f.printStatus === "CANCELLED" ? (
+                          <span>已取消打印 · 不交付</span>
+                        ) : (
+                          <>
+                            <span>
+                              <Printer size={14} />
+                              {f.printStatus === "COMPLETED"
+                                ? "打印已完成"
+                                : order.actualStartedAt && f.printStatus === "ATTEMPTED"
+                                  ? "等待打印结果确认"
+                                  : "等待打印"}
+                            </span>
+                            <span>
+                              {f.bindingType === "NONE"
+                                ? "无需装订"
+                                : f.bindingStatus === "COMPLETED"
+                                  ? "装订已完成"
+                                  : "等待装订"}
+                            </span>
+                            <span>
+                              <PackageCheck size={14} />
+                              {order.packingStatus === "PACKED" ? "已装袋" : "待装袋"}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
                   }

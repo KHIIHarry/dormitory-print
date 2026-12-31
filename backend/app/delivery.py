@@ -811,6 +811,16 @@ def _order_blockers(db, order: Order, assignment: DeliveryAssignment | None = No
     active_tasks = list(db.scalars(select(PrintTask).where(PrintTask.order_id == order.id,
                                                            PrintTask.active.is_(True),
                                                            PrintTask.file_id.is_not(None))))
+    excluded = set()
+    recorded = (packing.data or {}).get('cancelledAttempts') if packing else None
+    if recorded and packing.status == 'PACKED' and packing.manifest_revision == order.content_revision:
+        from .production import cancelled_files
+        # Starting a batch must recheck the exact attempts confirmed by the packer.
+        current = cancelled_files(db, active_tasks)
+        excluded = {key for key, ids in recorded.items() if ids and current.get(key) == ids}
+        if len(excluded) != len(recorded):
+            blockers.append(_blocker('PACKING_REQUIRED', '取消打印记录已变化，请重新核对装袋', order.id))
+        active_tasks = [task for task in active_tasks if task.file_id not in excluded]
     if not active_tasks:
         blockers.append(_blocker('PRINT_NOT_COMPLETE', '没有当前有效的打印任务', order.id))
     elif any(task.status != 'COMPLETED' for task in active_tasks):
@@ -824,6 +834,7 @@ def _order_blockers(db, order: Order, assignment: DeliveryAssignment | None = No
         .where(OrderFile.order_id == order.id,
                OrderFile.revision == order.content_revision,
                OrderFile.binding_type != 'NONE',
+               OrderFile.id.notin_(excluded),
                BindingTask.status.is_distinct_from('COMPLETED'))
         .limit(1)
     )

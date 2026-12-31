@@ -3332,3 +3332,121 @@ def test_identification_uses_uploaded_square_qr_and_refreshes_after_switching_to
         images = [image for image in page.get_image_info() if image['bbox'][1] > 700]
         assert not images
         assert any(len(path['items']) > 100 for path in page.get_drawings() if path['rect'].y0 > 700)
+
+
+def _cancel_attempt(db, seed, task):
+    order = _fresh(db, seed.order)
+    attempt = production.create_print_attempt(
+        task.id, PrintAttemptInput(expectedVersion=order.version, artifactId=task.artifact_id),
+        db=db, actor=seed.actor)['data']
+    order = _fresh(db, seed.order)
+    production.record_print_result(
+        attempt['attemptId'], PrintResultInput(expectedVersion=order.version, outcome='CANCELLED',
+                                                reason='这份资料客户取消了'), db=db, actor=seed.actor)
+    _fresh(db, order)
+    return attempt['attemptId']
+
+
+def test_pack_only_remaining_bound_files_after_explicit_cancellation(db, admin_client):
+    from app.delivery import _order_blockers
+    seed = _seed(db, file_count=2, binding='CORNER')
+    order = seed.order
+    keep, omit = seed.files
+    _attempt_and_complete(db, seed)
+    cancelled = _cancel_attempt(db, seed, seed.tasks[1])
+    assert not production.order_production_view(db, order)['canPack']
+    production.complete_binding(keep.id, BindingCompleteInput(expectedVersion=order.version),
+                                db=db, actor=seed.actor)
+    _fresh(db, order)
+    view = production.order_production_view(db, order)
+    assert view['canPack'] and not view['blockers']
+    omitted = next(row for row in view['checklist']['items'] if row['fileId'] == omit.id)
+    assert omitted['cancelledAttemptIds'] == [cancelled] and not omitted['complete']
+    assert production.packing_status_for_order_view(db, order, view['files']) == 'READY'
+
+    def pack(exclusions):
+        return production.pack_order(order.id, PackInput(
+            expectedVersion=order.version, checklistVersion=order.content_revision,
+            checks=[PackCheck(fileId=keep.id, confirmed=True)], cancelledAttempts=exclusions,
+        ), db=db, actor=seed.actor)['data']
+
+    for bad in ({}, {omit.id: ['stale']}, {keep.id: [cancelled]}):
+        with pytest.raises(DomainError) as error:
+            pack(bad)
+        assert error.value.code == 'CANCELLATION_MISMATCH'
+    assert pack({omit.id: [cancelled]})['checkedFileIds'] == [keep.id]
+    _fresh(db, order)
+    assert order.status == 'READY_FOR_DELIVERY' and order.packing_status == 'PACKED'
+    assert seed.tasks[1].status == 'PENDING' and db.get(PrintAttempt, cancelled).outcome == 'CANCELLED'
+    assert not _order_blockers(db, order)
+    result = admin_client.get(f'/api/v1/admin/orders/{order.id}')
+    assert result.status_code == 200, result.text
+    assert {row['id']: row['printStatus'] for row in result.json()['data']['files']} == {
+        keep.id: 'COMPLETED', omit.id: 'CANCELLED'}
+    bindings = production.list_binding_tasks(order.id, db=db, actor=seed.actor)['data']['tasks']
+    assert [row['fileId'] for row in bindings] == [keep.id]
+    assert {row['fileId'] for row in production.list_print_tasks(
+        order_id=order.id, db=db, actor=seed.actor)['data']['tasks']} == {keep.id}
+    packing = db.scalar(select(PackingTask).where(PackingTask.order_id == order.id))
+    assert packing.data['fileIds'] == [keep.id] and packing.data['cancelledAttempts'] == {omit.id: [cancelled]}
+    packing.data = {**packing.data, 'cancelledAttempts': {}}
+    db.flush()
+    assert 'PRINT_NOT_COMPLETE' in {row['code'] for row in _order_blockers(db, order)}
+
+
+def test_cancelled_attempt_does_not_allow_empty_bag_or_skip_a_retry(db):
+    seed = _seed(db, file_count=2)
+    _cancel_attempt(db, seed, seed.tasks[0])
+    _cancel_attempt(db, seed, seed.tasks[1])
+    assert production.order_production_view(db, seed.order)['packingStatus'] == 'BLOCKED'
+    _attempt_and_complete(db, seed)
+    _fresh(db, seed.order)
+    assert production.order_production_view(db, seed.order)['canPack']
+    _attempt_and_complete(db, seed, seed.tasks[1])
+    assert len(_pack(db, seed)['checkedFileIds']) == 2
+
+
+def test_one_cancelled_segment_cannot_exclude_another_segment(db):
+    seed = _seed(db, file_count=2)
+    _attempt_and_complete(db, seed)
+    task = seed.tasks[1]
+    second = PrintTask(order_id=task.order_id, file_id=task.file_id, artifact_id=task.artifact_id,
+                       settings={'segmentId': 'another-segment'})
+    db.add(second)
+    first_id = _cancel_attempt(db, seed, task)
+    assert not production.order_production_view(db, seed.order)['canPack']
+    second_id = _cancel_attempt(db, seed, second)
+    assert production.cancelled_files(db, [task, second]) == {task.file_id: sorted([first_id, second_id])}
+    _attempt_and_complete(db, seed, second)
+    _fresh(db, seed.order)
+    assert not production.order_production_view(db, seed.order)['canPack']
+    assert production.cancelled_files(db, [task, second]) == {}
+
+
+def test_unpack_rechecks_cancelled_files_and_new_attempt_invalidates_consent(db):
+    seed = _seed(db, file_count=2)
+    order = seed.order
+    _attempt_and_complete(db, seed)
+    task = seed.tasks[1]
+    old = _cancel_attempt(db, seed, task)
+
+    def pack():
+        return production.pack_order(order.id, PackInput(
+            expectedVersion=order.version, checklistVersion=order.content_revision,
+            checks=[PackCheck(fileId=seed.files[0].id, confirmed=True)],
+            cancelledAttempts={task.file_id: [old]},
+        ), db=db, actor=seed.actor)
+
+    pack()
+    _fresh(db, order)
+    production.apply_correction(CorrectionInput(
+        targetType='ORDER', targetId=order.id, expectedVersion=order.version,
+        action='UNPACK', reason='用户恢复打印需求'), db=db, actor=seed.actor)
+    _fresh(db, order)
+    assert not production.packed_omissions(order)
+    assert _cancel_attempt(db, seed, task) != old
+    with pytest.raises(DomainError) as error:
+        pack()
+    assert error.value.code == 'CANCELLATION_MISMATCH'
+    _attempt_and_complete(db, seed, task)
+    assert len(_pack(db, seed)['checkedFileIds']) == 2

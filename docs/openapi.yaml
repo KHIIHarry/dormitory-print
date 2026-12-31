@@ -4756,6 +4756,13 @@
             "title": "Bindingtype",
             "type": "string"
           },
+          "cancelledAttemptIds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cancelledattemptids",
+            "type": "array"
+          },
           "complete": {
             "default": false,
             "title": "Complete",
@@ -13522,6 +13529,17 @@
       "PackInput": {
         "additionalProperties": false,
         "properties": {
+          "cancelledAttempts": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "maxProperties": 500,
+            "title": "Cancelledattempts",
+            "type": "object"
+          },
           "checklistVersion": {
             "title": "Checklistversion",
             "type": "integer"

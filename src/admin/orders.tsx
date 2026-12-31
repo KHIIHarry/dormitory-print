@@ -759,7 +759,7 @@ export function AdminOrderDetail() {
         <Badge status={orderBadgeStatus(order)} />
         <span>
           打印 {order.files.filter((f) => f.printStatus === "COMPLETED").length}
-          /{order.files.length}
+          /{order.files.filter((f) => f.printStatus !== "CANCELLED").length}
         </span>
         {order.packingStatus === "PACKED" && <span>已装袋</span>}
         {order.note && <b>内部备注：{order.note}</b>}
@@ -785,7 +785,11 @@ export function AdminOrderDetail() {
               </Link>
             }
           >
-            {order.files.map((f) => (
+            {order.files.map((f) => f.printStatus === "CANCELLED" ? (
+              <div className="admin-file" key={f.id}>
+                <FileRow file={f} details={<small>已取消打印 · 不交付</small>} />
+              </div>
+            ) : (
               <div className="admin-file" key={f.id}>
                 <FileRow file={f} action={<Badge status={f.printStatus} />} />
                 {f.segments.map((s, i) => (

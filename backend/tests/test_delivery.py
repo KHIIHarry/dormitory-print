@@ -1858,8 +1858,9 @@ def test_courier_identity_tracks_current_owner_without_customer_data(
     check(True)
 
 
+@pytest.mark.parametrize('cancelled_file', [False, True])
 def test_approved_partial_refund_allows_pack_and_dispatch_before_cash_record(
-        db, api, client, act_as, staff_factory):
+        db, api, client, act_as, staff_factory, cancelled_file):
     from app.after_sales import CaseInput, ReviewInput, RefundInput, create_case, review_case, record_refund
     from app.models import Refund
 
@@ -1876,11 +1877,34 @@ def test_approved_partial_refund_allows_pack_and_dispatch_before_cash_record(
     db.refresh(order)
     file = db.scalar(select(OrderFile).where(OrderFile.order_id == order.id))
 
+    omissions = {}
+    if cancelled_file:
+        from app.models import BindingTask, PrintAttempt
+
+        skipped = OrderFile(order_id=order.id, revision=order.content_revision,
+                            client_file_id='file-2', asset_id=file.asset_id,
+                            kind='DOCUMENT', binding_type='CORNER', data={})
+        db.add(skipped)
+        db.flush()
+        original = db.scalar(select(PrintTask).where(PrintTask.file_id == file.id))
+        task = PrintTask(order_id=order.id, file_id=skipped.id, artifact_id=original.artifact_id)
+        db.add_all([task, BindingTask(order_id=order.id, file_id=skipped.id)])
+        db.flush()
+        attempt = PrintAttempt(task_id=task.id, artifact_id=task.artifact_id, staff_id=staff.id,
+                               outcome='CANCELLED', reason='该文件取消交付', completed_at=utcnow())
+        db.add(attempt)
+        db.commit()
+        # Existing cancelled attempts predate the new packing projection.
+        queue = client.get('/api/v1/admin/packing-tasks', params={'orderId': order.id}).json()['data']
+        items = queue['tasks'][0]['checklist']['items']
+        omissions = {row['fileId']: row['cancelledAttemptIds'] for row in items if row['cancelledAttemptIds']}
+        assert omissions == {skipped.id: [attempt.id]}
+
     def pack():
         db.refresh(order)
         return api(client, f'/admin/orders/{order.id}/pack', {
             'expectedVersion': order.version, 'checklistVersion': order.content_revision,
-            'checks': [{'fileId': file.id, 'confirmed': True}],
+            'checks': [{'fileId': file.id, 'confirmed': True}], 'cancelledAttempts': omissions,
         })
 
     case = create_case(db, admin, order, CaseInput(
@@ -1895,6 +1919,7 @@ def test_approved_partial_refund_allows_pack_and_dispatch_before_cash_record(
     assert order.refunded_cents == 0 and db.scalar(select(Refund.id).where(Refund.order_id == order.id)) is None
     packed = pack()
     assert packed.status_code == 200, packed.text
+    assert packed.json()['data']['checkedFileIds'] == [file.id]
     act_as(courier)
     started = api(client, f'/courier/batches/{batch["id"]}/start', {'expectedVersion': published['version']})
     assert started.status_code == 200, started.text

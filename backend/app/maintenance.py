@@ -317,12 +317,15 @@ def _order_active_blockers(db, order: Order) -> list[str]:
                     DeliveryAssignment.active.is_(True),
                     DeliveryAssignment.status != 'DELIVERED').limit(1)):
                 blockers.append('DELIVERY_NOT_COMPLETED')
+            from .production import packed_omissions
+            excluded = packed_omissions(order)
             if db.scalar(select(PrintTask.id).where(
                     PrintTask.order_id == order.id, PrintTask.active.is_(True),
+                    PrintTask.file_id.notin_(excluded),
                     PrintTask.file_id.is_not(None), PrintTask.status != 'COMPLETED').limit(1)):
                 blockers.append('PRINT_NOT_COMPLETED')
             if db.scalar(select(BindingTask.id).where(
-                    BindingTask.order_id == order.id,
+                    BindingTask.order_id == order.id, BindingTask.file_id.notin_(excluded),
                     BindingTask.status.notin_(('COMPLETED', 'NOT_REQUIRED'))).limit(1)):
                 blockers.append('BINDING_NOT_COMPLETED')
             if db.scalar(select(PackingTask.id).where(

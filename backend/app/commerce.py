@@ -612,7 +612,11 @@ def order_view(db,order,actor):
     if settlement and actor.staff_role!='ADMIN':
         settlement.pop('note',None)
     from .order_identification import identification_progress
-    from .production import packing_status_for_order_view
+    from .production import packed_omissions, packing_status_for_order_view
+    omitted = packed_omissions(order)
+    for item in files:
+        if item['id'] in omitted:
+            item.update(printStatus='CANCELLED', bindingStatus='NOT_REQUIRED')
     return {'id':order.id,'pickupCode':order.pickup_code,'version':order.version,'contentRevision':order.content_revision,
         'identificationProgress':identification_progress(db, order),
         'status':order.status,'nickname':order.nickname,'phone':order.phone,'locationId':order.location_id,

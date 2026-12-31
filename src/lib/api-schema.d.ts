@@ -5796,6 +5796,8 @@ export interface components {
              * @default NONE
              */
             bindingType: string;
+            /** Cancelledattemptids */
+            cancelledAttemptIds?: string[];
             /**
              * Complete
              * @default false
@@ -8870,6 +8872,10 @@ export interface components {
         };
         /** PackInput */
         PackInput: {
+            /** Cancelledattempts */
+            cancelledAttempts?: {
+                [key: string]: string[];
+            };
             /** Checklistversion */
             checklistVersion: number;
             /** Checks */

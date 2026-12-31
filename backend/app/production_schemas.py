@@ -383,6 +383,7 @@ class PackInput(DTO):
     expected_version: int
     checklist_version: int
     checks: list[PackCheck] = Field(min_length=1, max_length=500)
+    cancelled_attempts: dict[str, list[str]] = Field(default_factory=dict, max_length=500)
 
 
 class CorrectionInput(DTO):
@@ -547,6 +548,7 @@ class ChecklistItemDTO(DTO):
     binding_status: str = 'NOT_REQUIRED'
     task_ids: list[str] = Field(default_factory=list)
     open_attempt_ids: list[str] = Field(default_factory=list)
+    cancelled_attempt_ids: list[str] = Field(default_factory=list)
     complete: bool = False
 
 

@@ -856,18 +856,20 @@ function DemoBindingCenter() {
 }
 function PackingChecklistToolbar({
   count,
+  hasOmissions,
   packed,
   allSelectableChecked,
   onSelectAll,
 }: {
   count: number;
+  hasOmissions?: boolean;
   packed: boolean;
   allSelectableChecked: boolean;
   onSelectAll: () => void;
 }) {
   return (
     <div className="packing-checklist-toolbar">
-      <p className="muted">共 {count} 个文件</p>
+      <p className="muted">{hasOmissions ? (packed ? "已装袋" : "需装袋") : "共"} {count} 个文件</p>
       {!packed && (
         <Button
           type="button"
@@ -2342,7 +2344,8 @@ function ServerPackingCenter() {
   >({});
   const [busyId, setBusyId] = useState("");
   const [issue, setIssue] = useState("");
-  const pack = async (task: PackingTaskView, selected: string[]) => {
+  const [omissions, setOmissions] = useState<Record<string, string[]>>({});
+  const pack = async (task: PackingTaskView, selected: string[], cancelled: Record<string, string[]>) => {
     setBusyId(task.id);
     setIssue("");
     try {
@@ -2351,7 +2354,12 @@ function ServerPackingCenter() {
       );
       await growthRequest(`/admin/orders/${encodeURIComponent(task.orderId)}/pack`, {
         method: "POST",
-        body: packPayload(task, order.version, selected),
+        body: packPayload(task, order.version, selected, cancelled),
+      });
+      setOmissions((prev) => {
+        const next = { ...prev };
+        for (const id of Object.keys(cancelled)) delete next[id];
+        return next;
       });
       await refresh();
       queue.reload();
@@ -2421,8 +2429,15 @@ function ServerPackingCenter() {
           const packed = task.status === "PACKED";
           const blocked = blockers.length > 0;
           const blockedFiles = new Set(blockers.map((blocker) => blocker.fileId));
+          const cancelled = items.filter((item) => item.cancelledAttemptIds?.length);
+          const required = items.filter((item) => !item.cancelledAttemptIds?.length);
+          // A new print attempt invalidates any earlier manual confirmation.
+          const confirmed = Object.fromEntries(cancelled
+            .filter(({ fileId, cancelledAttemptIds }) =>
+              JSON.stringify(omissions[fileId]) === JSON.stringify(cancelledAttemptIds))
+            .map(({ fileId, cancelledAttemptIds }) => [fileId, cancelledAttemptIds!]));
           const selectable = new Set(
-            items
+            required
               .filter((item) =>
                 item.complete &&
                 !item.openAttemptIds?.length &&
@@ -2436,7 +2451,8 @@ function ServerPackingCenter() {
               ? saved.fileIds.filter((id) => selectable.has(id))
               : [],
           );
-          const allChecked = items.length > 0 && selected.size === items.length;
+          const allChecked = required.length > 0 && selected.size === required.length &&
+            cancelled.length === Object.keys(confirmed).length;
           const ready = task.status === "READY" && !blocked;
           const setSelection = (fileIds: string[]) =>
             setChecked((current) => ({
@@ -2466,13 +2482,14 @@ function ServerPackingCenter() {
                 </span>
               </p>}
               <PackingChecklistToolbar
-                count={items.length}
+                count={required.length}
+                hasOmissions={cancelled.length > 0}
                 packed={packed}
                 allSelectableChecked={selected.size === selectable.size}
                 onSelectAll={() => setSelection([...selectable])}
               />
               <div className="packing-checks">
-                {items.map((item, index) => (
+                {required.map((item, index) => (
                   <label className="packing-check" key={item.fileId}>
                     <input
                       type="checkbox"
@@ -2502,6 +2519,26 @@ function ServerPackingCenter() {
                   </label>
                 ))}
               </div>
+              {cancelled.map(({ fileId, name, cancelledAttemptIds }) => (
+                <div key={fileId} className="packing-omission">
+                  <b>{name || "已取消的文件"}</b>
+                  {packed ? <small>已取消打印 · 不交付</small> : (
+                    <label className="packing-check">
+                      <input
+                        type="checkbox"
+                        aria-label={`确认不交付 ${name}`}
+                        checked={!!confirmed[fileId]}
+                        disabled={busyId === task.id}
+                        onChange={(event) => {
+                          const ids = event.currentTarget.checked ? cancelledAttemptIds! : [];
+                          setOmissions((prev) => ({ ...prev, [fileId]: ids }));
+                        }}
+                      />
+                      已取消打印，确认不交付
+                    </label>
+                  )}
+                </div>
+              ))}
               {blocked && (
                 <Notice type="warning">
                   {task.checklist.blockers.map((blocker) => (
@@ -2515,7 +2552,7 @@ function ServerPackingCenter() {
                 className="full"
                 busy={busyId === task.id}
                 disabled={!ready || !allChecked}
-                onClick={() => pack(task, [...selected])}
+                onClick={() => pack(task, [...selected], confirmed)}
               >
                 确认资料齐全并已装袋
               </Button>

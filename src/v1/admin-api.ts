@@ -528,6 +528,7 @@ export type CheckListItemView = {
   bindingStatus: string;
   taskIds: string[];
   openAttemptIds: string[];
+  cancelledAttemptIds?: string[];
   complete: boolean;
 };
 
@@ -588,8 +589,11 @@ export function packPayload(
   packing: PackingTaskView,
   orderVersion: number,
   confirmedFileIds: string[],
+  cancelledAttempts: Record<string, string[]> = {},
 ) {
-  const required = packing.checklist.items.map((item) => item.fileId);
+  const required = packing.checklist.items
+    .filter((item) => !item.cancelledAttemptIds?.length)
+    .map((item) => item.fileId);
   const sent = new Set(confirmedFileIds);
   if (required.some((fileId) => !sent.has(fileId)))
     throw new Error("请逐项核对当前清单的全部文件");
@@ -599,6 +603,7 @@ export function packPayload(
     expectedVersion: orderVersion,
     checklistVersion: packing.checklistVersion,
     checks: required.map((fileId) => ({ fileId, confirmed: true })),
+    ...(Object.keys(cancelledAttempts).length ? { cancelledAttempts } : {}),
   };
 }
 

@@ -70,3 +70,29 @@
   min-height: 44px;
   font-size: 13px;
 }
+
+.packing-omission {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  background: #faf6f2;
+  border-radius: 12px;
+  color: #685649;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.packing-omission b {
+  display: block;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.packing-omission .packing-check {
+  align-items: center;
+  padding: 7px 0;
+  margin-bottom: -6px;
+  color: #88431e;
+  cursor: pointer;
+}
+.packing-omission input {
+  flex: none;
+  margin: 0;
+}
