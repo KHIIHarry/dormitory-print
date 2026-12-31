@@ -15660,6 +15660,17 @@
             "title": "Cancancelprint",
             "type": "boolean"
           },
+          "cancelPrintBlockedReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelprintblockedreason"
+          },
           "colorMode": {
             "default": "BW",
             "title": "Colormode",

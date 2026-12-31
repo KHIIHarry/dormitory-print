@@ -1714,6 +1714,14 @@ function ServerPrintTask() {
   const canConfirmStart =
     needsStart && !!task.openAttemptId && task.orderStatus === "PENDING_PRINT";
   const cancelledFile = !identification && task.status === "CANCELLED";
+  const showCancel = !identification && ["PENDING", "EXCEPTION"].includes(task.status)
+    && !attemptId && !task.openAttemptId;
+  const cancellationBlock = !showCancel ? null
+    : !task.active ? "请返回打印中心，打开当前版本的文件。"
+    : task.orderStatus !== "PENDING_PRINT" ? "仅装袋前可取消打印。"
+    : refundLocked ? "退款审核中，暂不能取消打印。"
+    : task.canCancelPrint ? null
+    : task.cancelPrintBlockedReason || "暂不能取消，请刷新并核对该文件的全部打印任务。";
   const identificationCanPrint = !cancelledFile &&
     (!identification || productionStatuses.includes(task.orderStatus));
   const reportIssue = (cause: unknown) => {
@@ -1910,9 +1918,10 @@ function ServerPrintTask() {
                   记录打印尝试并打开 PDF
                 </Button>
               )}
-              {(task.canCancelPrint || cancelledFile) && task.active && !refundLocked && task.orderStatus === "PENDING_PRINT" && (
+              {(showCancel || (cancelledFile && task.active && !refundLocked && task.orderStatus === "PENDING_PRINT")) && (
                 <FilePrintDecision orderId={task.orderId} fileId={task.fileId} name={fileName}
-                  version={orderVersion} restore={cancelledFile} reload={reloadTask} inPrintCenter />
+                  version={orderVersion} restore={cancelledFile} reload={reloadTask} inPrintCenter
+                  blocked={!!cancellationBlock} busyTask={busy} />
               )}
               {canConfirmStart && (
                 <Button
@@ -1931,9 +1940,12 @@ function ServerPrintTask() {
                 </Link>
               )}
             </div>
+            {cancellationBlock && (
+              <p className="print-pdf-hint cancel-block" id="cancel-print-block" role="status">{cancellationBlock}</p>
+            )}
             {!cancelledFile && !identification && task.actualStartedAt && (
               <p className="print-pdf-hint">
-                <strong>已开印</strong>{" "}
+                整单<strong>已开印</strong>{" "}
                 <time dateTime={task.actualStartedAt}>
                   {new Date(task.actualStartedAt).toLocaleString("zh-CN", {
                     timeZone: "Asia/Shanghai",
@@ -2345,8 +2357,11 @@ export function PackingCenter() {
   return DEMO ? DemoPackingCenter() : <ServerPackingCenter />;
 }
 
-function FilePrintDecision({ orderId, fileId, name, version, restore = false, reload, inPrintCenter = false }: {
+function FilePrintDecision({ orderId, fileId, name, version, restore = false, reload,
+  inPrintCenter = false, blocked = false, busyTask = false }: {
   inPrintCenter?: boolean;
+  blocked?: boolean;
+  busyTask?: boolean;
   orderId: string;
   fileId: string;
   name: string;
@@ -2361,7 +2376,7 @@ function FilePrintDecision({ orderId, fileId, name, version, restore = false, re
   const [issue, setIssue] = useState("");
   const label = restore ? "恢复打印" : "取消打印";
   const submit = async () => {
-    if (busy || !reason.trim() || openedAt === null) return;
+    if (busy || blocked || busyTask || !reason.trim() || openedAt === null) return;
     setBusy(true);
     setIssue("");
     try {
@@ -2384,11 +2399,12 @@ function FilePrintDecision({ orderId, fileId, name, version, restore = false, re
   return (
     <>
       <Button className={`file-decision ${restore ? "restore" : "cancel"}`} variant="secondary"
+        disabled={blocked || busyTask} aria-describedby={blocked ? "cancel-print-block" : undefined}
         onClick={() => { setOpenedAt(version); setReason(""); setIssue(""); }}>
         {restore ? <RotateCcw size={16} aria-hidden /> : <CircleMinus size={16} aria-hidden />}
         {inPrintCenter && !restore ? "取消该文件打印" : label}
       </Button>
-      {openedAt !== null && (
+      {openedAt !== null && !blocked && (
         <Modal className="file-decision-dialog" title={label} onClose={() => !busy && setOpenedAt(null)}>
           <strong>{name}</strong>
           <p>{restore ? "整份文件将重新进入打印队列。" : "整份文件将不再打印、装订和交付。退款需单独处理。"}</p>

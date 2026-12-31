@@ -3587,3 +3587,61 @@ def test_file_decision_no_empty_bag_or_rework_waiver(db, admin_client, api):
     _fresh(db, order)
     task.settings = {**task.settings, 'reprints': [{'attemptId': 'retry'}]}
     assert decide('CANCEL').status_code == 409
+
+
+@pytest.mark.parametrize('retry, outcome', [(False, 'FAILED'), (True, 'FAILED'), (True, 'CANCELLED')])
+def test_cancel_failed_file_after_order_start(db, admin_client, api, retry, outcome):
+    seed = _seed(db, file_count=2)
+    _attempt_and_complete(db, seed)
+    order, task = _fresh(db, seed.order), seed.tasks[1]
+    if retry:
+        attempt = production.create_reprint(task.id, ReprintInput(
+            expectedVersion=order.version, mode='WHOLE', reason='重新打开文件'), db=db, actor=seed.actor)['data']
+    else:
+        attempt = production.create_print_attempt(task.id, PrintAttemptInput(
+            expectedVersion=order.version, artifactId=task.artifact_id), db=db, actor=seed.actor)['data']
+    _fresh(db, order)
+    production.record_print_result(attempt['attemptId'], PrintResultInput(
+        expectedVersion=order.version, outcome=outcome, reason='没有出纸'), db=db, actor=seed.actor)
+    _fresh(db, order)
+    before = task.status
+    detail = admin_client.get(f'/api/v1/admin/print-tasks/{task.id}').json()['data']
+    assert detail['actualStartedAt'] and detail['canCancelPrint']
+    for action in ['CANCEL', 'RESTORE']:
+        result = api(admin_client, f'/admin/orders/{order.id}/files/{task.file_id}/print-decision', {
+            'expectedVersion': order.version, 'action': action, 'reason': '核实文件是否交付'})
+        assert result.status_code == 200, result.text
+        _fresh(db, order)
+        assert task.status == ('CANCELLED' if action == 'CANCEL' else before)
+        assert production.order_production_view(db, order)['canPack'] == (action == 'CANCEL')
+        assert db.get(PrintAttempt, attempt['attemptId']).outcome == outcome
+
+
+def test_blocked_cancel_explains_previously_printed_retry(db, admin_client, api):
+    seed = _seed(db)
+    _attempt_and_complete(db, seed)
+    order, task = _fresh(db, seed.order), seed.tasks[0]
+    attempt = production.create_reprint(task.id, ReprintInput(
+        expectedVersion=order.version, mode='WHOLE', reason='漏页'), db=db, actor=seed.actor)['data']
+    _fresh(db, order)
+    production.record_print_result(attempt['attemptId'], PrintResultInput(
+        expectedVersion=order.version, outcome='CANCELLED', reason='未出纸'), db=db, actor=seed.actor)
+    _fresh(db, order)
+    detail = admin_client.get(f'/api/v1/admin/print-tasks/{task.id}').json()['data']
+    assert not detail['canCancelPrint'] and '已打印' in detail['cancelPrintBlockedReason']
+    result = api(admin_client, f'/admin/orders/{order.id}/files/{task.file_id}/print-decision', {
+        'expectedVersion': order.version, 'action': 'CANCEL', 'reason': '不能跳过补打'})
+    assert result.status_code == 409
+
+
+def test_corrected_print_can_still_be_cancelled_without_erasing_history(db):
+    seed = _seed(db)
+    attempt_id = _attempt_and_complete(db, seed)
+    order, task = _fresh(db, seed.order), seed.tasks[0]
+    production.apply_correction(CorrectionInput(
+        targetType='PRINT_TASK', targetId=task.id, expectedVersion=order.version,
+        action='REOPEN_PRINT', reason='纠正误点完成'), db=db, actor=seed.actor)
+    _fresh(db, order)
+    detail = production.get_print_task(task.id, db=db, actor=seed.actor)['data']
+    assert detail['status'] == 'PENDING' and detail['canCancelPrint']
+    assert db.get(PrintAttempt, attempt_id).outcome == 'COMPLETED'

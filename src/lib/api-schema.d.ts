@@ -9644,6 +9644,8 @@ export interface components {
              * @default false
              */
             canCancelPrint: boolean;
+            /** Cancelprintblockedreason */
+            cancelPrintBlockedReason?: string | null;
             /**
              * Colormode
              * @default BW

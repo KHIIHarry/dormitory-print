@@ -483,6 +483,7 @@ export type PrintTaskView = {
   pageRange: string;
   flip: string;
   canCancelPrint?: boolean;
+  cancelPrintBlockedReason?: string | null;
   fileCancellationId?: string | null;
   openAttemptId: string | null;
   lastAttempt: PrintAttemptView | null;

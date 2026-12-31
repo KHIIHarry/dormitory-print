@@ -251,3 +251,14 @@
   .binding-work .binding-task-body > .binding-card { width: 94px; padding-inline: 5px; }
   .packing-card .file-decision { flex: 1 1 100%; }
 }
+
+.print-pdf-tools .cancel-block {
+  color: #804321;
+  overflow-wrap: anywhere;
+}
+.print-pdf-controls .file-decision.cancel:disabled {
+  background: #f4f2f0;
+  color: #74685e;
+  border-color: transparent;
+  opacity: 1;
+}

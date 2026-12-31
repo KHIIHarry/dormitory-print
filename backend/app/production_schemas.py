@@ -470,6 +470,7 @@ class ReprintRecordDTO(DTO):
 
 class PrintTaskDTO(DTO):
     can_cancel_print: bool = False
+    cancel_print_blocked_reason: str | None = None
     file_cancellation_id: str | None = None
     id: str
     order_id: str

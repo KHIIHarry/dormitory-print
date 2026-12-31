@@ -353,7 +353,7 @@ test("打印中心和任务详情显示每项任务的双面翻转方向", async
       expect(layout.hintGap, `${width}px gap below PDF actions`).toBeGreaterThanOrEqual(8);
       expect(layout.hintLineHeight, `${width}px hint line height`).toBeGreaterThanOrEqual(20);
       expect(layout.hintFits).toBe(true);
-      expect(layout.buttons).toHaveLength(2);
+      expect(layout.buttons).toHaveLength(kind === "document" ? 3 : 2);
       for (const button of layout.buttons) {
         expect(button.height, `${width}px PDF action target`).toBeGreaterThanOrEqual(44);
         expect(button.fontSize).toBeGreaterThanOrEqual(14);
@@ -1249,6 +1249,7 @@ test("打印详情取消整份文件并撤销，不创建打印尝试", async ({
   pdf.addPage().drawText("File cancellation");
   const bytes = Buffer.from(await pdf.save());
   let cancelled = false;
+  let restriction = "该文件有已打印的分段，不能取消整份文件。";
   const writes: string[] = [];
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname.slice("/api/v1".length);
@@ -1263,10 +1264,12 @@ test("打印详情取消整份文件并撤销，不创建打印尝试", async ({
     }
     const task = {
       id: "task-1", fileId: file.id, orderId: order.id, orderStatus: order.status, orderVersion: order.version,
-      pickupCode: order.pickupCode, fileName: file.name, pageRange: "1", bindingType: "CORNER",
+      pickupCode: order.pickupCode, fileName: file.name, pageRange: "1–57", bindingType: "CORNER",
       kind: "DOCUMENT", active: true, status: cancelled ? "CANCELLED" : "PENDING", copies: 1,
-      sides: "SINGLE", colorMode: "BW", sheetCount: 1, pages: 1, sheetCatalog: [], reprints: [], artifactId: "pdf",
-      canCancelPrint: !cancelled, fileCancellationId: cancelled ? "decision" : null,
+      sides: "DUPLEX", flip: "LONG_EDGE", colorMode: "BW", sheetCount: 29, pages: 58, sheetCatalog: [],
+      actualStartedAt: "2026-12-30T23:59:17Z", reprints: [{ attemptId: "stopped" }], artifactId: "pdf",
+      canCancelPrint: !cancelled && !restriction, cancelPrintBlockedReason: restriction || null,
+      fileCancellationId: cancelled ? "decision" : null,
     };
     const data = path === "/auth/me" ? { id: "admin", role: "ADMIN", capabilities: ["*"], emailVerified: true }
       : path.endsWith("/config") ? config
@@ -1281,6 +1284,14 @@ test("打印详情取消整份文件并撤销，不创建打印尝试", async ({
   const restore = page.getByRole("button", { name: "恢复打印", exact: true });
   const start = page.getByRole("button", { name: "记录打印尝试并打开 PDF" });
   const modal = page.getByRole("dialog");
+  await expect(cancel).toBeVisible({ timeout: 2500 });
+  await expect(cancel).toBeDisabled();
+  await expect(page.locator(".print-pdf-tools")).toContainText(restriction);
+  await expect(page.locator(".print-pdf-tools")).toContainText("整单已开印");
+  await page.locator(".print-pdf-tools").screenshot({ path: info.outputPath("blocked-cancel.png"), scale: "css" });
+  restriction = "";
+  await page.reload();
+  await expect(cancel).toBeEnabled();
   for (const phase of ["cancel", "restore"]) {
     const action = phase === "cancel" ? cancel : restore;
     await expect(action).toBeVisible({ timeout: 4500 });
