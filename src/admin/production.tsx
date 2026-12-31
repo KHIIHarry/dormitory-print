@@ -1891,8 +1891,12 @@ function ServerPrintTask() {
       <div className="print-view-layout print-task-full-width">
         <Panel title={cancelledFile ? "文件预览" : "打印设置"}>
           <div className="print-settings" aria-label="打印设置">
-            <strong>{printSidesLabel(task)}</strong>
-            <strong>{task.colorMode === "BW" ? "黑白" : "彩色"}</strong>
+            <strong className={task.sides === "DUPLEX" ? "print-duplex" : "print-single"}>
+              {printSidesLabel(task)}
+            </strong>
+            <strong className={task.colorMode === "BW" ? "print-mono" : "print-color"}>
+              {task.colorMode === "BW" ? "黑白" : "彩色"}
+            </strong>
             <div>
               <span>{task.copies} 份</span>
               <span>{task.sheetCount} 张纸</span>

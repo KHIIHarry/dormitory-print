@@ -1348,3 +1348,69 @@ test("全部取消打印时两端显示文件状态，保留原订单", async ({
     }
   }
 });
+
+test("打印设置区分单双面和颜色，份数与标签文字左对齐", async ({ page }, info) => {
+  const { config, orders } = createDemo();
+  const order = orders[0];
+  const pdf = await PDFDocument.create();
+  pdf.addPage();
+  const bytes = Buffer.from(await pdf.save());
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname.slice("/api/v1".length);
+    if (path.startsWith("/assets/")) return route.fulfill({ contentType: "application/pdf", body: bytes });
+    const id = path.split("/").pop()!;
+    const [sides, colorMode] = id.split("-");
+    const data = path === "/auth/me" ? { id: "admin", role: "ADMIN", capabilities: ["*"], emailVerified: true }
+      : path.endsWith("/config") ? config
+      : path === "/admin/orders" ? { items: [order] }
+      : path.startsWith("/admin/print-tasks/") ? {
+        id, orderId: order.id, fileId: order.files[0].id, pickupCode: order.pickupCode, fileName: "讲义.pdf",
+        orderVersion: order.version, orderStatus: "PENDING_PRINT", active: true, kind: "DOCUMENT",
+        status: "PENDING", artifactId: "pdf", pageRange: "1–57", copies: 1, canCancelPrint: true,
+        sides, colorMode, flip: "LONG_EDGE", sheetCount: sides === "DUPLEX" ? 29 : 57, sheetCatalog: [],
+      } : { items: [] };
+    return route.fulfill({ json: { data } });
+  });
+  const backgrounds = new Map<string, string>();
+  for (const sides of ["SINGLE", "DUPLEX"]) {
+    for (const mode of ["BW", "COLOR"]) {
+      const id = sides + "-" + mode;
+      await page.goto(baseURL + "/manage/print/" + id);
+      const settings = page.getByLabel("打印设置");
+      const [paper, ink] = [settings.locator("strong").first(), settings.locator("strong").last()];
+      await expect(paper).toHaveText(sides === "SINGLE" ? "单面" : "双面（长边翻转）");
+      await expect(ink).toHaveText(mode === "BW" ? "黑白" : "彩色");
+      const bg = await paper.evaluate((el) => getComputedStyle(el).backgroundColor);
+      if (backgrounds.has(sides)) expect(bg).toBe(backgrounds.get(sides));
+      backgrounds.set(sides, bg);
+      await expect(ink).toHaveCSS("color", "rgb(0, 0, 0)", { timeout: 1000 });
+      if (mode === "BW") {
+        await expect(ink).toHaveCSS("background-color", "rgb(255, 255, 255)");
+        await expect(ink).toHaveCSS("background-image", "none");
+      } else {
+        await expect(ink).toHaveCSS("background-image", /gradient/);
+      }
+      for (const width of [320, 375, 390, 430, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        const layout = await settings.evaluate((el) => {
+          const textBox = (selector: string) => {
+            const range = document.createRange();
+            range.selectNodeContents(el.querySelector(selector)!);
+            return range.getBoundingClientRect();
+          };
+          const label = textBox("strong");
+          const count = textBox("span");
+          return {
+            offset: Math.abs(label.left - count.left),
+            below: count.top > label.bottom,
+            fits: el.scrollWidth <= el.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1,
+          };
+        });
+        expect(layout.offset).toBeLessThanOrEqual(1);
+        expect(layout.below && layout.fits).toBe(true);
+        await settings.screenshot({ path: info.outputPath(`settings-${id}-${width}.png`), scale: "css" });
+      }
+    }
+  }
+  expect(backgrounds.get("SINGLE")).not.toBe(backgrounds.get("DUPLEX"));
+});
