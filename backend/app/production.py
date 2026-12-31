@@ -38,6 +38,7 @@ from app.models import (
     PackingTask,
     PrintAttempt,
     PrintTask,
+    new_id,
     utcnow,
 )
 from app.production_schemas import (
@@ -49,6 +50,8 @@ from app.production_schemas import (
     ChecklistItemDTO,
     CorrectionInput,
     CorrectionResultDTO,
+    FilePrintDecision,
+    FilePrintDecisionResult,
     PackInput,
     PackResultDTO,
     PackingQueueDTO,
@@ -437,21 +440,29 @@ def _ensure_tasks(db, order: Order, files: list[OrderFile]) -> None:
         db.flush()
 
 
-def cancelled_files(db, tasks: list[PrintTask]) -> dict[str, list[str]]:
-    """Only whole files whose latest attempts were explicitly cancelled.
+def cancelled_files(db, tasks: list[PrintTask]) -> dict[str, list[str] | str]:
+    """Whole-file decisions or matching cancellations on every segment.
     A cancelled retry cannot waive a previously printed file or a rework.
     """
     groups: dict[str, list[PrintTask]] = {}
     for task in tasks:
         if task.file_id:
             groups.setdefault(task.file_id, []).append(task)
+    # An explicit file decision is distinct from a cancelled print attempt.
+    # Require every current segment to carry the very same decision.
+    cancelled: dict[str, list[str] | str] = {}
+    for key, rows in groups.items():
+        decision = (rows[0].settings or {}).get('fileCancellationId')
+        if decision and all(row.status == 'CANCELLED' and
+                            (row.settings or {}).get('fileCancellationId') == decision for row in rows):
+            cancelled[key] = decision
     pending = {
         key: rows for key, rows in groups.items()
         if all(row.status == 'PENDING' and not (row.settings or {}).get('afterSaleId')
                and not _task_reprints(row) for row in rows)
     }
     if not pending:
-        return {}
+        return cancelled
     latest = {}
     unsafe = set()
     attempts = select(
@@ -463,13 +474,18 @@ def cancelled_files(db, tasks: list[PrintTask]) -> dict[str, list[str]]:
         latest.setdefault(attempt.task_id, attempt)
         if attempt.outcome in (None, 'COMPLETED'):
             unsafe.add(attempt.task_id)
-    cancelled = {}
     for key, rows in pending.items():
         if all(row.id not in unsafe and row.id in latest
                and latest[row.id].outcome == 'CANCELLED'
+               and latest[row.id].id not in (row.settings or {}).get('restoredAttemptIds', [])
                and latest[row.id].artifact_id == row.artifact_id for row in rows):
             cancelled[key] = sorted(latest[row.id].id for row in rows)
     return cancelled
+
+
+def recorded_cancellations(packing: PackingTask) -> dict[str, list[str] | str]:
+    data = packing.data or {}
+    return {**(data.get('cancelledAttempts') or {}), **(data.get('cancelledFiles') or {})}
 
 
 def packed_omissions(order: Order) -> set[str]:
@@ -478,7 +494,7 @@ def packed_omissions(order: Order) -> set[str]:
     if (order.packing_status != 'PACKED' or manifest.get('packingStatus') != 'PACKED'
             or manifest.get('version') != order.content_revision):
         return set()
-    return {item['fileId'] for item in manifest.get('items', []) if item.get('cancelledAttemptIds')}
+    return {item['fileId'] for item in manifest.get('items', []) if item.get('cancelledAttemptIds') or item.get('fileCancellationId')}
 
 
 def _state(db, order: Order) -> dict:
@@ -528,7 +544,7 @@ def _state(db, order: Order) -> dict:
 
     cancelled = cancelled_files(db, current_tasks)
     if packing and packing.status == 'PACKED':
-        recorded = (packing.data or {}).get('cancelledAttempts') or {}
+        recorded = recorded_cancellations(packing)
         cancelled = {key: ids for key, ids in cancelled.items() if recorded.get(key) == ids}
     required = [file for file in files if file.id not in cancelled]
     settled = bool(order.settlement_kind) and order.status not in ('PENDING_CONFIRMATION', 'CANCELLED')
@@ -601,8 +617,17 @@ def _state(db, order: Order) -> dict:
         order, files, tasks_by_file, binding_by_file, open_by_task, desired_packing, blockers
     )
     for item in checklist['items']:
-        if item['fileId'] in cancelled:
-            item['cancelledAttemptIds'] = cancelled[item['fileId']]
+        key = item['fileId']
+        item['bindingStatus'] = desired_binding[key]
+        if key in cancelled:
+            evidence = cancelled[key]
+            item['fileCancellationId' if isinstance(evidence, str) else 'cancelledAttemptIds'] = evidence
+            item['bindingStatus'] = 'NOT_REQUIRED'
+        elif (order.status == 'PENDING_PRINT' and not order.refund_locked and not blocking
+              and not item['openAttemptIds'] and tasks_by_file[key]
+              and all(row.status == 'PENDING' and not (row.settings or {}).get('afterSaleId')
+                      and not _task_reprints(row) for row in tasks_by_file[key])):
+            item['canCancelPrint'] = True
     return {
         'cancelled': cancelled,
         'files': files,
@@ -858,7 +883,6 @@ def order_production_view(db, order: Order) -> dict:
     files = []
     for file in state['files']:
         tasks = state['tasks_by_file'].get(file.id, [])
-        binding = state['binding_by_file'].get(file.id)
         task_results = {}
         attempt_ids = {}
         for task in tasks:
@@ -876,11 +900,8 @@ def order_production_view(db, order: Order) -> dict:
                 'fileId': file.id,
                 'printStatus': state['file_status'].get(file.id, 'PENDING'),
                 'bindingType': file.binding_type,
-                'bindingStatus': (
-                    'NOT_REQUIRED'
-                    if file.binding_type == 'NONE'
-                    else (binding.status if binding else 'WAITING_PRINT')
-                ),
+                'bindingStatus': ('NOT_REQUIRED' if file.id in state['cancelled']
+                                  else state['desired_binding'][file.id]),
                 'taskResults': task_results,
                 'attemptIds': attempt_ids,
                 'printTaskIds': [task.id for task in tasks],
@@ -991,6 +1012,8 @@ def _checklist_dto(db, state: dict) -> ProductionChecklistDTO:
                 binding_status=item.get('bindingStatus', 'NOT_REQUIRED'),
                 task_ids=list(item.get('taskIds') or []),
                 open_attempt_ids=list(item.get('openAttemptIds') or []),
+                can_cancel_print=item.get('canCancelPrint', False),
+                file_cancellation_id=item.get('fileCancellationId'),
                 cancelled_attempt_ids=item.get('cancelledAttemptIds', []),
                 complete=bool(item.get('complete')),
             )
@@ -1100,6 +1123,9 @@ def _binding_dto(db, task: BindingTask, actor: Actor | None = None, order: Order
             )
         )
     ]
+    print_status = aggregate_file_print_status([row.status for row in tasks])
+    if print_status == 'PENDING' and task.file_id in cancelled_files(db, tasks):
+        print_status = 'CANCELLED'
     return BindingTaskDTO(
         id=task.id,
         order_id=task.order_id,
@@ -1110,8 +1136,9 @@ def _binding_dto(db, task: BindingTask, actor: Actor | None = None, order: Order
         file_name=_original_file_names(db, [file])[file.id] if file else '',
         binding_type=file.binding_type if file else 'NONE',
         paperclip_count=(file.data or {}).get('paperclipCount') if file else None,
-        status=task.status,
-        print_status=aggregate_file_print_status([row.status for row in tasks]),
+        status=binding_status_for(has_binding=bool(file and file.binding_type != 'NONE'),
+                                  print_status=print_status, current=task.status),
+        print_status=print_status,
         order_status=order.status if order else '',
         version=task.version,
     )
@@ -1120,6 +1147,7 @@ def _binding_dto(db, task: BindingTask, actor: Actor | None = None, order: Order
 def _packing_dto(db, order: Order, packing: PackingTask, actor: Actor | None = None) -> PackingTaskDTO:
     state = _state(db, order)
     return PackingTaskDTO(
+        order_version=order.version,
         id=packing.id,
         order_id=order.id,
         order_priority=order_priority(order),
@@ -1187,30 +1215,32 @@ def list_print_tasks(
     rows = []
     files = {}
     counts = {name: 0 for name in ('PENDING', 'ATTEMPTED', 'COMPLETED', 'EXCEPTION')}
-    for task, order in db.execute(query):
-        if order.deleted_at:
-            continue
-        if order.status == 'CANCELLED':
-            continue
-        if order.status in POST_DELIVERY_STATUSES and (not order_id or task.file_id is not None):
+    query = query.where(Order.deleted_at.is_(None), Order.status != 'CANCELLED')
+    if not order_id:
+        query = query.where(Order.status.notin_(POST_DELIVERY_STATUSES))
+    candidates = db.execute(query).all()
+    omitted = cancelled_files(db, [task for task, _ in candidates if task.active and task.file_id])
+    for task, order in candidates:
+        if order.status in POST_DELIVERY_STATUSES and task.file_id is not None:
             continue
         file = db.get(OrderFile, task.file_id) if task.file_id else None
         if not include_inactive and task.file_id in packed_omissions(order):
             continue
-        if status and task.status != status:
+        display_status = 'CANCELLED' if task.active and task.file_id in omitted else task.status
+        if status and display_status != status:
             continue
         task_kind = file.kind if file is not None else 'IDENTIFICATION'
         if kind and kind != task_kind:
             continue
         if file is not None:
             files[file.id] = file
-            if task.status in counts:
-                counts[task.status] += 1
+            if display_status in counts:
+                counts[display_status] += 1
         rows.append((task, order))
     order_positions = {order_id: position for position, order_id in
                        enumerate(dict.fromkeys(order.id for _, order in rows))}
     unfinished = {order.id for task, order in rows
-                  if task.file_id is not None and task.status != 'COMPLETED'}
+                  if task.file_id is not None and task.file_id not in omitted and task.status != 'COMPLETED'}
     rows.sort(key=lambda row: (
         work_rank(row[1].id not in unfinished, order_priority(row[1])),
         order_positions[row[1].id],
@@ -1221,6 +1251,9 @@ def list_print_tasks(
         _task_dto(db, task, order, files.get(task.file_id), names.get(task.file_id, ''), actor=actor)
         for task, order in rows
     ]
+    for view in tasks:
+        if view.active and view.file_id in omitted:
+            view.status = 'CANCELLED'
     next_task = next(
         (task.id for task in tasks if task.kind != 'IDENTIFICATION' and task.order_status in PRODUCTION_STATUSES
          and task.status in ('PENDING', 'ATTEMPTED', 'EXCEPTION')),
@@ -1268,7 +1301,15 @@ def get_print_task(
     order = _order_of_task(db, task)
     file = db.get(OrderFile, task.file_id) if task.file_id else None
     name = _original_file_names(db, [file])[file.id] if file else ''
-    return ok(_task_dto(db, task, order, file, name, with_attempts=True, actor=actor))
+    view = _task_dto(db, task, order, file, name, with_attempts=True, actor=actor)
+    if task.file_id and task.active and task.status in ('PENDING', 'CANCELLED'):
+        items = _state(db, order)['checklist']['items']
+        item = next((row for row in items if row['fileId'] == task.file_id), {})
+        view.can_cancel_print = item.get('canCancelPrint', False)
+        view.file_cancellation_id = item.get('fileCancellationId')
+        if item.get('cancelledAttemptIds'):
+            view.status = 'CANCELLED'
+    return ok(view)
 
 
 @router.post('/admin/orders/{order_id}/start-production', response_model=Envelope[ProductionStartDTO])
@@ -1368,6 +1409,8 @@ def create_print_attempt(
         raise DomainError('PRODUCTION_COMPLETE', '订单已完成装袋，请先撤回装袋再重新打印', 409, {'status': order.status})
     if not _task_is_current(db, order, task):
         raise DomainError('STALE_PRINT_TASK', '打印任务属于旧内容版本或已失效', 409)
+    if task.status == 'CANCELLED':
+        raise DomainError('PRINT_CANCELLED', '请先恢复该文件的打印', 409)
     if task.status == 'VOIDED':
         raise DomainError('STALE_PRINT_TASK', '打印任务已作废，不能继续执行', 409)
     if task.status == 'COMPLETED':
@@ -1549,6 +1592,8 @@ def create_reprint(
         raise DomainError('INVALID_ORDER_STATE', '当前订单状态不能补打', 409, {'status': order.status})
     if not _task_is_current(db, order, task):
         raise DomainError('STALE_PRINT_TASK', '打印任务属于旧内容版本或已失效', 409)
+    if task.status == 'CANCELLED':
+        raise DomainError('PRINT_CANCELLED', '请先恢复该文件的打印', 409)
     if identification:
         _require_identification_refresh_complete(db, task)
     existing = _open_attempt(db, task)
@@ -1718,6 +1763,10 @@ def list_binding_tasks(
         if not in_queue and not task_id:
             continue
         view = _binding_dto(db, task, actor, order)
+        if view.print_status == 'CANCELLED':
+            if not task_id:
+                continue
+            in_queue = False
         tasks.append(view.model_copy(update={'read_only': not in_queue}))
     tasks.sort(key=lambda task: (
         work_rank(task.read_only or task.status == 'COMPLETED', task.order_priority),
@@ -1807,6 +1856,47 @@ def complete_binding(
     return ok(_binding_dto(db, task, actor))
 
 
+@router.post('/admin/orders/{order_id}/files/{file_id}/print-decision',
+             response_model=Envelope[FilePrintDecisionResult])
+def decide_file_print(order_id: str, file_id: str, payload: FilePrintDecision,
+                      db=Depends(get_db), actor: Actor = Depends(actor_dep)):
+    require_admin(actor, 'production.manage')
+    _staff(actor)
+    order = lock(db, Order, order_id, payload.expected_version)
+    _require_production_open(db, order)
+    if order.status != 'PENDING_PRINT' or order.packing_status == 'PACKED' or _delivery_started(db, order):
+        raise DomainError('PRODUCTION_COMPLETE', '仅装袋前可调整文件交付', 409)
+    state = _state(db, order)
+    item = next((row for row in state['checklist']['items'] if row['fileId'] == file_id), None)
+    if not item:
+        raise DomainError('STALE_PRINT_TASK', '文件不属于当前订单版本', 409)
+    if item['openAttemptIds']:
+        raise DomainError('OPEN_ATTEMPT', '请先在打印中心确认本次打印结果', 409)
+    cancel = payload.action == 'CANCEL'
+    if cancel and not item.get('canCancelPrint'):
+        raise DomainError('INVALID_TRANSITION', '仅可取消所有分段均待打印的文件', 409)
+    if not cancel and file_id not in state['cancelled']:
+        raise DomainError('INVALID_TRANSITION', '该文件未取消整份打印', 409)
+    decision = new_id() if cancel else None
+    for task in state['tasks_by_file'][file_id]:
+        settings = dict(task.settings or {})
+        if cancel:
+            settings['fileCancellationId'] = decision
+        else:
+            settings.pop('fileCancellationId', None)
+            if item.get('cancelledAttemptIds'):
+                settings['restoredAttemptIds'] = item['cancelledAttemptIds']
+        task.settings = settings
+        task.status = 'CANCELLED' if cancel else 'PENDING'
+        touch(task)
+    refresh_production(db, order)
+    audit(db, actor, 'production.cancel_file' if cancel else 'production.restore_file',
+          'OrderFile', file_id, payload.reason, {'orderId': order.id, 'taskIds': item['taskIds'],
+          'fileCancellationId': decision or item.get('fileCancellationId'),
+          'restoredAttemptIds': item.get('cancelledAttemptIds', [])})
+    return ok(FilePrintDecisionResult(file_id=file_id, file_cancellation_id=decision, order_version=order.version))
+
+
 @router.get('/admin/packing-tasks', response_model=Envelope[PackingQueueDTO])
 def list_packing_tasks(
     order_id: Annotated[str | None, Query(alias='orderId')] = None,
@@ -1870,7 +1960,8 @@ def pack_order(
             {'currentVersion': order.content_revision},
         )
     cancelled = state['cancelled']
-    if payload.cancelled_attempts != cancelled:
+    if (payload.cancelled_attempts != {k: v for k, v in cancelled.items() if isinstance(v, list)}
+            or payload.cancelled_files != {k: v for k, v in cancelled.items() if isinstance(v, str)}):
         raise DomainError('CANCELLATION_MISMATCH', '请刷新清单，单独确认已取消打印的文件不交付', 409)
     required_ids = [file.id for file in files if file.id not in cancelled]
     if not required_ids:
@@ -1932,7 +2023,8 @@ def pack_order(
     data['checklistVersion'] = order.content_revision
     data['checks'] = [{'fileId': check.file_id, 'confirmed': True} for check in checks]
     data['fileIds'] = required_ids
-    data['cancelledAttempts'] = cancelled
+    data['cancelledAttempts'] = payload.cancelled_attempts
+    data['cancelledFiles'] = payload.cancelled_files
     packing.data = data
     touch(packing)
     order.packing_status = 'PACKED'
@@ -1951,7 +2043,8 @@ def pack_order(
             'orderId': order.id,
             'checklistVersion': order.content_revision,
             'fileIds': required_ids,
-            'cancelledAttempts': cancelled,
+            'cancelledAttempts': payload.cancelled_attempts,
+            'cancelledFiles': payload.cancelled_files,
             'packingTaskId': packing.id,
         },
     )

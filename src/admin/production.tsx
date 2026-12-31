@@ -21,6 +21,8 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
+  CircleMinus,
+  RotateCcw,
   FileText,
   Layers,
   Package,
@@ -1132,6 +1134,7 @@ function ServerQueueState({
 }
 
 function PrintTaskBadge({ task }: { task: PrintTaskView }) {
+  if (task.status === "CANCELLED") return <span className="badge gray">已取消</span>;
   return task.kind === "IDENTIFICATION" && task.status === "PENDING"
     ? <span className="soft-tag">可选打印</span>
     : <Badge status={task.status} />;
@@ -1153,6 +1156,7 @@ const orderPrintStates = [
   ["PENDING", "待打印", "blue"],
   ["PRINTING", "已开印，待完成", "amber"],
   ["COMPLETED", "打印已完成", "green"],
+  ["CANCELLED", "文件已全部取消", "gray"],
 ] as const;
 
 function ServerPrintCenter() {
@@ -1248,7 +1252,7 @@ function ServerPrintCenter() {
       const complete = documentTasks.filter(
         (task) => task.status === "COMPLETED",
       ).length;
-      const total = documentTasks.length;
+      const total = documentTasks.filter((task) => task.status !== "CANCELLED").length;
       const attempted = documentTasks.some(
         (task) => task.status === "ATTEMPTED" || task.openAttemptId,
       );
@@ -1256,11 +1260,13 @@ function ServerPrintCenter() {
         (task) => task.status === "EXCEPTION",
       );
       const progress =
-        complete === total
-          ? "COMPLETED"
-          : sorted[0].actualStartedAt
-            ? "PRINTING"
-            : "PENDING";
+        documentTasks.length && !total
+          ? "CANCELLED"
+          : complete === total
+            ? "COMPLETED"
+            : sorted[0].actualStartedAt
+              ? "PRINTING"
+              : "PENDING";
       return {
         id,
         historical: id === historicalOrderId,
@@ -1282,8 +1288,8 @@ function ServerPrintCenter() {
       .filter((order) => !campus || order.campus?.id === campus)
       .sort(
         (a, b) =>
-          workRank(a.progress === "COMPLETED", a.priority) -
-          workRank(b.progress === "COMPLETED", b.priority),
+          workRank(a.progress === "COMPLETED" || a.progress === "CANCELLED", a.priority) -
+          workRank(b.progress === "COMPLETED" || b.progress === "CANCELLED", b.priority),
       );
   }, [
     campus,
@@ -1333,16 +1339,14 @@ function ServerPrintCenter() {
 
   return (
     <>
-      <PageHeading
-        title="打印中心"
-        description="按订单逐项打印，实际出纸后确认结果。"
-      />
-      <div className="production-stats">
-        {[...orderPrintStates, ["EXCEPTION", "打印异常", "red"] as const].map(
+      <PageHeading title="打印中心" />
+      <div className="production-stats print-status-filters" role="group" aria-label="按打印进度筛选">
+        {[...orderPrintStates.filter(([state]) => state !== "CANCELLED"), ["EXCEPTION", "打印异常", "red"] as const].map(
           ([value, label, color]) => (
-            <div key={value}>
+            <button key={value} type="button" aria-pressed={status === value}
+              aria-label={`筛选${label}`} onClick={() => setStatus(status === value ? "" : value)}>
               <i className={`dot ${color}`} />
-              <span>{label}</span>
+              <span>{value === "PRINTING" ? "打印中" : value === "COMPLETED" ? "已完成" : label}</span>
               <strong>
                 {
                   orders.filter(
@@ -1354,7 +1358,7 @@ function ServerPrintCenter() {
                   ).length
                 }
               </strong>
-            </div>
+            </button>
           ),
         )}
       </div>
@@ -1407,9 +1411,6 @@ function ServerPrintCenter() {
           </Field>
         </div>
       </Panel>
-      <Notice>
-        机器开始打印首份正文时，请回到任务确认开印。打印窗口统一选 1 份，单双面和翻转按任务设置。
-      </Notice>
       <ServerQueueState
         loading={
           queue.loading ||
@@ -1510,7 +1511,7 @@ function ServerPrintCenter() {
                     </div>
                   )}
                   {order.tasks.map((task) => (
-                    <section key={task.id} className="print-task-card">
+                    <section key={task.id} className="print-task-card" data-status={task.status}>
                       <div className="print-task-content">
                         <div className="print-task-top">
                           <strong className="production-file-name">
@@ -1524,7 +1525,7 @@ function ServerPrintCenter() {
                               : "整文件"}{" "}
                             · {taskPaperLabel(task)}
                           </p>
-                          {task.bindingType !== "NONE" && <span>需装订</span>}
+                          {task.status !== "CANCELLED" && task.bindingType !== "NONE" && <span>需装订</span>}
                           {task.openAttemptId && (
                             <span>请先核实本次打印结果</span>
                           )}
@@ -1712,9 +1713,9 @@ function ServerPrintTask() {
   const needsStart = !identification && !task.actualStartedAt;
   const canConfirmStart =
     needsStart && !!task.openAttemptId && task.orderStatus === "PENDING_PRINT";
-  const identificationCanPrint =
-    !identification ||
-    productionStatuses.includes(task.orderStatus);
+  const cancelledFile = !identification && task.status === "CANCELLED";
+  const identificationCanPrint = !cancelledFile &&
+    (!identification || productionStatuses.includes(task.orderStatus));
   const reportIssue = (cause: unknown) => {
     setIssue(errorText(cause));
     if (cause instanceof ApiError && [
@@ -1859,6 +1860,7 @@ function ServerPrintTask() {
       {backLink}
       <div className="production-file-name">
         <PageHeading
+          className="print-detail-heading"
           title={`打印任务 · ${task.pickupCode}`}
           description={fileName}
           action={<div className="print-order-progress">
@@ -1879,18 +1881,90 @@ function ServerPrintTask() {
         </Notice>
       )}
       <div className="print-view-layout print-task-full-width">
-        <Panel title="服务端任务">
+        <Panel title={cancelledFile ? "文件预览" : "打印设置"}>
           <div className="print-settings" aria-label="打印设置">
-            {[
-              `${task.copies} 份`,
-              printSidesLabel(task),
-              task.colorMode === "BW" ? "黑白" : "彩色",
-              `${task.sheetCount} 张纸`,
-              `打印页码 ${task.pageRange || "整文件"}`,
-            ].map((value) => (
-              <span key={value}>{value}</span>
-            ))}
+            <strong>{printSidesLabel(task)}</strong>
+            <strong>{task.colorMode === "BW" ? "黑白" : "彩色"}</strong>
+            <div>
+              <span>{task.copies} 份</span>
+              <span>{task.sheetCount} 张纸</span>
+              <span>{task.pageRange ? `第 ${task.pageRange} 页` : "整文件"}</span>
+            </div>
           </div>
+          <div className="print-pdf-tools">
+            <div className="button-row print-pdf-controls">
+              {!cancelledFile && <a
+                className="btn secondary"
+                href={pdfUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {reprintArtifactId ? "打开补打 PDF" : "打开最终 PDF"}
+              </a>}
+              {!cancelledFile && !task.openAttemptId && !attemptId && (
+                <Button
+                  busy={busy}
+                  disabled={completed || refundLocked || !identificationCanPrint}
+                  onClick={startAttempt}
+                >
+                  记录打印尝试并打开 PDF
+                </Button>
+              )}
+              {(task.canCancelPrint || cancelledFile) && task.active && !refundLocked && task.orderStatus === "PENDING_PRINT" && (
+                <FilePrintDecision orderId={task.orderId} fileId={task.fileId} name={fileName}
+                  version={orderVersion} restore={cancelledFile} reload={reloadTask} inPrintCenter />
+              )}
+              {canConfirmStart && (
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    setStartIssue("");
+                    setStartDialog(true);
+                  }}
+                >
+                  确认已开印
+                </Button>
+              )}
+              {cancelledFile && task.orderStatus === "PENDING_PRINT" && (
+                <Link className="btn" to={`${ADMIN}/packing?order=${encodeURIComponent(task.orderId)}`}>
+                  去装袋核对 <ArrowRight size={16} />
+                </Link>
+              )}
+            </div>
+            {!cancelledFile && !identification && task.actualStartedAt && (
+              <p className="print-pdf-hint">
+                <strong>已开印</strong>{" "}
+                <time dateTime={task.actualStartedAt}>
+                  {new Date(task.actualStartedAt).toLocaleString("zh-CN", {
+                    timeZone: "Asia/Shanghai",
+                  })}
+                </time>
+              </p>
+            )}
+            {!completed && identificationCanPrint && (
+              <p className="muted print-pdf-hint">
+                {canConfirmStart
+                  ? "开始出纸后确认开印，结束后核对结果。"
+                  : task.openAttemptId
+                    ? "打印结束后，请在下方确认本次结果。"
+                    : "打印窗口选 1 份，打印结束后回到本页确认结果。"}
+              </p>
+            )}
+          </div>
+          <DocPreview
+            file={
+              orderFile
+                ? { ...orderFile, name: fileName }
+                : ({
+                    id: task.fileId,
+                    assetId: task.artifactId,
+                    name: fileName,
+                    kind: "DOCUMENT",
+                    pages: task.pages,
+                  } as PrintFile)
+            }
+            pdfUrl={pdfUrl}
+          />
           <details className="print-task-metadata">
             <summary>任务技术信息</summary>
             <dl className="courier-facts print-task-facts">
@@ -1908,71 +1982,6 @@ function ServerPrintTask() {
               </div>
             </dl>
           </details>
-          <DocPreview
-            file={
-              orderFile
-                ? { ...orderFile, name: fileName }
-                : ({
-                    id: task.fileId,
-                    assetId: task.artifactId,
-                    name: fileName,
-                    kind: "DOCUMENT",
-                    pages: task.pages,
-                  } as PrintFile)
-            }
-            pdfUrl={pdfUrl}
-          />
-          <div className="print-pdf-tools">
-            <div className="button-row print-pdf-controls">
-              <a
-                className="btn secondary"
-                href={pdfUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {reprintArtifactId ? "打开补打 PDF" : "打开最终 PDF"}
-              </a>
-              {!task.openAttemptId && !attemptId && (
-                <Button
-                  busy={busy}
-                  disabled={completed || refundLocked || !identificationCanPrint}
-                  onClick={startAttempt}
-                >
-                  记录打印尝试并打开 PDF
-                </Button>
-              )}
-              {canConfirmStart && (
-                <Button
-                  disabled={busy}
-                  onClick={() => {
-                    setStartIssue("");
-                    setStartDialog(true);
-                  }}
-                >
-                  确认已开印
-                </Button>
-              )}
-            </div>
-            {!identification && task.actualStartedAt && (
-              <p className="print-pdf-hint">
-                <strong>已开印</strong>{" "}
-                <time dateTime={task.actualStartedAt}>
-                  {new Date(task.actualStartedAt).toLocaleString("zh-CN", {
-                    timeZone: "Asia/Shanghai",
-                  })}
-                </time>
-              </p>
-            )}
-            {!completed && identificationCanPrint && (
-              <p className="muted print-pdf-hint">
-                {canConfirmStart
-                  ? "确认机器已开始打印正文后，点击「确认已开印」。打印结束后回到本页确认结果。"
-                  : task.openAttemptId
-                    ? "打印结束后，请在下方确认本次结果。"
-                    : "打印前请先记录尝试，打印结束后回到本页确认结果。"}
-              </p>
-            )}
-          </div>
         </Panel>
       </div>
       <Modal
@@ -2030,7 +2039,7 @@ function ServerPrintTask() {
                   ? "实际完成"
                   : value === "FAILED"
                     ? "失败"
-                    : "取消"}
+                    : "取消本次尝试"}
               </Button>
             ))}
           </div>
@@ -2088,61 +2097,67 @@ function ServerPrintTask() {
           )}
         </Panel>
       )}
-      {identificationCanPrint && (
-        <Panel className="reprint-panel" title="实体纸张与补打">
-          <p className="muted">
-            {identification
-              ? "按原识别页整份补打，打印窗口选 1 份。"
-              : "指定纸张补打按服务端页纸映射选择完整实体纸张；双面会自动包含正反面与空白背面，整任务补打不增加费用。"}
-          </p>
-          {!identification && (
-            <div className="button-row">
-              {(["WHOLE", "SHEETS"] as const).map((mode) => (
-                <Button
-                  key={mode}
-                  variant={reprintMode === mode ? "" : "secondary"}
-                  onClick={() => setReprintMode(mode)}
-                >
-                  {mode === "WHOLE" ? "整任务重打" : "指定实体纸张"}
-                </Button>
-              ))}
-            </div>
+      {identificationCanPrint && (!task.openAttemptId || refundLocked) && (
+        <Panel className="reprint-panel" title="补打">
+          {refundLocked ? (
+            <Button variant="secondary" disabled>建立补打并记录尝试</Button>
+          ) : (
+            <>
+              <p className="muted">
+                {identification
+                  ? "按原识别页整份补打，打印窗口选 1 份。"
+                  : "双面按整张纸补打，包含正反面。整任务补打不另收费。"}
+              </p>
+              {!identification && (
+                <div className="button-row">
+                  {(["WHOLE", "SHEETS"] as const).map((mode) => (
+                    <Button
+                      key={mode}
+                      variant={reprintMode === mode ? "" : "secondary"}
+                      onClick={() => setReprintMode(mode)}
+                    >
+                      {mode === "WHOLE" ? "整任务重打" : "指定实体纸张"}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              {!identification && reprintMode === "SHEETS" && (
+                <div className="sheet-selector">
+                  {task.sheetCatalog.map((sheet) => (
+                    <label className="checkbox-label" key={sheet.sheetId}>
+                      <input
+                        type="checkbox"
+                        checked={sheetIds.includes(sheet.sheetId)}
+                        onChange={(event) =>
+                          setSheetIds((current) =>
+                            event.target.checked
+                              ? [...current, sheet.sheetId]
+                              : current.filter((value) => value !== sheet.sheetId),
+                          )
+                        }
+                      />
+                      第 {sheet.copyIndex} 份 · 第 {sheet.sheet} 张 · 正面{" "}
+                      {sheet.frontPage ?? "—"} / 背面{" "}
+                      {sheet.backPage ?? (sheet.blankBack ? "空白" : "—")}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <Field label="补打原因（必填）">
+                <textarea
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                />
+              </Field>
+              <Button
+                busy={busy}
+                disabled={busy || !!attemptId}
+                onClick={submitReprint}
+              >
+                建立补打并记录尝试
+              </Button>
+            </>
           )}
-          {!identification && reprintMode === "SHEETS" && (
-            <div className="sheet-selector">
-              {task.sheetCatalog.map((sheet) => (
-                <label className="checkbox-label" key={sheet.sheetId}>
-                  <input
-                    type="checkbox"
-                    checked={sheetIds.includes(sheet.sheetId)}
-                    onChange={(event) =>
-                      setSheetIds((current) =>
-                        event.target.checked
-                          ? [...current, sheet.sheetId]
-                          : current.filter((value) => value !== sheet.sheetId),
-                      )
-                    }
-                  />
-                  第 {sheet.copyIndex} 份 · 第 {sheet.sheet} 张 · 正面{" "}
-                  {sheet.frontPage ?? "—"} / 背面{" "}
-                  {sheet.backPage ?? (sheet.blankBack ? "空白" : "—")}
-                </label>
-              ))}
-            </div>
-          )}
-          <Field label="补打原因（必填）">
-            <textarea
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </Field>
-          <Button
-            busy={busy}
-            disabled={busy || refundLocked || !!task.openAttemptId}
-            onClick={submitReprint}
-          >
-            建立补打并记录尝试
-          </Button>
         </Panel>
       )}
     </>
@@ -2161,6 +2176,7 @@ const bindingPrintLabels: Record<string, string> = {
   COMPLETED: "打印已完成",
   EXCEPTION: "打印异常",
   VOIDED: "打印任务已作废",
+  CANCELLED: "已取消打印",
 };
 
 function ServerBindingCenter() {
@@ -2218,7 +2234,7 @@ function ServerBindingCenter() {
     <>
       <PageHeading
         title="装订中心"
-        description="按完整册装订，不同文件不合册；全部有效打印完成后才能确认。"
+        description="按文件分别装订。"
         action={
           taskId && (
             <Link className="btn secondary" to={`${ADMIN}/binding`}>
@@ -2259,15 +2275,12 @@ function ServerBindingCenter() {
             order,
           );
           return (
-            <Panel key={task.id}>
+            <Panel key={task.id} className="binding-work">
               <div className="print-task-top binding-task-top">
                 <OrderPickupCode
                   pickup={adminPickupOf(task)}
                   href={`${ADMIN}/orders/${task.orderId}`}
                 />
-                <strong className="production-file-name">
-                  {task.fileName?.trim() || "文件名未记录"}
-                </strong>
                 <CampusTag campus={taskCampus} />
                 <PickupMethodTag pickup={order?.fulfillmentMethod === "PICKUP" || ["READY_FOR_PICKUP", "PICKED_UP"].includes(task.orderStatus)} />
                 <Badge
@@ -2279,6 +2292,9 @@ function ServerBindingCenter() {
                         : "BLOCKED"
                   }
                 />
+                <strong className="production-file-name">
+                  {task.fileName?.trim() || "文件名未记录"}
+                </strong>
               </div>
               <div className="binding-task-body">
                 {task.bindingType === "PAPERCLIP" ? (
@@ -2289,21 +2305,16 @@ function ServerBindingCenter() {
                     label={
                       task.bindingType === "CORNER" ? "左上角单钉" : "左侧双钉"
                     }
-                    selected
+                    selected={false}
                   />
                 )}
                 <div>
                   {!task.readOnly && <ProductionFileCounts file={file} />}
-                  <p>
-                    {bindingPrintLabels[task.printStatus] || "打印尚未完成"}
-                  </p>
-                  <small className="muted">
-                    {task.readOnly
-                      ? "该任务已退出当前装订队列。"
-                      : task.bindingType === "PAPERCLIP"
-                        ? "按原页序整理，每份使用图示枚数。"
-                        : "同文件各分段份数必须一致，且须符合每册张数上限。"}
-                  </small>
+                  {task.readOnly ? (
+                    <p>已退出装订队列</p>
+                  ) : task.printStatus === "COMPLETED" && task.status !== "COMPLETED" && (
+                    <p>{task.bindingType === "PAPERCLIP" ? "按原页序整理，每份使用图示枚数。" : "请核对页序与册数"}</p>
+                  )}
                 </div>
                 <Button
                   busy={busyId === task.id}
@@ -2314,7 +2325,10 @@ function ServerBindingCenter() {
                   }
                   onClick={() => complete(task)}
                 >
-                  已整理且装订完成
+                  {task.status === "COMPLETED" ? "已装订"
+                    : task.readOnly ? "仅查看"
+                    : task.printStatus === "COMPLETED" ? "确认装订完成"
+                    : bindingPrintLabels[task.printStatus] || "等待打印"}
                 </Button>
               </div>
             </Panel>
@@ -2331,6 +2345,68 @@ export function PackingCenter() {
   return DEMO ? DemoPackingCenter() : <ServerPackingCenter />;
 }
 
+function FilePrintDecision({ orderId, fileId, name, version, restore = false, reload, inPrintCenter = false }: {
+  inPrintCenter?: boolean;
+  orderId: string;
+  fileId: string;
+  name: string;
+  version: number;
+  restore?: boolean;
+  reload: () => void;
+}) {
+  const { refresh } = useStore();
+  const [openedAt, setOpenedAt] = useState<number | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [issue, setIssue] = useState("");
+  const label = restore ? "恢复打印" : "取消打印";
+  const submit = async () => {
+    if (busy || !reason.trim() || openedAt === null) return;
+    setBusy(true);
+    setIssue("");
+    try {
+      await growthRequest(
+        `/admin/orders/${encodeURIComponent(orderId)}/files/${encodeURIComponent(fileId)}/print-decision`,
+        { method: "POST", body: {
+          action: restore ? "RESTORE" : "CANCEL", reason: reason.trim(), expectedVersion: openedAt,
+        } },
+      );
+      setOpenedAt(null);
+      reload();
+      void refresh();
+    } catch (cause) {
+      setIssue(errorText(cause));
+      if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT") reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Button className={`file-decision ${restore ? "restore" : "cancel"}`} variant="secondary"
+        onClick={() => { setOpenedAt(version); setReason(""); setIssue(""); }}>
+        {restore ? <RotateCcw size={16} aria-hidden /> : <CircleMinus size={16} aria-hidden />}
+        {inPrintCenter && !restore ? "取消该文件打印" : label}
+      </Button>
+      {openedAt !== null && (
+        <Modal className="file-decision-dialog" title={label} onClose={() => !busy && setOpenedAt(null)}>
+          <strong>{name}</strong>
+          <p>{restore ? "整份文件将重新进入打印队列。" : "整份文件将不再打印、装订和交付。退款需单独处理。"}</p>
+          <Field label={restore ? "恢复原因" : "取消原因"}>
+            <input value={reason} maxLength={1000} disabled={busy}
+              onChange={(event) => setReason(event.target.value)} />
+          </Field>
+          {issue && <Notice type="error" reveal>{issue}</Notice>}
+          <footer className="button-row">
+            <Button variant="secondary" disabled={busy} onClick={() => setOpenedAt(null)}>返回</Button>
+            <Button busy={busy} disabled={busy || !reason.trim()} onClick={submit}>确认{label}</Button>
+          </footer>
+        </Modal>
+      )}
+    </>
+  );
+}
+
 function ServerPackingCenter() {
   const { refresh, data, resources } = useStore();
   const [params] = useSearchParams();
@@ -2344,8 +2420,8 @@ function ServerPackingCenter() {
   >({});
   const [busyId, setBusyId] = useState("");
   const [issue, setIssue] = useState("");
-  const [omissions, setOmissions] = useState<Record<string, string[]>>({});
-  const pack = async (task: PackingTaskView, selected: string[], cancelled: Record<string, string[]>) => {
+  const [omissions, setOmissions] = useState<Record<string, string[] | string>>({});
+  const pack = async (task: PackingTaskView, selected: string[], cancelled: Record<string, string[] | string>) => {
     setBusyId(task.id);
     setIssue("");
     try {
@@ -2393,7 +2469,6 @@ function ServerPackingCenter() {
     <>
       <PageHeading
         title="装袋中心"
-        description="打印与装订完成后，逐项核对资料并确认装袋。"
         action={orderId && (
           <Link className="btn secondary packing-all" to={`${ADMIN}/packing`}>
             查看全部装袋任务
@@ -2429,13 +2504,18 @@ function ServerPackingCenter() {
           const packed = task.status === "PACKED";
           const blocked = blockers.length > 0;
           const blockedFiles = new Set(blockers.map((blocker) => blocker.fileId));
-          const cancelled = items.filter((item) => item.cancelledAttemptIds?.length);
-          const required = items.filter((item) => !item.cancelledAttemptIds?.length);
+          const cancelled = items.filter((item) => item.fileCancellationId || item.cancelledAttemptIds?.length);
+          const required = items.filter((item) => !item.fileCancellationId && !item.cancelledAttemptIds?.length);
           // A new print attempt invalidates any earlier manual confirmation.
-          const confirmed = Object.fromEntries(cancelled
-            .filter(({ fileId, cancelledAttemptIds }) =>
-              JSON.stringify(omissions[fileId]) === JSON.stringify(cancelledAttemptIds))
-            .map(({ fileId, cancelledAttemptIds }) => [fileId, cancelledAttemptIds!]));
+          const confirmed: Record<string, string[] | string> = {};
+          for (const item of cancelled) {
+            const evidence = item.fileCancellationId || item.cancelledAttemptIds;
+            if (evidence && JSON.stringify(omissions[item.fileId]) === JSON.stringify(evidence))
+              confirmed[item.fileId] = evidence;
+          }
+          const visibleBlockers = blockers.filter((blocker) =>
+            !["PRINT_INCOMPLETE", "BINDING_INCOMPLETE"].includes(blocker.code) ||
+            !required.some((item) => item.fileId === blocker.fileId && item.canCancelPrint));
           const selectable = new Set(
             required
               .filter((item) =>
@@ -2490,36 +2570,43 @@ function ServerPackingCenter() {
               />
               <div className="packing-checks">
                 {required.map((item, index) => (
-                  <label className="packing-check" key={item.fileId}>
-                    <input
-                      type="checkbox"
-                      disabled={packed || !selectable.has(item.fileId)}
-                      checked={packed || selected.has(item.fileId)}
-                      onChange={(event) => {
-                        if (event.currentTarget.checked) selected.add(item.fileId);
-                        else selected.delete(item.fileId);
-                        setSelection([...selected]);
-                      }}
-                    />
-                    <div>
-                      <b>{item.name?.trim() || `文件 ${index + 1}`}</b>
-                      <ProductionFileCounts
-                        file={order?.files?.find((file) => file.id === item.fileId)}
-                        kind={item.kind}
+                  <div className="packing-file" key={item.fileId}>
+                    <label className="packing-check">
+                      <input
+                        type="checkbox"
+                        disabled={packed || !selectable.has(item.fileId)}
+                        checked={packed || selected.has(item.fileId)}
+                        onChange={(event) => {
+                          if (event.currentTarget.checked) selected.add(item.fileId);
+                          else selected.delete(item.fileId);
+                          setSelection([...selected]);
+                        }}
                       />
-                      <small>
-                        {item.printStatus === "COMPLETED" ? "打印已完成" : "等待打印"} ·{" "}
-                        {item.bindingStatus === "NOT_REQUIRED"
-                          ? "无需装订"
-                          : item.bindingStatus === "COMPLETED"
-                            ? "装订已完成"
-                            : "等待装订"}
-                      </small>
-                    </div>
-                  </label>
+                      <div>
+                        <b>{item.name?.trim() || `文件 ${index + 1}`}</b>
+                        <ProductionFileCounts
+                          file={order?.files?.find((file) => file.id === item.fileId)}
+                          kind={item.kind}
+                        />
+                        <small>
+                          {item.openAttemptIds?.length ? "待确认打印结果" : bindingPrintLabels[item.printStatus] || "等待打印"} ·{" "}
+                          {item.bindingStatus === "NOT_REQUIRED"
+                            ? "无需装订"
+                            : item.bindingStatus === "COMPLETED"
+                              ? "装订已完成"
+                              : "等待装订"}
+                        </small>
+                      </div>
+                    </label>
+                    {!packed && item.canCancelPrint && task.orderVersion != null && (
+                      <FilePrintDecision orderId={task.orderId} fileId={item.fileId}
+                        name={item.name || `文件 ${index + 1}`} version={task.orderVersion} reload={queue.reload} />
+                    )}
+                  </div>
                 ))}
               </div>
-              {cancelled.map(({ fileId, name, cancelledAttemptIds }) => (
+              {!!cancelled.length && <h3 className="packing-omissions-heading">不交付 · {cancelled.length} 个文件</h3>}
+              {cancelled.map(({ fileId, name, cancelledAttemptIds, fileCancellationId }) => (
                 <div key={fileId} className="packing-omission">
                   <b>{name || "已取消的文件"}</b>
                   {packed ? <small>已取消打印 · 不交付</small> : (
@@ -2530,32 +2617,36 @@ function ServerPackingCenter() {
                         checked={!!confirmed[fileId]}
                         disabled={busyId === task.id}
                         onChange={(event) => {
-                          const ids = event.currentTarget.checked ? cancelledAttemptIds! : [];
+                          const ids = event.currentTarget.checked ? (fileCancellationId || cancelledAttemptIds!) : [];
                           setOmissions((prev) => ({ ...prev, [fileId]: ids }));
                         }}
                       />
                       已取消打印，确认不交付
                     </label>
                   )}
+                  {!packed && task.orderVersion != null && (
+                    <FilePrintDecision orderId={task.orderId} fileId={fileId} name={name}
+                      version={task.orderVersion} restore reload={queue.reload} />
+                  )}
                 </div>
               ))}
-              {blocked && (
+              {visibleBlockers.length > 0 && (
                 <Notice type="warning">
-                  {task.checklist.blockers.map((blocker) => (
+                  {visibleBlockers.map((blocker) => (
                     <p key={`${blocker.code}-${blocker.taskId || blocker.fileId || ""}`}>
                       {blocker.message}
                     </p>
                   ))}
                 </Notice>
               )}
-              <Button
+              {!packed && <Button
                 className="full"
                 busy={busyId === task.id}
                 disabled={!ready || !allChecked}
                 onClick={() => pack(task, [...selected], confirmed)}
               >
                 确认资料齐全并已装袋
-              </Button>
+              </Button>}
             </Panel>
           );
         })}

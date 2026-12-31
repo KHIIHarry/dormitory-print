@@ -8523,13 +8523,38 @@ button.session-action svg { stroke-width: 1.7; }
 @keyframes request-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .request-progress > span { animation: none; } }
 .segment-editor + .field, .btn.dashed + .field { margin-top: 18px; }
-.print-settings { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 22px; }
-.print-settings span { padding: 8px 12px; border-radius: 9px; line-height: 1.5; background: #f9eee6; color: #975f40; }
-.print-settings span:nth-child(2) { background: #edf3f8; color: #4b6d82; }
-.print-settings span:nth-child(3) { background: #f0edf8; color: #6d5c91; }
-.print-settings span:nth-child(4) { background: #edf5ed; color: #557658; }
-.print-settings span:nth-child(5) { background: #faf2df; color: #806b38; }
-.print-task-metadata { border-top: 1px solid var(--line); margin-bottom: 12px; }
+.print-settings {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+  font-size: 14px;
+  color: #68594e;
+  overflow-wrap: anywhere;
+}
+.print-settings strong {
+  font-size: 16px;
+  font-weight: 600;
+  color: #804321;
+  background: var(--paper, #f9f2ed);
+  padding: 7px 12px;
+  border-radius: 9px;
+}
+.print-settings > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+}
+@media (max-width: 540px) {
+  .print-settings > div { flex-basis: 100%; }
+}
+.print-settings span + span {
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+.print-task-metadata { border-top: 1px solid var(--line); font-size: 13px; }
 .print-task-metadata summary { min-height: 44px; padding: 11px 0; cursor: pointer; color: var(--muted); }
 .print-task-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px 24px; margin: 0 0 12px; }
 .print-task-facts > div { min-width: 0; }

@@ -615,8 +615,10 @@ def order_view(db,order,actor):
     from .production import packed_omissions, packing_status_for_order_view
     omitted = packed_omissions(order)
     for item in files:
-        if item['id'] in omitted:
+        if item['id'] in omitted or (item['taskResults'] and set(item['taskResults'].values()) == {'CANCELLED'}):
             item.update(printStatus='CANCELLED', bindingStatus='NOT_REQUIRED')
+        elif item['printStatus'] != 'COMPLETED' and item['bindingType'] != 'NONE':
+            item['bindingStatus'] = 'WAITING_PRINT'
     return {'id':order.id,'pickupCode':order.pickup_code,'version':order.version,'contentRevision':order.content_revision,
         'identificationProgress':identification_progress(db, order),
         'status':order.status,'nickname':order.nickname,'phone':order.phone,'locationId':order.location_id,

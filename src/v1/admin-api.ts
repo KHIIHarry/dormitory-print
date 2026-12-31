@@ -482,6 +482,8 @@ export type PrintTaskView = {
   colorMode: string;
   pageRange: string;
   flip: string;
+  canCancelPrint?: boolean;
+  fileCancellationId?: string | null;
   openAttemptId: string | null;
   lastAttempt: PrintAttemptView | null;
   attempts?: PrintAttemptView[];
@@ -529,10 +531,13 @@ export type CheckListItemView = {
   taskIds: string[];
   openAttemptIds: string[];
   cancelledAttemptIds?: string[];
+  canCancelPrint?: boolean;
+  fileCancellationId?: string | null;
   complete: boolean;
 };
 
 export type PackingTaskView = {
+  orderVersion?: number;
   adminPickup?: AdminOrderPickup | null;
   id: string;
   orderId: string;
@@ -589,10 +594,12 @@ export function packPayload(
   packing: PackingTaskView,
   orderVersion: number,
   confirmedFileIds: string[],
-  cancelledAttempts: Record<string, string[]> = {},
+  confirmed: Record<string, string[] | string> = {},
 ) {
+  const cancelledAttempts = Object.fromEntries(Object.entries(confirmed).filter(([, value]) => Array.isArray(value)));
+  const cancelledFiles = Object.fromEntries(Object.entries(confirmed).filter(([, value]) => typeof value === "string"));
   const required = packing.checklist.items
-    .filter((item) => !item.cancelledAttemptIds?.length)
+    .filter((item) => !item.cancelledAttemptIds?.length && !item.fileCancellationId)
     .map((item) => item.fileId);
   const sent = new Set(confirmedFileIds);
   if (required.some((fileId) => !sent.has(fileId)))
@@ -604,6 +611,7 @@ export function packPayload(
     checklistVersion: packing.checklistVersion,
     checks: required.map((fileId) => ({ fileId, confirmed: true })),
     ...(Object.keys(cancelledAttempts).length ? { cancelledAttempts } : {}),
+    ...(Object.keys(cancelledFiles).length ? { cancelledFiles } : {}),
   };
 }
 

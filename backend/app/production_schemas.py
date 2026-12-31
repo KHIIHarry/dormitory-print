@@ -15,7 +15,7 @@ from pydantic import AliasChoices, Field, field_validator, model_validator
 
 from app.core import AdminOrderPickup, DTO
 
-TASK_STATUSES = ('PENDING', 'ATTEMPTED', 'COMPLETED', 'EXCEPTION', 'VOIDED')
+TASK_STATUSES = ('PENDING', 'ATTEMPTED', 'COMPLETED', 'EXCEPTION', 'VOIDED', 'CANCELLED')
 PRODUCTION_STATUSES = ('PENDING_PRINT', 'READY_FOR_DELIVERY', 'READY_FOR_PICKUP')
 OPEN_TASK_STATUSES = ('PENDING', 'ATTEMPTED', 'EXCEPTION')
 BINDING_STATUSES = ('NOT_REQUIRED', 'WAITING_PRINT', 'READY', 'COMPLETED')
@@ -235,13 +235,15 @@ def aggregate_file_print_status(statuses: list[str]) -> str:
         return 'ATTEMPTED'
     if 'EXCEPTION' in statuses:
         return 'EXCEPTION'
+    if all(status == 'CANCELLED' for status in statuses):
+        return 'CANCELLED'
     if 'VOIDED' in statuses and all(status == 'VOIDED' for status in statuses):
         return 'VOIDED'
     return 'PENDING'
 
 
 def binding_status_for(*, has_binding: bool, print_status: str, current: str | None) -> str:
-    if not has_binding:
+    if not has_binding or print_status == 'CANCELLED':
         return 'NOT_REQUIRED'
     if print_status == 'COMPLETED':
         return 'COMPLETED' if current == 'COMPLETED' else 'READY'
@@ -374,6 +376,23 @@ class BindingCompleteInput(DTO):
     expected_version: int
 
 
+class FilePrintDecision(DTO):
+    expected_version: int
+    action: Literal['CANCEL', 'RESTORE']
+    reason: str = Field(max_length=1000)
+
+    @field_validator('reason')
+    @classmethod
+    def _reason(cls, value: str) -> str:
+        return _clean_reason(value)
+
+
+class FilePrintDecisionResult(DTO):
+    file_id: str
+    file_cancellation_id: str | None
+    order_version: int
+
+
 class PackCheck(DTO):
     file_id: str = Field(min_length=1)
     confirmed: bool
@@ -383,6 +402,7 @@ class PackInput(DTO):
     expected_version: int
     checklist_version: int
     checks: list[PackCheck] = Field(min_length=1, max_length=500)
+    cancelled_files: dict[str, str] = Field(default_factory=dict, max_length=500)
     cancelled_attempts: dict[str, list[str]] = Field(default_factory=dict, max_length=500)
 
 
@@ -449,6 +469,8 @@ class ReprintRecordDTO(DTO):
 
 
 class PrintTaskDTO(DTO):
+    can_cancel_print: bool = False
+    file_cancellation_id: str | None = None
     id: str
     order_id: str
     order_priority: bool = False
@@ -548,6 +570,8 @@ class ChecklistItemDTO(DTO):
     binding_status: str = 'NOT_REQUIRED'
     task_ids: list[str] = Field(default_factory=list)
     open_attempt_ids: list[str] = Field(default_factory=list)
+    can_cancel_print: bool = False
+    file_cancellation_id: str | None = None
     cancelled_attempt_ids: list[str] = Field(default_factory=list)
     complete: bool = False
 
@@ -568,6 +592,7 @@ class ProductionChecklistDTO(DTO):
 
 
 class PackingTaskDTO(DTO):
+    order_version: int
     id: str
     order_id: str
     order_priority: bool = False

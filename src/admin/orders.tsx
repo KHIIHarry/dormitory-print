@@ -757,10 +757,12 @@ export function AdminOrderDetail() {
       <div className="admin-detail-banner">
         {isPickup && <span className="badge purple">自取</span>}
         <Badge status={orderBadgeStatus(order)} />
-        <span>
-          打印 {order.files.filter((f) => f.printStatus === "COMPLETED").length}
-          /{order.files.filter((f) => f.printStatus !== "CANCELLED").length}
-        </span>
+        {order.files.some((f) => f.printStatus !== "CANCELLED") && (
+          <span>
+            打印 {order.files.filter((f) => f.printStatus === "COMPLETED").length}
+            /{order.files.filter((f) => f.printStatus !== "CANCELLED").length}
+          </span>
+        )}
         {order.packingStatus === "PACKED" && <span>已装袋</span>}
         {order.note && <b>内部备注：{order.note}</b>}
       </div>

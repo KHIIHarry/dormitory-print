@@ -1344,6 +1344,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/orders/{order_id}/files/{file_id}/print-decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide File Print */
+        post: operations["decide_file_print_api_v1_admin_orders__order_id__files__file_id__print_decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/orders/{order_id}/guest-access": {
         parameters: {
             query?: never;
@@ -5796,6 +5813,11 @@ export interface components {
              * @default NONE
              */
             bindingType: string;
+            /**
+             * Cancancelprint
+             * @default false
+             */
+            canCancelPrint: boolean;
             /** Cancelledattemptids */
             cancelledAttemptIds?: string[];
             /**
@@ -5803,6 +5825,8 @@ export interface components {
              * @default false
              */
             complete: boolean;
+            /** Filecancellationid */
+            fileCancellationId?: string | null;
             /** Fileid */
             fileId: string;
             /**
@@ -7120,6 +7144,12 @@ export interface components {
             /** Requestid */
             requestId: string;
         };
+        /** Envelope[FilePrintDecisionResult] */
+        Envelope_FilePrintDecisionResult_: {
+            data: components["schemas"]["FilePrintDecisionResult"];
+            /** Requestid */
+            requestId: string;
+        };
         /** Envelope[FinanceSummary] */
         Envelope_FinanceSummary_: {
             data: components["schemas"]["FinanceSummary"];
@@ -7737,6 +7767,27 @@ export interface components {
              * @default false
              */
             truncated: boolean;
+        };
+        /** FilePrintDecision */
+        FilePrintDecision: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "CANCEL" | "RESTORE";
+            /** Expectedversion */
+            expectedVersion: number;
+            /** Reason */
+            reason: string;
+        };
+        /** FilePrintDecisionResult */
+        FilePrintDecisionResult: {
+            /** Filecancellationid */
+            fileCancellationId: string | null;
+            /** Fileid */
+            fileId: string;
+            /** Orderversion */
+            orderVersion: number;
         };
         /** FileView */
         FileView: {
@@ -8876,6 +8927,10 @@ export interface components {
             cancelledAttempts?: {
                 [key: string]: string[];
             };
+            /** Cancelledfiles */
+            cancelledFiles?: {
+                [key: string]: string;
+            };
             /** Checklistversion */
             checklistVersion: number;
             /** Checks */
@@ -8928,6 +8983,8 @@ export interface components {
              * @default
              */
             orderStatus: string;
+            /** Orderversion */
+            orderVersion: number;
             /**
              * Pickupcode
              * @default
@@ -9583,6 +9640,11 @@ export interface components {
              */
             bindingType: string;
             /**
+             * Cancancelprint
+             * @default false
+             */
+            canCancelPrint: boolean;
+            /**
              * Colormode
              * @default BW
              */
@@ -9592,6 +9654,8 @@ export interface components {
              * @default 1
              */
             copies: number;
+            /** Filecancellationid */
+            fileCancellationId?: string | null;
             /** Fileid */
             fileId: string;
             /**
@@ -16817,6 +16881,67 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_OrderView_"];
+                };
+            };
+            /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description 未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    decide_file_print_api_v1_admin_orders__order_id__files__file_id__print_decision_post: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。 */
+                "Idempotency-Key": string;
+                /** @description 必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。 */
+                "X-CSRF-Token": string;
+                /** @description 浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。 */
+                Origin?: string;
+            };
+            path: {
+                order_id: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilePrintDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_FilePrintDecisionResult_"];
                 };
             };
             /** @description 事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。 */

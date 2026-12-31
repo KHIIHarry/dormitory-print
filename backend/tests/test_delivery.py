@@ -1858,7 +1858,7 @@ def test_courier_identity_tracks_current_owner_without_customer_data(
     check(True)
 
 
-@pytest.mark.parametrize('cancelled_file', [False, True])
+@pytest.mark.parametrize('cancelled_file', [None, 'attempt', 'file'])
 def test_approved_partial_refund_allows_pack_and_dispatch_before_cash_record(
         db, api, client, act_as, staff_factory, cancelled_file):
     from app.after_sales import CaseInput, ReviewInput, RefundInput, create_case, review_case, record_refund
@@ -1878,6 +1878,7 @@ def test_approved_partial_refund_allows_pack_and_dispatch_before_cash_record(
     file = db.scalar(select(OrderFile).where(OrderFile.order_id == order.id))
 
     omissions = {}
+    decisions = {}
     if cancelled_file:
         from app.models import BindingTask, PrintAttempt
 
@@ -1890,21 +1891,30 @@ def test_approved_partial_refund_allows_pack_and_dispatch_before_cash_record(
         task = PrintTask(order_id=order.id, file_id=skipped.id, artifact_id=original.artifact_id)
         db.add_all([task, BindingTask(order_id=order.id, file_id=skipped.id)])
         db.flush()
-        attempt = PrintAttempt(task_id=task.id, artifact_id=task.artifact_id, staff_id=staff.id,
-                               outcome='CANCELLED', reason='该文件取消交付', completed_at=utcnow())
-        db.add(attempt)
-        db.commit()
-        # Existing cancelled attempts predate the new packing projection.
-        queue = client.get('/api/v1/admin/packing-tasks', params={'orderId': order.id}).json()['data']
-        items = queue['tasks'][0]['checklist']['items']
-        omissions = {row['fileId']: row['cancelledAttemptIds'] for row in items if row['cancelledAttemptIds']}
-        assert omissions == {skipped.id: [attempt.id]}
+        if cancelled_file == 'file':
+            db.commit()
+            response = api(client, f'/admin/orders/{order.id}/files/{skipped.id}/print-decision', {
+                'expectedVersion': order.version, 'action': 'CANCEL', 'reason': '客户确认不交付'})
+            assert response.status_code == 200, response.text
+            decisions[skipped.id] = response.json()['data']['fileCancellationId']
+            db.refresh(order)
+        else:
+            attempt = PrintAttempt(task_id=task.id, artifact_id=task.artifact_id, staff_id=staff.id,
+                                   outcome='CANCELLED', reason='该文件取消交付', completed_at=utcnow())
+            db.add(attempt)
+            db.commit()
+            # Existing cancelled attempts predate the new packing projection.
+            queue = client.get('/api/v1/admin/packing-tasks', params={'orderId': order.id}).json()['data']
+            items = queue['tasks'][0]['checklist']['items']
+            omissions = {row['fileId']: row['cancelledAttemptIds'] for row in items if row['cancelledAttemptIds']}
+            assert omissions == {skipped.id: [attempt.id]}
 
     def pack():
         db.refresh(order)
         return api(client, f'/admin/orders/{order.id}/pack', {
             'expectedVersion': order.version, 'checklistVersion': order.content_revision,
             'checks': [{'fileId': file.id, 'confirmed': True}], 'cancelledAttempts': omissions,
+            'cancelledFiles': decisions,
         })
 
     case = create_case(db, admin, order, CaseInput(

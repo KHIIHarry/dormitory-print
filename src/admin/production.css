@@ -33,8 +33,13 @@
 }
 
 @media (max-width: 540px) {
-  .print-queue-filters > .field,
-  .print-queue-filters > select.campus-filter { flex: 1 1 100%; width: 100%; }
+  .filter-row.print-queue-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .print-queue-filters > :is(.search-input, select.campus-filter) { grid-column: 1 / -1; width: 100%; }
+  .print-queue-filters > .field select { padding-inline: 8px; text-overflow: ellipsis; }
   .print-queue-filters input, .print-queue-filters select { font-size: 16px; }
 }
 
@@ -88,11 +93,161 @@
 .packing-omission .packing-check {
   align-items: center;
   padding: 7px 0;
-  margin-bottom: -6px;
+  margin-bottom: 0;
   color: #88431e;
   cursor: pointer;
 }
 .packing-omission input {
   flex: none;
   margin: 0;
+}
+
+.packing-file,
+.packing-omission {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.packing-file > .packing-check,
+.packing-omission > .packing-check {
+  flex: 1 1 176px;
+  min-width: 0;
+}
+.packing-omission > b {
+  width: 100%;
+}
+.file-decision.btn {
+  min-height: 44px;
+  padding-inline: 14px;
+  gap: 7px;
+  font-size: 14px;
+}
+.file-decision-dialog > strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.file-decision-dialog p {
+  font-size: 14px;
+  color: #685649;
+  margin: 8px 0 18px;
+}
+.file-decision-dialog .field input {
+  font-size: 16px;
+  min-height: 44px;
+}
+.modal.file-decision-dialog footer .btn {
+  font-size: 14px;
+  letter-spacing: normal;
+}
+.file-decision-dialog .btn,
+.file-decision-dialog .icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.file-decision-dialog footer {
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.print-status-filters button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  min-height: 48px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: #615246;
+  font-size: 14px;
+  cursor: pointer;
+}
+.print-status-filters button[aria-pressed=true] {
+  background: #f9f2ed;
+  border-color: var(--primary);
+  color: #804321;
+}
+.print-status-filters button:hover { border-color: var(--primary); }
+.print-status-filters button strong { font-size: 19px; font-variant-numeric: tabular-nums; }
+.print-orders .print-task-content strong,
+.binding-work .production-file-name,
+.packing-card .packing-check b {
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 600;
+}
+.print-orders .print-order-tasks .print-task-details > p { color: #68594e; }
+.print-orders [data-status="CANCELLED"] .print-task-content strong { color: #786f68; font-weight: 400; }
+.print-orders .print-order-progress .soft-tag,
+.binding-work .binding-task-top .campus-inline,
+.binding-work .binding-task-top .badge { font-size: 12px; }
+.admin-content .print-detail-heading p {
+  font-size: 15px;
+  line-height: 1.5;
+  color: #68594e;
+}
+.print-detail-heading .print-order-progress { padding: 0; }
+.admin-content .print-task-back-link { font-size: 13px; }
+.binding-work .binding-task-top > span.campus-inline:not(.badge):not(.soft-tag) { font-size: 12px; color: #68594e; }
+.print-task-full-width .print-pdf-tools { margin-bottom: 16px; }
+.print-pdf-controls .file-decision.cancel { margin-left: auto; }
+.file-decision.cancel.btn { color: #914328; border-color: #e7cdbd; }
+.file-decision.restore.btn { color: #69472f; }
+.file-decision.btn svg { flex: none; }
+.print-result-panel .btn,
+.reprint-panel .btn,
+.packing-card .btn,
+.binding-work .binding-task-body > .btn {
+  min-height: 44px;
+  letter-spacing: normal;
+  font-size: 14px;
+}
+.print-result-panel textarea,
+.reprint-panel textarea { font-size: 16px; }
+.binding-work .binding-task-top { flex-wrap: wrap; gap: 6px 12px; }
+.binding-work .production-file-name { flex-basis: 100%; }
+.binding-work .binding-card { cursor: default; background: #faf8f6; border-color: transparent; }
+.binding-work .binding-card > strong { font-size: 13px; }
+.binding-work .binding-task-body p { margin: 4px 0; color: #68594e; font-size: 13px; }
+.binding-work .binding-task-body > .btn:disabled,
+.packing-card > .full:disabled {
+  background: #f4f2f0;
+  color: #74685e;
+  border-color: transparent;
+  opacity: 1;
+}
+.packing-grid { align-items: start; }
+.packing-card .packing-checks { min-height: 0; margin: 0 0 12px; }
+.packing-card .packing-file + .packing-file { border-top: 1px solid var(--line); }
+.packing-card .packing-file > .packing-check { flex-basis: 235px; }
+.packing-card .packing-checklist-toolbar p,
+.packing-card .packing-check small { font-size: 13px; }
+.packing-card .packing-file:has(.file-decision) { padding-block: 8px; }
+.packing-card .packing-file:has(.file-decision) .packing-check { padding-block: 6px; }
+.packing-card .packing-file:has(.file-decision) small { color: #914328; }
+.packing-card .file-decision { margin-left: auto; }
+.packing-omissions-heading {
+  margin: 4px 0 10px;
+  padding-top: 14px;
+  border-top: 1px dashed #d8c6b9;
+  color: #68594e;
+  font-size: 14px;
+  font-weight: 600;
+}
+.packing-card .packing-omission { margin-bottom: 14px; }
+@media (max-width: 540px) {
+  .production-stats.print-status-filters { gap: 8px; margin-bottom: 12px; }
+  .print-status-filters button { padding: 7px 10px; font-size: 13px; }
+  .print-orders .print-order-progress { padding-left: 0; }
+  .print-pdf-controls .btn { flex: 1 1 auto; margin: 0; }
+  .print-pdf-controls .file-decision.cancel { flex-basis: 100%; }
+  .print-result-panel .button-row .btn, .reprint-panel .button-row .btn {
+    flex: 1 1 auto;
+    font-size: 14px;
+  }
+  .binding-work .binding-task-body { gap: 12px; }
+  .binding-work .binding-task-body > .binding-card { width: 94px; padding-inline: 5px; }
+  .packing-card .file-decision { flex: 1 1 100%; }
 }

@@ -812,10 +812,10 @@ def _order_blockers(db, order: Order, assignment: DeliveryAssignment | None = No
                                                            PrintTask.active.is_(True),
                                                            PrintTask.file_id.is_not(None))))
     excluded = set()
-    recorded = (packing.data or {}).get('cancelledAttempts') if packing else None
+    from .production import cancelled_files, recorded_cancellations
+    recorded = recorded_cancellations(packing) if packing else None
     if recorded and packing.status == 'PACKED' and packing.manifest_revision == order.content_revision:
-        from .production import cancelled_files
-        # Starting a batch must recheck the exact attempts confirmed by the packer.
+        # Recheck both whole-file decisions and legacy attempts confirmed by the packer.
         current = cancelled_files(db, active_tasks)
         excluded = {key for key, ids in recorded.items() if ids and current.get(key) == ids}
         if len(excluded) != len(recorded):

@@ -642,6 +642,7 @@ function OrderDetailContent() {
   const statusHeading = {
     PENDING_CONFIRMATION: "等待管理员确认付款",
     PENDING_PRINT: "资料等待打印",
+    FILES_CANCELLED: "全部文件已取消打印",
     PRINTING: "正在打印你的资料",
     READY_FOR_BINDING: "资料已打印，等待装订",
     READY: "资料已打印，等待装袋",

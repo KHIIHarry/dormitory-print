@@ -3450,3 +3450,140 @@ def test_unpack_rechecks_cancelled_files_and_new_attempt_invalidates_consent(db)
     assert error.value.code == 'CANCELLATION_MISMATCH'
     _attempt_and_complete(db, seed, task)
     assert len(_pack(db, seed)['checkedFileIds']) == 2
+
+
+def test_cancel_two_unprinted_files_with_stale_binding_then_pack(db, admin_client, api):
+    from app.delivery import _order_blockers
+    seed = _seed(db, file_count=3, binding='CORNER')
+    _attempt_and_complete(db, seed)
+    order = _fresh(db, seed.order)
+    keep, *omit = seed.files
+    production.complete_binding(keep.id, BindingCompleteInput(expectedVersion=order.version),
+                                db=db, actor=seed.actor)
+    # Reproduce legacy queue inconsistency and missing cancellation attempts.
+    for file in omit:
+        db.scalar(select(BindingTask).where(BindingTask.file_id == file.id)).status = 'COMPLETED'
+    _fresh(db, order)
+
+    def queue(name):
+        result = admin_client.get(f'/api/v1/admin/{name}-tasks', params={'orderId': order.id})
+        assert result.status_code == 200, result.text
+        return result.json()['data']['tasks']
+
+    bindings = queue('binding')
+    assert all(row['status'] == 'WAITING_PRINT' for row in bindings if row['fileId'] != keep.id)
+    def task_detail():
+        response = admin_client.get(f'/api/v1/admin/print-tasks/{seed.tasks[1].id}')
+        assert response.status_code == 200
+        return response.json()['data']
+
+    assert task_detail()['canCancelPrint']
+    confirmations = {}
+    for file in omit:
+        card = queue('packing')[0]
+        item = next(i for i in card['checklist']['items'] if i['fileId'] == file.id)
+        assert item['canCancelPrint'] and item['bindingStatus'] == 'WAITING_PRINT'
+        result = api(admin_client, f'/admin/orders/{order.id}/files/{file.id}/print-decision', {
+            'expectedVersion': card['orderVersion'], 'action': 'CANCEL', 'reason': '已核实客户不需要这份'})
+        assert result.status_code == 200, result.text
+        confirmations[file.id] = result.json()['data']['fileCancellationId']
+    _fresh(db, order)
+    assert db.query(PrintAttempt).filter(PrintAttempt.task_id.in_([t.id for t in seed.tasks[1:]])).count() == 0
+    assert task_detail()['fileCancellationId'] == confirmations[omit[0].id]
+    assert all(task['status'] == 'CANCELLED' for task in queue('print') if task['fileId'] in confirmations)
+    assert [row['fileId'] for row in queue('binding')] == [keep.id]
+    card = queue('packing')[0]
+    assert card['status'] == 'READY' and not card['checklist']['blockers']
+    assert {row['fileId']: row['fileCancellationId'] for row in card['checklist']['items']
+            if row.get('fileCancellationId')} == confirmations
+    payload = dict(expectedVersion=card['orderVersion'], checklistVersion=card['checklistVersion'],
+                   checks=[{'fileId': keep.id, 'confirmed': True}])
+    path = f'/admin/orders/{order.id}/pack'
+    assert api(admin_client, path, payload).json()['error']['code'] == 'CANCELLATION_MISMATCH'
+    response = api(admin_client, path, {**payload, 'cancelledFiles': confirmations})
+    assert response.status_code == 200, response.text
+    _fresh(db, order)
+    assert order.status == 'READY_FOR_DELIVERY' and not _order_blockers(db, order)
+    assert not order.refunded_cents and order.cash_received_cents == order.total_cents
+
+
+def test_explicit_file_cancel_restore_and_guards(db, admin_client, api):
+    seed = _seed(db, file_count=2)
+    order = seed.order
+    _attempt_and_complete(db, seed)
+    _fresh(db, order)
+    def change(file, action='CANCEL', version=None):
+        return api(admin_client, f'/admin/orders/{order.id}/files/{file.id}/print-decision',
+                   dict(expectedVersion=version or order.version, action=action, reason='核实不交付'))
+    assert change(seed.files[0]).status_code == 409
+    file = seed.files[1]
+    version = order.version
+    assert change(file).status_code == 200
+    _fresh(db, order)
+    assert change(file, 'RESTORE', version).status_code == 409
+    assert change(file, 'RESTORE').status_code == 200
+    _fresh(db, order)
+    assert not production.order_production_view(db, order)['canPack']
+    order.refund_locked = True
+    _fresh(db, order)
+    assert change(file).json()['error']['code'] == 'REFUND_LOCKED'
+    order.refund_locked = False
+    _fresh(db, order)
+    task = seed.tasks[1]
+    production.create_print_attempt(task.id,
+        PrintAttemptInput(expectedVersion=order.version, artifactId=task.artifact_id), db=db, actor=seed.actor)
+    _fresh(db, order)
+    assert change(file).status_code == 409
+
+
+def test_restore_legacy_cancelled_attempt_and_decide_whole_file(db, admin_client, api):
+    seed = _seed(db, file_count=2)
+    order = seed.order
+    _attempt_and_complete(db, seed)
+    task = seed.tasks[1]
+    second = PrintTask(order_id=order.id, file_id=task.file_id, artifact_id=task.artifact_id,
+                       settings={'segmentId': 'second-segment'})
+    db.add(second)
+    old = [_cancel_attempt(db, seed, row) for row in (task, second)]
+
+    def decide(action):
+        _fresh(db, order)
+        result = api(admin_client, f'/admin/orders/{order.id}/files/{task.file_id}/print-decision',
+                     dict(expectedVersion=order.version, action=action, reason='客户核实'))
+        assert result.status_code == 200, result.text
+        _fresh(db, order)
+        return result.json()['data']['fileCancellationId']
+
+    assert decide('RESTORE') is None
+    assert not production.cancelled_files(db, [task, second])
+    assert all(db.get(PrintAttempt, key).outcome == 'CANCELLED' for key in old)
+    token = decide('CANCEL')
+    assert token and task.status == second.status == 'CANCELLED'
+    assert production.cancelled_files(db, [task, second]) == {task.file_id: token}
+    assert decide('RESTORE') is None
+    assert task.status == second.status == 'PENDING'
+    assert not production.order_production_view(db, order)['canPack']
+    assert decide('CANCEL') != token
+
+
+def test_file_decision_no_empty_bag_or_rework_waiver(db, admin_client, api):
+    seed = _seed(db, file_count=1)
+    order, task = seed.order, seed.tasks[0]
+
+    def decide(action):
+        _fresh(db, order)
+        return api(admin_client, f'/admin/orders/{order.id}/files/{task.file_id}/print-decision',
+                   dict(expectedVersion=order.version, action=action, reason='已核实'))
+
+    assert decide('CANCEL').status_code == 200
+    _fresh(db, order)
+    state = production.order_production_view(db, order)
+    assert not state['canPack'] and 'NO_CURRENT_FILES' in {b['code'] for b in state['blockers']}
+    with pytest.raises(DomainError) as error:
+        production.create_print_attempt(task.id, PrintAttemptInput(
+            expectedVersion=order.version, artifactId=task.artifact_id), db=db, actor=seed.actor)
+    assert error.value.code == 'PRINT_CANCELLED'
+    assert decide('RESTORE').status_code == 200
+    _fresh(db, order)
+    task.settings = {**task.settings, 'reprints': [{'attemptId': 'retry'}]}
+    assert decide('CANCEL').status_code == 409

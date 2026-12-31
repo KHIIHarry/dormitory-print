@@ -1469,6 +1469,7 @@ test("binding cards show original filenames and file counts without duplicate or
   await expect(list.locator(".badge")).toHaveText([
     "待装订", "待生产完成", "待生产完成", "已完成",
   ]);
+  await expect(list.locator(".binding-card .selection-tick")).toHaveCount(0, { timeout: 1500 });
   await expect(list.locator(".binding-card")).toHaveText([
     "左上角单钉", "左侧双钉", "左上角单钉", "左上角单钉",
   ]);

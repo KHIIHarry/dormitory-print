@@ -162,6 +162,7 @@ export function Badge({ status }: { status: OrderStatus | string }) {
     DELIVERING: ["配送中", "cyan"],
     DELIVERED: ["已送达", "green"],
     CANCELLED: ["已撤销", "gray"],
+    FILES_CANCELLED: ["打印已取消", "gray"],
     DELIVERY_EXCEPTION: ["配送异常", "red"],
     PENDING: ["待打印", "blue"],
     ATTEMPTED: ["待结果确认", "amber"],

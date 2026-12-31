@@ -4756,6 +4756,11 @@
             "title": "Bindingtype",
             "type": "string"
           },
+          "canCancelPrint": {
+            "default": false,
+            "title": "Cancancelprint",
+            "type": "boolean"
+          },
           "cancelledAttemptIds": {
             "items": {
               "type": "string"
@@ -4767,6 +4772,17 @@
             "default": false,
             "title": "Complete",
             "type": "boolean"
+          },
+          "fileCancellationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filecancellationid"
           },
           "fileId": {
             "title": "Fileid",
@@ -8562,6 +8578,24 @@
         "title": "Envelope[ExportJobView]",
         "type": "object"
       },
+      "Envelope_FilePrintDecisionResult_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FilePrintDecisionResult"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "title": "Envelope[FilePrintDecisionResult]",
+        "type": "object"
+      },
       "Envelope_FinanceSummary_": {
         "additionalProperties": false,
         "properties": {
@@ -10341,6 +10375,66 @@
           "expiresAt"
         ],
         "title": "ExportJobView",
+        "type": "object"
+      },
+      "FilePrintDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "CANCEL",
+              "RESTORE"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "expectedVersion": {
+            "title": "Expectedversion",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "action",
+          "reason"
+        ],
+        "title": "FilePrintDecision",
+        "type": "object"
+      },
+      "FilePrintDecisionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "fileCancellationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filecancellationid"
+          },
+          "fileId": {
+            "title": "Fileid",
+            "type": "string"
+          },
+          "orderVersion": {
+            "title": "Orderversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fileId",
+          "fileCancellationId",
+          "orderVersion"
+        ],
+        "title": "FilePrintDecisionResult",
         "type": "object"
       },
       "FileView": {
@@ -13540,6 +13634,14 @@
             "title": "Cancelledattempts",
             "type": "object"
           },
+          "cancelledFiles": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 500,
+            "title": "Cancelledfiles",
+            "type": "object"
+          },
           "checklistVersion": {
             "title": "Checklistversion",
             "type": "integer"
@@ -13668,6 +13770,10 @@
             "title": "Orderstatus",
             "type": "string"
           },
+          "orderVersion": {
+            "title": "Orderversion",
+            "type": "integer"
+          },
           "pickupCode": {
             "default": "",
             "title": "Pickupcode",
@@ -13684,6 +13790,7 @@
           }
         },
         "required": [
+          "orderVersion",
           "id",
           "orderId",
           "status",
@@ -15548,6 +15655,11 @@
             "title": "Bindingtype",
             "type": "string"
           },
+          "canCancelPrint": {
+            "default": false,
+            "title": "Cancancelprint",
+            "type": "boolean"
+          },
           "colorMode": {
             "default": "BW",
             "title": "Colormode",
@@ -15557,6 +15669,17 @@
             "default": 1,
             "title": "Copies",
             "type": "integer"
+          },
+          "fileCancellationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filecancellationid"
           },
           "fileId": {
             "title": "Fileid",
@@ -30515,6 +30638,112 @@
           }
         },
         "summary": "Confirm Payment"
+      }
+    },
+    "/admin/orders/{order_id}/files/{file_id}/print-decision": {
+      "post": {
+        "operationId": "decide_file_print_api_v1_admin_orders__order_id__files__file_id__print_decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "所有写请求必填。同一操作标识与相同请求内容会重放首次结果；相同标识用于不同请求会返回 409。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "description": "必须与非 HttpOnly 的 csrfToken Cookie 值完全一致；缺失或不匹配返回 403 CSRF_REQUIRED。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "description": "浏览器写请求应携带；若携带了不在后端允许列表中的 Origin，返回 403 ORIGIN_REJECTED。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilePrintDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_FilePrintDecisionResult_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "事务安全校验失败：Origin 不被允许，或 X-CSRF-Token 与 csrfToken Cookie 不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入内容不符合要求，统一返回 VALIDATION_ERROR 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未单独列出的错误（包括 409 冲突与 500 INTERNAL_ERROR）统一使用 ApiError 错误信封。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Decide File Print"
       }
     },
     "/admin/orders/{order_id}/guest-access": {

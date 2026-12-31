@@ -296,6 +296,14 @@ test("打印中心和任务详情显示每项任务的双面翻转方向", async
   await expect(page.getByRole("link", { name: /下一项/ })).toHaveCount(0);
   await expectQueue(["R9KPF", "V2RQJ", "T8DUW", "B7XFM"]);
   const status = page.getByLabel("订单打印状态");
+  const done = page.getByRole("button", { name: "筛选打印已完成" });
+  await expect(done).toBeVisible({ timeout: 2500 });
+  await done.click();
+  await expect(done).toHaveAttribute("aria-pressed", "true");
+  await expect(status).toHaveValue("COMPLETED");
+  await expectQueue(["T8DUW", "B7XFM"]);
+  await done.click();
+  await expect(status).toHaveValue("");
   await status.selectOption("COMPLETED");
   await expectQueue(["T8DUW", "B7XFM"]);
   await status.selectOption("");
@@ -450,6 +458,10 @@ test("打印中心和任务详情显示每项任务的双面翻转方向", async
       );
     });
     expect(overflow, `${width}px viewport`).toBeLessThanOrEqual(1);
+    const quickFilters = await page.locator(".print-status-filters button").evaluateAll((buttons) =>
+      buttons.map((button) => button.getBoundingClientRect().height));
+    expect(quickFilters).toHaveLength(4);
+    expect(Math.min(...quickFilters)).toBeGreaterThanOrEqual(44);
     const targetHeight = await order.evaluate((element) => element.getBoundingClientRect().height);
     expect(targetHeight, `${width}px order toggle`).toBeGreaterThanOrEqual(44);
     const actions = await secondCard.locator(".print-task-card").evaluateAll((rows) =>
@@ -1138,6 +1150,190 @@ test("取消整份打印后单独确认不交付，全选只勾选实际装袋�
         return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
       })).toBe(true);
       await files.screenshot({ path: info.outputPath("cancel-" + scope + "-" + width + ".png"), scale: "css" });
+    }
+  }
+});
+
+test("待打印文件可直接取消和恢复，误装订不阻止其余文件装袋", async ({ page }, info) => {
+  const { config, orders, buildings } = createDemo();
+  const order = { ...orders[0], status: "PENDING_PRINT", version: 10 };
+  const kept = order.files[0];
+  const name = "客户取消的文件-" + "long".repeat(14) + ".pdf";
+  let cancelled = false;
+  let packed: unknown;
+  const actions: unknown[] = [];
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname.slice("/api/v1".length);
+    if (path === "/admin/packing-tasks") {
+      const status = packed ? "PACKED" : cancelled ? "READY" : "BLOCKED";
+      return route.fulfill({ json: { data: { tasks: [{
+        id: "bag", orderId: order.id, pickupCode: order.pickupCode, orderStatus: order.status,
+        checklistVersion: 1, orderVersion: order.version, status,
+        checklist: { blockers: cancelled ? [] : [{ code: "PRINT_INCOMPLETE", fileId: "omit", message: "等待打印" }],
+          items: [
+            { fileId: kept.id, name: kept.name, printStatus: "COMPLETED", bindingStatus: "COMPLETED", complete: true },
+            { fileId: "omit", name, printStatus: cancelled ? "CANCELLED" : "PENDING", bindingStatus: "WAITING_PRINT",
+              complete: false, canCancelPrint: !cancelled, fileCancellationId: cancelled ? "decision-" + order.version : null },
+          ] },
+      }] } } });
+    }
+    if (path.endsWith("/files/omit/print-decision")) {
+      const body = route.request().postDataJSON();
+      actions.push(body);
+      cancelled = body.action === "CANCEL";
+      order.version++;
+      return route.fulfill({ json: { data: { orderVersion: order.version } } });
+    }
+    if (path.endsWith("/pack")) {
+      packed = route.request().postDataJSON();
+      order.status = "READY_FOR_DELIVERY";
+    }
+    const data = path === "/auth/me" ? { id: "admin", role: "ADMIN", capabilities: ["*"], emailVerified: true }
+      : path.endsWith("/config") ? config
+      : path === "/public/map" ? { items: buildings }
+      : path === "/admin/orders" ? { items: [order] }
+      : path.endsWith("/" + order.id) || path.endsWith("/pack") ? order : { items: [] };
+    return route.fulfill({ json: { data } });
+  });
+  await page.goto(baseURL + "/manage/packing?order=" + order.id);
+  const bag = page.locator(".packing-card");
+  const cancel = bag.getByRole("button", { name: "取消打印", exact: true });
+  const restore = bag.getByRole("button", { name: "恢复打印" });
+  const modal = page.getByRole("dialog");
+  await expect(cancel).toBeVisible({ timeout: 3000 });
+  await cancel.click();
+  await expect(modal).toContainText(name);
+  const commit = modal.getByRole("button", { name: "确认取消打印" });
+  await expect(commit).toBeDisabled();
+  await modal.getByRole("textbox").fill("客户已确认不交付");
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await commit.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await modal.screenshot({ path: info.outputPath("decision-" + width + ".png"), scale: "css" });
+  }
+  await commit.click();
+  await expect(restore).toBeVisible();
+  const omit = bag.getByRole("checkbox", { name: /确认不交付/ });
+  await omit.check();
+  await restore.click();
+  await modal.getByRole("textbox").fill("恢复打印");
+  await modal.getByRole("button", { name: "确认恢复打印" }).click();
+  await expect(cancel).toBeVisible();
+  for (const width of [320, 375, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await bag.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await bag.screenshot({ path: info.outputPath("pending-" + width + ".png"), scale: "css" });
+  }
+  await cancel.click();
+  await modal.getByRole("textbox").fill("核实取消");
+  await commit.click();
+  await expect(restore).toBeVisible();
+  await bag.getByRole("button", { name: "全选" }).click();
+  await expect(omit).not.toBeChecked();
+  await omit.check();
+  await bag.getByRole("button", { name: "确认资料齐全并已装袋" }).click();
+  await expect(bag).toContainText("已取消打印 · 不交付");
+  expect(actions).toEqual(["CANCEL", "RESTORE", "CANCEL"].map((action, i) =>
+    expect.objectContaining({ action, expectedVersion: 10 + i })));
+  expect(packed).toEqual({ expectedVersion: 13, checklistVersion: 1,
+    checks: [{ fileId: kept.id, confirmed: true }], cancelledFiles: { omit: "decision-13" } });
+});
+
+test("打印详情取消整份文件并撤销，不创建打印尝试", async ({ page }, info) => {
+  const { config, orders, buildings } = createDemo();
+  const order = { ...orders[1], status: "PENDING_PRINT", version: 12 };
+  const file = order.files[0];
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText("File cancellation");
+  const bytes = Buffer.from(await pdf.save());
+  let cancelled = false;
+  const writes: string[] = [];
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname.slice("/api/v1".length);
+    if (path.startsWith("/assets/")) return route.fulfill({ contentType: "application/pdf", body: bytes });
+    if (path.endsWith("/attempts")) writes.push("attempt");
+    if (path === "/admin/orders/" + order.id + "/files/" + file.id + "/print-decision") {
+      const { action } = route.request().postDataJSON();
+      writes.push(action);
+      cancelled = action === "CANCEL";
+      order.version++;
+      return route.fulfill({ json: { data: { orderVersion: order.version } } });
+    }
+    const task = {
+      id: "task-1", fileId: file.id, orderId: order.id, orderStatus: order.status, orderVersion: order.version,
+      pickupCode: order.pickupCode, fileName: file.name, pageRange: "1", bindingType: "CORNER",
+      kind: "DOCUMENT", active: true, status: cancelled ? "CANCELLED" : "PENDING", copies: 1,
+      sides: "SINGLE", colorMode: "BW", sheetCount: 1, pages: 1, sheetCatalog: [], reprints: [], artifactId: "pdf",
+      canCancelPrint: !cancelled, fileCancellationId: cancelled ? "decision" : null,
+    };
+    const data = path === "/auth/me" ? { id: "admin", role: "ADMIN", capabilities: ["*"], emailVerified: true }
+      : path.endsWith("/config") ? config
+      : path === "/public/map" ? { items: buildings }
+      : path === "/admin/orders" ? { items: [order] }
+      : path === "/admin/print-tasks/task-1" ? task
+      : path.endsWith("/" + order.id) ? order : { items: [] };
+    return route.fulfill({ json: { data } });
+  });
+  await page.goto(baseURL + "/manage/print/task-1");
+  const cancel = page.getByRole("button", { name: "取消该文件打印", exact: true });
+  const restore = page.getByRole("button", { name: "恢复打印", exact: true });
+  const start = page.getByRole("button", { name: "记录打印尝试并打开 PDF" });
+  const modal = page.getByRole("dialog");
+  for (const phase of ["cancel", "restore"]) {
+    const action = phase === "cancel" ? cancel : restore;
+    await expect(action).toBeVisible({ timeout: 4500 });
+    for (const width of [320, 375, 390, 430, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const tools = page.locator(".print-pdf-tools");
+      expect(await tools.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      if (phase === "restore") await expect(tools.getByRole("link", { name: "打开最终 PDF" })).toHaveCount(0);
+      expect(await tools.evaluate((el) => {
+        const frame = el.getBoundingClientRect();
+        return Array.from(el.querySelectorAll(".btn")).every((button) => {
+          const box = button.getBoundingClientRect();
+          return box.height >= 44 && box.left >= frame.left - 1 && box.right <= frame.right + 1;
+        });
+      })).toBe(true);
+      await tools.screenshot({ path: info.outputPath("print-" + phase + "-" + width + ".png"), scale: "css" });
+    }
+    if (phase === "restore") {
+      await expect(page.getByText("已取消", { exact: true })).toBeVisible();
+      await expect(start).toHaveCount(0);
+      await expect(page.getByText("建立补打并记录尝试")).toHaveCount(0);
+    }
+    await action.click();
+    await modal.getByRole("textbox").fill("根据客户要求");
+    await modal.getByRole("button", { name: phase === "cancel" ? "确认取消打印" : "确认恢复打印" }).click();
+  }
+  await expect(start).toBeEnabled();
+  expect(writes).toEqual(["CANCEL", "RESTORE"]);
+});
+
+test("全部取消打印时两端显示文件状态，保留原订单", async ({ page }, info) => {
+  const { config, orders, buildings } = createDemo();
+  const order = { ...orders[0], status: "PENDING_PRINT", packingStatus: "BLOCKED",
+    files: orders[0].files.map((file) => ({ ...file, printStatus: "CANCELLED", bindingStatus: "NOT_REQUIRED" })) };
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname.slice("/api/v1".length);
+    const data = path === "/auth/me" ? { id: "admin", role: "ADMIN", capabilities: ["*"], emailVerified: true }
+      : path.endsWith("/config") ? config
+      : path === "/public/map" ? { items: buildings }
+      : path === "/admin/orders" || path === "/customer/orders" ? { items: [order] }
+      : path.endsWith("/" + order.id) ? order : { items: [] };
+    return route.fulfill({ json: { data } });
+  });
+  for (const scope of ["manage", "u"]) {
+    await page.goto(baseURL + "/" + scope + "/orders/" + order.id);
+    const banner = page.locator(scope === "manage" ? ".admin-detail-banner" : ".detail-status");
+    await expect(banner).toContainText("打印已取消");
+    await expect(banner).not.toContainText(/打印 0\/0|订单已撤销|待打印|打印中/);
+    for (const width of [320, 375, 390, 430, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await banner.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await banner.screenshot({ path: info.outputPath("all-cancel-" + scope + "-" + width + ".png"), scale: "css" });
     }
   }
 });
